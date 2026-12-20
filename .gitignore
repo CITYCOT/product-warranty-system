@@ -1,0 +1,55 @@
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editor and IDE caches
+.vscode/
+.idea/
+*.suo
+*.user
+*.swp
+*.swo
+
+# Environment secrets and local configuration
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+
+# PHP / Composer
+/vendor/
+composer.phar
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+env/
+
+# Flutter / Dart generated files and local state
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+coverage/
+*.iml
+.pub-cache/
+
+# Local databases, exports, and backups
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.bak
