@@ -170,3 +170,146 @@ accepted or used.
   behavior, foreign keys, indexes, seed loading, and query semantics.
 - [ ] Render all PlantUML diagrams and execute focused database/API tests
   only after implementation and policy approval.
+
+## Lab 05 — Backend Development and REST API
+
+### Activity and status
+
+- Activity: Implement native PHP 8.2/PDO API configuration, central routing,
+  JSON/validation helpers, PHP session authentication and authorization,
+  domain controllers, Postman v2.1 collection, and setup/test documentation.
+- Status at original implementation handoff: Code and test procedures were
+  drafted without local database/Apache/Postman execution. Later
+  human-reported test outcomes are recorded at the end of this log.
+
+### Implemented proposals
+
+- PDO uses utf8mb4, exception mode, associative fetches, and native prepared
+  statements. Configuration is environment-driven with local XAMPP defaults.
+- The central router supports 34 HTTP method/route operations under
+  `/lab3/api/v1`, a public health check, JSON errors, CORS allow-listing, and
+  Apache rewrite plus query-string fallback.
+- Authentication uses PHP server-side sessions, session ID rotation, an
+  HttpOnly/SameSite cookie, CSRF tokens on mutations, current DB role/active
+  lookup, idle/absolute expiry, logout destruction, and `password_hash` /
+  `password_verify`.
+- Controllers cover users/roles, customers, catalog products/items,
+  warranties/QR/revocation, claims/history, repairs, replacements, reports,
+  and dashboard aggregates. Audited multi-record mutations use transactions.
+- The Postman collection has local-only blank password variables, cookie-jar
+  authentication, CSRF extraction, controller folders, sample requests,
+  status assertions, positive/negative authorization and validation cases,
+  and dedicated test IDs.
+- Documentation now explains installation, local test account initialization,
+  manual test order/results, static review, and all unexecuted tests.
+
+### Database and business-policy limits
+
+- No SQL or migration was executed. No database change is required for the
+  session mechanism. The API expects the existing 11-table schema and
+  preserves all existing records; do not reimport schema or seed scripts.
+- Role revocation requires nullable `users.role_id`, which the current
+  proposed schema defines. If the actual local DB column is non-null, an
+  additive nullable-column migration requires human approval before use.
+- Warranty duration/date boundary, identifier uniqueness/application,
+  staff role permissions, claim transitions, QR policies, and report
+  measures remain provisional or open as recorded in Lab 03.
+- Exact duplicate submission idempotency is not implemented because no
+  request-key storage exists. If required, propose and review an additive
+  idempotency table before implementation.
+- Replacement requests currently store the request state and claim link;
+  no request explanation is persisted because the existing schema has no
+  such column. Review an additive field only if approved requirements call
+  for request evidence.
+- The seed password placeholders remain unusable. Local test users must be
+  added separately with locally generated PHP password hashes; do not edit
+  seed records or commit credentials.
+
+### Static quality review and verification limits
+
+- Compared API SQL references to the existing table/column definitions and
+  checked endpoint-to-controller mappings, role gates, ownership checks,
+  claim history, replacement approval/finalization and audit writes.
+- Reviewed the Postman structure and corrected request body parsing,
+  collection sequencing, dynamic identifiers, and mutation targeting to
+  avoid seeded-data modification.
+- The VS Code Problems tool reported no diagnostics for the changed PHP and
+  Postman files at review time. This is editor static feedback only, not a
+  PHP runtime or Postman import test.
+- No SQL, terminal command, server, HTTP request, Postman runner, or
+  integration test was run; no success or preservation result is claimed.
+
+### Remaining human verification
+
+- [ ] Confirm the actual database schema (especially nullable `users.role_id`)
+  without altering the existing 80 sample records.
+- [ ] Configure local Apache environment variables and verify PDO connection.
+- [ ] Create separate local test accounts with generated password hashes.
+- [ ] Import and run the Postman collection against dedicated test records.
+- [ ] Verify runtime PHP syntax/behavior, Apache rewrite/fallback, CORS,
+  CSRF, role/ownership denial, session expiry and logout.
+- [ ] Validate expiry boundaries, identifier rules, transaction rollback,
+  QR privacy/revocation, claim history, replacement controls, reports and
+  dashboard.
+- [ ] Review rate limiting, idempotency, privacy/retention, HTTPS and
+  production hardening before deployment.
+
+### ReplacementController failure follow-up — 2026-12-22
+
+- The user reported a replacement creation response of 409 instead of 201,
+  followed by 404 responses for premature finalization, manager approval,
+  and finalization. These are user-reported results; no runtime retest was
+  run in this session.
+- Static review found ambiguous `created_at`/`updated_at` selections in
+  `ReplacementController::show()`'s join. The shared database error mapper
+  also classified every SQLSTATE `23000` as a conflict, potentially turning
+  the SQL error into 409. The exact driver error from the reported run is
+  unavailable.
+- A replacement and audit row could commit before the response query failed.
+  Replacement creation, decisions, and finalization now fetch their response
+  inside the transaction before commit, so response-query failures roll back.
+  All fields in the joined response query are qualified.
+- Database conflict classification now maps only the MySQL/MariaDB
+  duplicate-entry driver code to 409. Unexpected DB errors log SQLSTATE and
+  driver code without exposing raw details.
+- Postman now clears `testReplacementId` before creation and extracts it only
+  from a valid 201 response. The subsequent 404s are consistent with a
+  missing/default or stale ID after extraction was skipped; the user-facing
+  response body was not provided to independently verify this.
+- Manager-only decision authorization and the 409 pending-finalization
+  guard were preserved. The DDL permits multiple replacement rows per claim.
+  At that point, a committed row was only suspected, so the log advised a
+  read-only check before retesting. The later user report below confirms that
+  a pending row existed and was subsequently finalized; preserve it and do
+  not delete or reset it.
+- At the time of this investigation, corrected replacement tests were
+  **PENDING RETEST**. The later human-reported retest is recorded below.
+  Diagnostics to capture if the issue recurs: API response body/request ID,
+  PHP log SQLSTATE and driver code, and confirmation that live table
+  constraints match the checked-in schema. No SQL, terminal command, or
+  database operation was run.
+
+### Human-reported Lab 05 manual test update — 2026-12-22
+
+- The user reports all 56 Postman requests returned the expected HTTP status
+  codes after the replacement fix and retest. API health and database
+  connectivity also reportedly passed. Test IDs, request names, expected
+  codes, and reported actual codes are recorded in `docs/API_TESTS.md`.
+- This is a transcription of human-provided results, not independent
+  verification. Individual Postman response logs and the runner's assertion
+  summary were not supplied. Only HTTP status validation is marked PASS;
+  no claim is made that every response-body or automated assertion passed.
+- PHP syntax validation reportedly passed for all 18 PHP files before the
+  final ReplacementController revision. Validation after that revision
+  remains pending.
+- Replacement test history reported by the user: initial create returned
+  409, followed by three dependent 404 responses; a pending replacement row
+  existed in the database. After the controller revision, manager approval
+  and finalization succeeded, the database status was confirmed as
+  `finalized`, and a fresh replacement creation returned 201.
+- No application source files, SQL, database records, or Postman collection
+  were modified for this documentation update. No commands were executed.
+- Remaining limitations include missing individual HTTP response evidence,
+  no independent verification of Postman assertions or PHP syntax after the
+  revision, no independent schema/foreign-key review, and no verification
+  that all pre-existing sample records remained unchanged.

@@ -2,11 +2,11 @@
 
 ## Status and scope
 
-This is a proposed Lab 04 design for the hypothetical academic project. It
-does not describe an implemented or deployed system. The stack, hosting,
-identity integration, final business policies, and production controls remain
-subject to human review. Lab 03 requirements remain unchanged; this design
-traces FR-01–FR-16 and US-01–US-15.
+This is the Lab 04 proposed design baseline, with the local PHP API added as
+a Lab 05 development artifact. It is not a production deployment; web and
+Flutter clients are not implemented. Hosting, final business policies, and
+production controls remain subject to human review. Lab 03 requirements
+remain unchanged; this design traces FR-01–FR-16 and US-01–US-15.
 
 ## System architecture
 
@@ -116,9 +116,13 @@ authorized, audited operations.
 ## Authentication and authorization
 
 Passwords are stored as adaptive password hashes only, never plaintext. The
-authentication/session or token mechanism is undecided (OQ-01). Every
-protected endpoint requires a valid authenticated identity and server-side
-role/scope enforcement. The proposed four database roles are administrator,
+Lab 05 local API uses native PHP server-side sessions, an HttpOnly,
+SameSite=Strict cookie, session ID rotation after login, a CSRF token for
+mutations, and idle/absolute expiry. Logout destroys the server-side session.
+PHP session storage is outside MariaDB, so no session-token table migration
+is required. Production authentication/session operations remain subject to
+review (OQ-01). Every protected endpoint requires a valid authenticated
+identity and server-side role/scope enforcement. The four database roles are administrator,
 manager, staff, and customer. “Claims staff” and “repair staff” are proposed
 staff duties, not extra seeded roles; their exact permission mapping must be
 human-approved. Customers may access only their own linked records.
@@ -135,9 +139,10 @@ customer PII.
 
 - Require HTTPS between clients and API and encrypted database connections
   for production (NFR-04).
-- Use adaptive password hashing, generic sign-in failures, short-lived
-  revocable credentials, and server-side role/scope checks; exact mechanisms
-  require a future implementation decision.
+- The local API uses adaptive password hashing, generic sign-in failures,
+  expiring revocable PHP sessions, and server-side role/scope checks.
+  Production identity/session configuration, HTTPS, and operational controls
+  still require review.
 - Validate and normalize all client input; use parameterized database
   operations and enforce constraints in the database.
 - Store only a one-way hash of an unpredictable QR token; make verification
@@ -188,4 +193,5 @@ customer PII.
 
 All quality claims above are proposed design support, not test results.
 See [Database Design](DATABASE_DESIGN.md), [API Design](API_DESIGN.md), and
-the [diagrams](diagrams/).
+the [diagrams](diagrams/). Lab 05 installation and NOT RUN verification
+procedures are recorded in [API Tests](API_TESTS.md).
