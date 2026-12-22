@@ -9,9 +9,9 @@ expiry calculations, IMEI/serial identification, claims, repairs,
 manager-approved replacements, QR verification, and warranty reports.
 
 The project proposes web and mobile applications, a shared REST API, and a
-relational database. This workspace contains Lab 03 planning documents only;
-it does not claim that a real interview, implementation, client approval, or
-testing has occurred.
+relational database. This workspace contains Lab 03 planning documents and
+proposed Lab 04 design artifacts; it does not claim that a real interview,
+implementation, client approval, or testing has occurred.
 
 ## Initial Academic Scope
 
@@ -76,3 +76,65 @@ The hypothetical scenario and supplied issue titles are planning inputs, not
 verified client statements or evidence that GitHub issues were retrieved.
 Priorities, estimates, and policy decisions are proposals. No application
 code, commit, or push is part of this documentation revision.
+
+## Lab 04 — Proposed Design and Architecture
+
+The following artifacts are academic design proposals, not implemented
+functionality. They preserve the Lab 03 requirement and story identifiers,
+including the open policy decisions and proposed quality targets.
+
+| Artifact | Description |
+|---|---|
+| [System architecture](docs/ARCHITECTURE.md) | Layered web/Flutter/API/database architecture, data flow, security, and traceability |
+| [Database design](docs/DATABASE_DESIGN.md) | Proposed MariaDB schema, relationships, constraints, normalization, and test scenarios |
+| [REST API design](docs/API_DESIGN.md) | Proposed shared API routes, authorization, payloads, validation, and errors |
+| [Use-case diagram](docs/diagrams/use-case.puml) | Roles and warranty/claims/service/report workflows |
+| [Class diagram](docs/diagrams/class.puml) | Domain entities, types, operations, associations, and multiplicities |
+| [Sequence diagram](docs/diagrams/sequence.puml) | Warranty registration, QR creation, search, and QR verification flows |
+| [ERD](docs/diagrams/erd.puml) | Crow's-foot relationships corresponding to the proposed SQL schema |
+| [Database schema](database/database.sql) | Non-destructive `dammaanad_db` InnoDB schema for MariaDB/MySQL |
+| [Sample seed data](database/seed.sql) | Fictional Somali sample data with deliberately unusable password placeholders |
+
+### XAMPP database setup (manual; not executed)
+
+1. Start the XAMPP MySQL/MariaDB service.
+2. Open phpMyAdmin or the MySQL command-line client.
+3. Import `database/database.sql` to create the database and tables. The
+   script uses `CREATE DATABASE IF NOT EXISTS` and does not drop existing
+   databases or tables.
+4. Import `database/seed.sql` once after schema creation to load fictional
+   sample records. Its password values are unusable placeholders and cannot
+   be used to sign in.
+5. Confirm the installed MariaDB/MySQL version enforces the declared CHECK
+   constraints; do not treat seed data as policy approval or test evidence.
+
+No SQL was executed as part of this lab. Warranty durations, expiry
+boundaries, identifier uniqueness scope, registration evidence, and role
+permissions require human review. See
+[Database Design](docs/DATABASE_DESIGN.md) and
+[Requirements](docs/REQUIREMENTS.md).
+
+### Project structure
+
+```text
+README.md
+AI_LOG.md
+docs/
+  REQUIREMENTS.md
+  SRS.md
+  USER_STORIES.md
+  BACKLOG.md
+  SPRINT_PLAN.md
+  MEETING_NOTES.md
+  ARCHITECTURE.md
+  DATABASE_DESIGN.md
+  API_DESIGN.md
+  diagrams/
+    use-case.puml
+    class.puml
+    sequence.puml
+    erd.puml
+database/
+  database.sql
+  seed.sql
+```

@@ -1,0 +1,74 @@
+@startuml
+title Dammaanad - Warranty Registration and Verification
+autonumber
+skinparam shadowing false
+
+actor User
+participant "Web or Mobile Client" as Client
+participant "REST API" as API
+participant "Validation Service" as Validation
+database Database as DB
+participant "QR Generator" as QR
+
+== Warranty registration ==
+User -> Client: Enter customer, product, identifier,\npurchase and coverage details
+Client -> API: POST /api/v1/warranties
+API -> API: Authenticate user and authorize registration
+API -> Validation: Validate fields, ownership links,\nidentifier uniqueness and policy inputs
+Validation --> API: Validation result
+
+alt Invalid input or duplicate identifier
+  API --> Client: 422 validation error or 409 conflict
+  Client --> User: Show field/conflict error; no warranty created
+else Validation succeeds
+  API -> DB: Begin transaction; persist warranty\nand hashed QR token
+  alt Database constraint or persistence failure
+    DB --> API: Constraint / transaction failure
+    API -> DB: Roll back transaction
+    API --> Client: 409 conflict or 500 persistence error
+    Client --> User: Show failure; no success response
+  else Warranty persisted
+    DB --> API: Warranty ID and persisted values
+    API -> QR: Create QR payload from opaque random token
+    QR --> API: QR image/data; raw token returned once
+    API -> DB: Commit registration and audit event
+    DB --> API: Commit confirmed
+    API --> Client: 201 Created; warranty summary and QR payload
+    Client --> User: Display registration confirmation and QR
+  end
+end
+
+== Warranty verification ==
+User -> Client: Search by approved key or scan QR
+alt Staff/customer authorized search
+  Client -> API: GET /api/v1/warranties?identifier=...
+  API -> API: Authenticate, authorize and apply data scope
+  API -> Validation: Normalize and validate search criteria
+  Validation --> API: Valid / invalid criteria
+  alt Invalid search criteria
+    API --> Client: 422 validation error
+  else Valid criteria
+    API -> DB: Find matching warranty and linked item
+    DB --> API: Matching record or no match
+    API -> API: Evaluate status using approved expiry rule
+    alt Matching record
+      API --> Client: 200 permitted warranty details and status
+    else No record
+      API --> Client: 404 no matching warranty
+    end
+  end
+else QR verification (public, privacy-limited)
+  Client -> API: POST /api/v1/verification/qr\n{ opaqueToken }
+  API -> Validation: Validate token format and hash token
+  Validation --> API: Token hash
+  API -> DB: Look up non-revoked token hash and expiry
+  DB --> API: Matching warranty or no match
+  alt Valid token and warranty
+    API -> API: Evaluate status; remove personal data
+    API --> Client: 200 minimal verification result
+  else Invalid, unknown, revoked, or unavailable
+    API --> Client: 404 generic invalid/unavailable result
+  end
+end
+Client --> User: Display result without disclosing customer PII
+@enduml

@@ -81,3 +81,92 @@ claim states, role permissions, and QR disclosure details remain open.
 - [ ] Approve claim states, decision reasons, and replacement manager workflow.
 - [ ] Approve QR privacy behavior, report definitions, and dashboard measures.
 - [ ] Validate NFR targets, Fibonacci estimates, dependencies, and sprint capacity.
+
+## Lab 04 — Software Design and Architecture
+
+### Activity and status
+
+- Project: Dammaanad Product Warranty System
+- Course: AI-Assisted Software Engineering and Software Quality Assurance
+- Lab: 04 — Software Design and Architecture
+- Activity: Draft proposed UML/ERD diagrams, MariaDB schema and fictional seed,
+  architecture, database, and REST API design; preserve Lab 03 baseline.
+- Status: Design documentation prepared for human review; no implementation,
+  SQL execution, diagram rendering, or testing is claimed.
+
+### AI assistance and proposals
+
+AI assistance was used to draft and cross-check:
+
+- Use-case, domain class, sequence, and crow's-foot ERD diagrams.
+- A non-destructive InnoDB/utf8mb4 schema for `dammaanad_db`, including
+  role/user/customer/product/item/warranty/claim/repair/replacement/audit
+  entities and claim status history.
+- Fictional seed records with four roles, sample users, ten customers,
+  ten catalog products, product identifiers, active/expired examples,
+  claim history, repairs, replacement states, and audit events.
+- Proposed layered architecture for web and Flutter clients on a shared REST
+  API and relational database; authentication, authorization, data flow,
+  security, and FR/NFR/US traceability.
+- API route catalog, example payloads, role proposal, validation, error
+  contract, and workflow preconditions.
+- Documentation links and a static consistency pass across Lab 03 inputs and
+  Lab 04 artifacts.
+
+### Consistency decisions and limits
+
+- FR-01–FR-16 and US-01–US-15 were retained. FR-14 reports remain Must;
+  FR-15 dashboard remains Should; FR-16 remains the shared API/database
+  foundation. Commercial integrations and report export remain out of scope.
+- Claim status history was added as a supporting table because FR-11 requires
+  decisions and status history to be retained.
+- Warranty status is derived at query time from expiry/revocation rather than
+  stored as a potentially stale status. The approved warranty duration and
+  inclusive/exclusive date boundary remain open.
+- Global IMEI/serial uniqueness is represented as a provisional schema
+  constraint, not a confirmed business rule; OQ-04 must be resolved.
+- QR verification uses an opaque token whose hash is stored; the public
+  response is privacy-limited. QR disclosure, revocation, and rate-limiting
+  policy require review.
+- Four user roles are included as requested. Claims/repair duties are mapped
+  provisionally to staff, and the final permission matrix remains open.
+- Sample durations and dates are fictional examples only. Seed users contain
+  unusable placeholder strings, not real credentials or valid password
+  hashes.
+
+### Static review performed
+
+- Compared the Lab 04 scope with Lab 03 functional requirements, NFRs,
+  stories, assumptions, and open questions.
+- Compared ERD entities, columns, key relations, and cardinalities with the
+  proposed SQL definitions; verified that claim status history appears in
+  both.
+- Reviewed seed foreign-key references and state fields against the schema.
+- Compared API routes and flows against requested registration, search,
+  QR, claim, repair, replacement, report, and dashboard capabilities.
+- Corrected documentation cross-references and explicitly identified policy
+  assumptions as provisional.
+
+This was a static document review only. No terminal commands, SQL, database
+engine, PlantUML renderer, automated tests, backend, or frontend were run or
+implemented. Human verification remains required before these proposals are
+accepted or used.
+
+### Required human verification
+
+- [ ] Confirm the role/permission matrix and customer account-linking policy.
+- [ ] Approve mandatory customer/product/warranty fields and initial
+  registration evidence.
+- [ ] Confirm which products require IMEI/serial and the intended uniqueness
+  scope/format.
+- [ ] Approve warranty start, duration calculation, expiry boundary, and
+  status semantics.
+- [ ] Confirm claim states/transitions, decision reasons, and repair statuses.
+- [ ] Confirm replacement decision/finalization rules and role separation.
+- [ ] Approve QR privacy, revocation, token lifecycle, and rate limits.
+- [ ] Confirm report/dashboard definitions, retention, privacy, and service
+  targets.
+- [ ] Import schema/seed into the selected XAMPP version; verify CHECK
+  behavior, foreign keys, indexes, seed loading, and query semantics.
+- [ ] Render all PlantUML diagrams and execute focused database/API tests
+  only after implementation and policy approval.
