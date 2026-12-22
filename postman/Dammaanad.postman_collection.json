@@ -1,0 +1,426 @@
+{
+  "info": {
+    "_postman_id": "9a7d95f8-07a1-4ab2-a9ce-4b13b71b6c35",
+    "name": "Dammaanad API - Local Lab 05",
+    "description": "Local-only API collection. Set local test account variables before running. Authentication uses an HttpOnly PHP session cookie managed by Postman and an extracted CSRF token. No live credentials or tokens are included.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost/lab3/api/v1", "type": "string" },
+    { "key": "adminEmail", "value": "api.admin.local@example.test", "type": "string" },
+    { "key": "adminPassword", "value": "", "type": "string" },
+    { "key": "managerEmail", "value": "api.manager.local@example.test", "type": "string" },
+    { "key": "managerPassword", "value": "", "type": "string" },
+    { "key": "staffEmail", "value": "api.staff.local@example.test", "type": "string" },
+    { "key": "staffPassword", "value": "", "type": "string" },
+    { "key": "customerEmail", "value": "api.customer.local@example.test", "type": "string" },
+    { "key": "customerPassword", "value": "", "type": "string" },
+    { "key": "testUserEmail", "value": "api.role-test.local@example.test", "type": "string" },
+    { "key": "testUserPassword", "value": "", "type": "string" },
+    { "key": "csrfToken", "value": "", "type": "string" },
+    { "key": "runTag", "value": "local-{{$timestamp}}", "type": "string" },
+    { "key": "testCustomerId", "value": "0", "type": "string" },
+    { "key": "testProductId", "value": "0", "type": "string" },
+    { "key": "testProductItemId", "value": "0", "type": "string" },
+    { "key": "testSerialNumber", "value": "", "type": "string" },
+    { "key": "testWarrantyDate", "value": "", "type": "string" },
+    { "key": "testReplacementItemId", "value": "0", "type": "string" },
+    { "key": "testReplacementSerialNumber", "value": "", "type": "string" },
+    { "key": "testWarrantyId", "value": "0", "type": "string" },
+    { "key": "testQrToken", "value": "", "type": "string" },
+    { "key": "testClaimId", "value": "0", "type": "string" },
+    { "key": "testRepairId", "value": "0", "type": "string" },
+    { "key": "testReplacementId", "value": "0", "type": "string" },
+    { "key": "testUserId", "value": "0", "type": "string" },
+    { "key": "testRoleId", "value": "3", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health check",
+          "request": { "method": "GET", "url": "{{baseUrl}}/health" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('health returns 200 with availability fields', function () {", "  pm.response.to.have.status(200);", "  const body = pm.response.json();", "  pm.expect(body.data.api).to.eql('available');", "  pm.expect(body.data.database).to.eql('available');", "});"] } }]
+        }
+      ]
+    },
+    {
+      "name": "AuthController",
+      "item": [
+        {
+          "name": "Login - local administrator",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{adminEmail}}\",\"password\":\"{{adminPassword}}\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/auth/session"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('login succeeds and issues a CSRF token', function () {", "  pm.response.to.have.status(200);", "  const body = pm.response.json().data;", "  pm.expect(body.csrfToken).to.be.a('string');", "  pm.collectionVariables.set('csrfToken', body.csrfToken);", "  pm.expect(pm.response.headers.get('Set-Cookie')).to.include('HttpOnly');", "});"] } }]
+        },
+        {
+          "name": "Login - invalid credentials",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"nobody@example.test\",\"password\":\"invalid-local-password\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/auth/session"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('invalid credentials return generic 401', function () {", "  pm.response.to.have.status(401);", "  pm.expect(pm.response.json().error.code).to.eql('INVALID_CREDENTIALS');", "});"] } }]
+        },
+        {
+          "name": "Current authenticated user",
+          "request": { "method": "GET", "url": "{{baseUrl}}/me" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('current user is authenticated', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().data).to.have.property('role');", "});"] } }]
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "X-CSRF-Token", "value": "{{csrfToken}}" }],
+            "url": "{{baseUrl}}/auth/session"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('logout invalidates the session', function () {", "  pm.response.to.have.status(204);", "  pm.collectionVariables.unset('csrfToken');", "});"] } }]
+        },
+        {
+          "name": "Protected endpoint without session",
+          "request": { "method": "GET", "url": "{{baseUrl}}/me" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('protected route rejects unauthenticated request', function () {", "  pm.response.to.have.status(401);", "});"] } }]
+        }
+      ]
+    },
+    {
+      "name": "UserController",
+      "item": [
+        {
+          "name": "Login - administrator",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{adminEmail}}\",\"password\":\"{{adminPassword}}\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/auth/session"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.response.to.have.status(200);", "pm.collectionVariables.set('csrfToken', pm.response.json().data.csrfToken);"] } }]
+        },
+        {
+          "name": "List roles - administrator",
+          "request": { "method": "GET", "url": "{{baseUrl}}/roles" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('administrator can list roles', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().data).to.be.an('array');", "});"] } }]
+        },
+        {
+          "name": "Assign role - dedicated user only",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }],
+            "body": { "mode": "raw", "raw": "{\"roleId\":{{testRoleId}}}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/users/{{testUserId}}/role",
+            "description": "Set testUserId and testRoleId to a dedicated local test account and role. Never point this mutation at an existing seeded user."
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('dedicated user role assignment succeeds', function () {", "  pm.response.to.have.status(200);", "});"] } }]
+        },
+        {
+          "name": "Revoke role - dedicated user only",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "X-CSRF-Token", "value": "{{csrfToken}}" }],
+            "url": "{{baseUrl}}/users/{{testUserId}}/role",
+            "description": "Run only with a dedicated disposable local test account; never use a seeded account."
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('dedicated role revocation succeeds', function () {", "  pm.response.to.have.status(204);", "});"] } }]
+        }
+      ]
+    },
+    {
+      "name": "CustomerController",
+      "item": [
+        {
+          "name": "Login - staff",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"email\":\"{{staffEmail}}\",\"password\":\"{{staffPassword}}\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/auth/session" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.response.to.have.status(200);", "pm.collectionVariables.set('csrfToken', pm.response.json().data.csrfToken);"] } }]
+        },
+        {
+          "name": "Register dedicated test customer",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }],
+            "body": { "mode": "raw", "raw": "{\"fullName\":\"Test Customer {{$guid}}\",\"email\":\"api.customer.{{$guid}}@example.test\",\"phone\":\"+252610900001\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/customers"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('customer created', function () {", "  pm.response.to.have.status(201);", "  pm.collectionVariables.set('testCustomerId', String(pm.response.json().data.id));", "});"] } }]
+        },
+        {
+          "name": "List/search customers",
+          "request": { "method": "GET", "url": "{{baseUrl}}/customers?q=Test&page=1&limit=10" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('customer list is paginated', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().meta).to.have.property('total');", "});"] } }]
+        },
+        {
+          "name": "View dedicated customer",
+          "request": { "method": "GET", "url": "{{baseUrl}}/customers/{{testCustomerId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('customer detail returned', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().data).to.have.property('fullName');", "});"] } }]
+        },
+        {
+          "name": "Update dedicated customer",
+          "request": { "method": "PATCH", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"phone\":\"+252610900002\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/customers/{{testCustomerId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('dedicated customer update succeeds', function () {", "  pm.response.to.have.status(200);", "});"] } }]
+        },
+        {
+          "name": "Reject invalid customer",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"fullName\":\"\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/customers" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('invalid customer rejected', function () {", "  pm.response.to.have.status(422);", "});"] } }]
+        },
+        {
+          "name": "Customer login",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"email\":\"{{customerEmail}}\",\"password\":\"{{customerPassword}}\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/auth/session" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.response.to.have.status(200);", "pm.collectionVariables.set('csrfToken', pm.response.json().data.csrfToken);"] } }]
+        },
+        {
+          "name": "Customer forbidden from listing all customers",
+          "request": { "method": "GET", "url": "{{baseUrl}}/customers" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('customer cannot list all customer records', function () {", "  pm.response.to.have.status(403);", "});"] } }]
+        }
+      ]
+    },
+    {
+      "name": "ProductController",
+      "item": [
+        {
+          "name": "Login - staff",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"email\":\"{{staffEmail}}\",\"password\":\"{{staffPassword}}\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/auth/session" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.response.to.have.status(200);", "pm.collectionVariables.set('csrfToken', pm.response.json().data.csrfToken);"] } }]
+        },
+        {
+          "name": "Create dedicated product",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"sku\":\"API-{{$guid}}\",\"brand\":\"TestBrand\",\"model\":\"Lab Device\",\"category\":\"Smartphone\",\"description\":\"Dedicated Postman test item\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/products" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('product created', function () {", "  pm.response.to.have.status(201);", "  pm.collectionVariables.set('testProductId', String(pm.response.json().data.id));", "});"] } }]
+        },
+        {
+          "name": "List/search products",
+          "request": { "method": "GET", "url": "{{baseUrl}}/products?q=TestBrand&page=1&limit=10" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('product list is paginated', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().meta).to.have.property('total');", "});"] } }]
+        },
+        {
+          "name": "View dedicated product",
+          "request": { "method": "GET", "url": "{{baseUrl}}/products/{{testProductId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('product detail returned', function () {", "  pm.response.to.have.status(200);", "});"] } }]
+        },
+        {
+          "name": "Update dedicated product",
+          "request": { "method": "PATCH", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"description\":\"Updated Postman test product\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/products/{{testProductId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('dedicated product update succeeds', function () {", "  pm.response.to.have.status(200);", "});"] } }]
+        },
+        {
+          "name": "Reject invalid product",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"sku\":\"\",\"brand\":\"\",\"model\":\"\",\"category\":\"\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/products" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('invalid product rejected', function () {", "  pm.response.to.have.status(422);", "});"] } }]
+        }
+      ]
+    },
+    {
+      "name": "ProductItemController",
+      "item": [
+        {
+          "name": "Create second item for replacement workflow",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"serialNumber\":\"POSTMAN-REPL-{{$guid}}\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/products/{{testProductId}}/items" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('second product item created for replacement', function () {", "  pm.response.to.have.status(201);", "  const data = pm.response.json().data;", "  pm.collectionVariables.set('testReplacementItemId', String(data.id));", "  pm.collectionVariables.set('testReplacementSerialNumber', data.serialNumber);", "});"] } }]
+        },
+        {
+          "name": "Create dedicated item",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"serialNumber\":\"POSTMAN-{{$guid}}\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/products/{{testProductId}}/items" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('product item created', function () {", "  pm.response.to.have.status(201);", "  const data = pm.response.json().data;", "  pm.collectionVariables.set('testProductItemId', String(data.id));", "  pm.collectionVariables.set('testSerialNumber', data.serialNumber);", "});"] } }]
+        },
+        {
+          "name": "Reject item without identifiers",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/products/{{testProductId}}/items" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('missing identifiers rejected', function () {", "  pm.response.to.have.status(422);", "});"] } }]
+        },
+        {
+          "name": "Reject invalid IMEI",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"imei\":\"123\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/products/{{testProductId}}/items" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('malformed IMEI rejected', function () {", "  pm.response.to.have.status(422);", "});"] } }]
+        },
+        {
+          "name": "Reject duplicate seeded serial without changing it",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"serialNumber\":\"SN-SAM-A15-0001\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/products/{{testProductId}}/items", "description": "Negative uniqueness check only; it does not update or delete the seeded record." },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('duplicate serial rejected without modifying seed', function () {", "  pm.response.to.have.status(409);", "});"] } }]
+        }
+      ]
+    },
+    {
+      "name": "WarrantyController",
+      "item": [
+        {
+          "name": "Register dedicated warranty",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"customerId\":{{testCustomerId}},\"productItemId\":{{testProductItemId}},\"purchaseDate\":\"{{testWarrantyDate}}\",\"coverageStart\":\"{{testWarrantyDate}}\",\"coverageDurationDays\":365,\"receiptReference\":null}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/warranties" },
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.collectionVariables.set('testWarrantyDate', new Date().toISOString().slice(0, 10));"] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('warranty created with expiry and one-time QR token', function () {", "  pm.response.to.have.status(201);", "  const data = pm.response.json().data;", "  pm.collectionVariables.set('testWarrantyId', String(data.id));", "  pm.collectionVariables.set('testQrToken', data.qr.opaqueToken);", "  pm.expect(data.expiresOn).to.be.a('string');", "});"] } }
+          ]
+        },
+        {
+          "name": "Search by serial number",
+          "request": { "method": "GET", "url": "{{baseUrl}}/warranties?serialNumber={{testSerialNumber}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('receipt-free identifier search works', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().data).to.be.an('array');", "});"] } }]
+        },
+        {
+          "name": "View dedicated warranty",
+          "request": { "method": "GET", "url": "{{baseUrl}}/warranties/{{testWarrantyId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('warranty details returned', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().data).to.have.property('status');", "});"] } }]
+        },
+        {
+          "name": "Verify valid QR",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"opaqueToken\":\"{{testQrToken}}\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/verification/qr" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('QR result is privacy-limited', function () {", "  pm.response.to.have.status(200);", "  const data = pm.response.json().data;", "  pm.expect(data).to.have.property('codeRecognized', true);", "  pm.expect(data).not.to.have.property('customerName');", "});"] } }]
+        },
+        {
+          "name": "Reject unknown QR",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"opaqueToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/verification/qr" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('unknown QR is not reported valid', function () {", "  pm.response.to.have.status(404);", "});"] } }]
+        }
+      ]
+    },
+    {
+      "name": "ClaimController",
+      "item": [
+        {
+          "name": "Login - staff",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"email\":\"{{staffEmail}}\",\"password\":\"{{staffPassword}}\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/auth/session" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.response.to.have.status(200);", "pm.collectionVariables.set('csrfToken', pm.response.json().data.csrfToken);"] } }]
+        },
+        {
+          "name": "Submit claim for dedicated warranty",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"description\":\"Dedicated Postman claim test {{$timestamp}}\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/warranties/{{testWarrantyId}}/claims" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('claim created with initial history', function () {", "  pm.response.to.have.status(201);", "  const data = pm.response.json().data;", "  pm.collectionVariables.set('testClaimId', String(data.id));", "  pm.expect(data.history).to.be.an('array');", "});"] } }]
+        },
+        {
+          "name": "List claims",
+          "request": { "method": "GET", "url": "{{baseUrl}}/claims?page=1&limit=10" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('claims list returns pagination', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().meta).to.have.property('total');", "});"] } }]
+        },
+        {
+          "name": "View dedicated claim and history",
+          "request": { "method": "GET", "url": "{{baseUrl}}/claims/{{testClaimId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('claim history is returned', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().data.history).to.be.an('array');", "});"] } }]
+        },
+        {
+          "name": "Reject invalid claim decision",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"decision\":\"maybe\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/claims/{{testClaimId}}/decision" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('invalid claim decision rejected', function () {", "  pm.response.to.have.status(422);", "});"] } }]
+        },
+        {
+          "name": "Approve dedicated claim",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"decision\":\"approved\",\"reason\":\"Approved for test workflow.\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/claims/{{testClaimId}}/decision" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('claim decision saved', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().data.status).to.eql('approved');", "});"] } }]
+        }
+      ]
+    },
+    {
+      "name": "RepairController",
+      "item": [
+        {
+          "name": "Create repair for dedicated claim",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"status\":\"in_progress\",\"notes\":\"Dedicated Postman repair test\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/claims/{{testClaimId}}/repairs" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('repair created', function () {", "  pm.response.to.have.status(201);", "  pm.collectionVariables.set('testRepairId', String(pm.response.json().data.id));", "});"] } }]
+        },
+        {
+          "name": "Complete dedicated repair",
+          "request": { "method": "PATCH", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"status\":\"completed\",\"notes\":\"Test repair complete\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/repairs/{{testRepairId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('repair completion is recorded', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().data.status).to.eql('completed');", "});"] } }]
+        }
+      ]
+    },
+    {
+      "name": "ReplacementController",
+      "item": [
+        {
+          "name": "Request replacement for dedicated claim",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/claims/{{testClaimId}}/replacements" },
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.collectionVariables.set('testReplacementId', '0');"] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('replacement request returns 201', function () {", "  pm.response.to.have.status(201);", "});", "if (pm.response.code === 201) {", "  const data = pm.response.json().data;", "  pm.test('replacement response contains a pending record and ID', function () {", "    pm.expect(data.status).to.eql('pending');", "    pm.expect(Number(data.id)).to.be.above(0);", "  });", "  if (data && Number.isSafeInteger(Number(data.id)) && Number(data.id) > 0) {", "    pm.collectionVariables.set('testReplacementId', String(data.id));", "  }", "}"] } }
+          ],
+          "description": "If creation does not return 201 with a replacement ID, stop this folder; the following replacement requests require that ID. Do not retry against the same claim until checking whether the previous request committed."
+        },
+        {
+          "name": "Staff forbidden from manager decision",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"decision\":\"approved\",\"reason\":\"Must be denied for staff.\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/replacements/{{testReplacementId}}/decision", "description": "Run while authenticated as staff, before manager login." },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('staff cannot decide a replacement', function () {", "  pm.response.to.have.status(403);", "});"] } }]
+        },
+        {
+          "name": "Block premature finalization",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"replacementProductItemId\":{{testReplacementItemId}}}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/replacements/{{testReplacementId}}/finalize" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('pending replacement cannot be finalized', function () {", "  pm.response.to.have.status(409);", "});"] } }]
+        },
+        {
+          "name": "Login - manager",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"email\":\"{{managerEmail}}\",\"password\":\"{{managerPassword}}\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/auth/session" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.response.to.have.status(200);", "pm.collectionVariables.set('csrfToken', pm.response.json().data.csrfToken);"] } }]
+        },
+        {
+          "name": "Manager approves replacement",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"decision\":\"approved\",\"reason\":\"Approved in dedicated local test.\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/replacements/{{testReplacementId}}/decision" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('manager decision succeeds', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().data.status).to.eql('approved');", "});"] } }]
+        },
+        {
+          "name": "Finalize approved replacement",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{\"replacementProductItemId\":{{testReplacementItemId}}}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/replacements/{{testReplacementId}}/finalize" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('approved replacement finalizes with a matching different item', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().data.status).to.eql('finalized');", "});"] } }]
+        }
+      ]
+    },
+    {
+      "name": "ReportController",
+      "item": [
+        {
+          "name": "Active warranty report",
+          "request": { "method": "GET", "url": "{{baseUrl}}/reports/warranties?category=active&page=1&limit=10" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('active report returns paginated results', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().meta).to.have.property('total');", "});"] } }]
+        },
+        {
+          "name": "Expired warranty report",
+          "request": { "method": "GET", "url": "{{baseUrl}}/reports/warranties?category=expired&page=1&limit=10" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('expired report returns paginated results', function () {", "  pm.response.to.have.status(200);", "});"] } }]
+        },
+        {
+          "name": "Claim-related warranty report",
+          "request": { "method": "GET", "url": "{{baseUrl}}/reports/warranties?category=claim-related&page=1&limit=10" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('claim-related report returns results', function () {", "  pm.response.to.have.status(200);", "});"] } }]
+        }
+      ]
+    },
+    {
+      "name": "DashboardController",
+      "item": [
+        {
+          "name": "Dashboard statistics",
+          "request": { "method": "GET", "url": "{{baseUrl}}/dashboard" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('dashboard exposes aggregate sections', function () {", "  pm.response.to.have.status(200);", "  const data = pm.response.json().data;", "  pm.expect(data).to.have.property('customers');", "  pm.expect(data).to.have.property('products');", "  pm.expect(data).to.have.property('warranties');", "  pm.expect(data).to.have.property('claims');", "  pm.expect(data).to.have.property('repairs');", "});"] } }]
+        }
+      ]
+    },
+    {
+      "name": "WarrantyRevocationController",
+      "item": [
+        {
+          "name": "Login - manager for final revocation",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"email\":\"{{managerEmail}}\",\"password\":\"{{managerPassword}}\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/auth/session" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.response.to.have.status(200);", "pm.collectionVariables.set('csrfToken', pm.response.json().data.csrfToken);"] } }]
+        },
+        {
+          "name": "Revoke dedicated warranty - manager only",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-CSRF-Token", "value": "{{csrfToken}}" }], "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/warranties/{{testWarrantyId}}/revoke" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('dedicated warranty is revoked after workflow tests', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().data.status).to.eql('revoked');", "});"] } }]
+        },
+        {
+          "name": "Login - role-revoked disposable user",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"email\":\"{{testUserEmail}}\",\"password\":\"{{testUserPassword}}\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/auth/session" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('revoked test account can authenticate but has no active role', function () {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().data.user.role).to.eql(null);", "});"] } }]
+        },
+        {
+          "name": "Deny warranty access to role-revoked user",
+          "request": { "method": "GET", "url": "{{baseUrl}}/warranties/{{testWarrantyId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('role-revoked user cannot access warranty records', function () {", "  pm.response.to.have.status(403);", "});"] } }]
+        }
+      ]
+    }
+  ]
+}

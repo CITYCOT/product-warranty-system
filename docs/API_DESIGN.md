@@ -1,20 +1,28 @@
-# Dammaanad REST API Design (Proposed)
+# Dammaanad REST API Design
 
 ## Status and conventions
 
-This is a proposed contract, not an implemented API. Both proposed web and
-Flutter clients use the same JSON REST API and shared database (FR-16).
-Routes use `/api/v1`, HTTPS in production, UTF-8 JSON, UTC timestamps in
-RFC 3339 format, and opaque numeric resource IDs unless noted. Authentication
-transport is undecided (OQ-01); examples use `Authorization: Bearer
-<access-token>` as a placeholder, not a chosen identity provider or real
-credential.
+This document defines the proposed shared JSON REST API contract. The Lab 05
+local PHP implementation covers the listed operations; web and Flutter
+clients are not implemented and runtime behavior is not verified. Both
+clients are designed to use the same API and database (FR-16). Routes use
+`/api/v1`, HTTPS in production, UTF-8 JSON, UTC timestamps in RFC 3339
+format, and opaque numeric resource IDs unless noted. The local API uses a
+native PHP server-side session cookie and a CSRF token on mutations.
+Production identity/session operations still require review.
 
-All routes other than sign-in and public QR verification require
+All routes other than health, sign-in, and public QR verification require
 authentication. Role names and permissions below are proposals that require
 human review; the API is authoritative and clients must not rely on UI-only
 checks. “Staff” includes proposed claims/repair duties until the role matrix
 is approved.
+
+After successful sign-in, the API sets an HttpOnly, SameSite=Strict session
+cookie scoped to `/lab3/api/v1` and returns a CSRF token in the response.
+Mutation requests include `X-CSRF-Token`; Postman manages the cookie jar and
+stores the CSRF token as a collection variable. Sessions expire after an
+idle timeout or an absolute lifetime. `DELETE /auth/session` destroys the
+server-side session and expires the cookie.
 
 ## Proposed authorization summary
 
@@ -40,7 +48,8 @@ checks.
 
 | Method and route | Purpose | Authorization / principal responses |
 |---|---|---|
-| `POST /api/v1/auth/session` | Sign in | Public; 200, 400, 401, 429 |
+| `GET /api/v1/health` | API/database availability | Public; 200, 503 |
+| `POST /api/v1/auth/session` | Sign in | Public; 200, 400, 401 |
 | `DELETE /api/v1/auth/session` | Sign out/revoke current session | Authenticated; 204, 401 |
 | `GET /api/v1/me` | Current identity and effective role | Authenticated; 200, 401 |
 | `GET /api/v1/roles` | List assignable roles | Administrator; 200, 401, 403 |
@@ -49,15 +58,18 @@ checks.
 | `GET /api/v1/customers` | Search customer profiles | Staff/manager within scope; 200, 401, 403, 422 |
 | `POST /api/v1/customers` | Register customer | Staff/manager; 201, 401, 403, 422, 409 |
 | `GET /api/v1/customers/{customerId}` | Retrieve permitted profile | Owner or authorized staff; 200, 403, 404 |
-| `PATCH /api/v1/customers/{customerId}` | Update permitted profile | Owner/authorized staff; 200, 403, 404, 422 |
+| `PUT /api/v1/customers/{customerId}` | Replace permitted profile fields | Owner/authorized staff; all profile fields required; 200, 403, 404, 422 |
+| `PATCH /api/v1/customers/{customerId}` | Partially update permitted profile | Owner/authorized staff; 200, 403, 404, 422 |
 | `GET /api/v1/products` | Search catalog | Authenticated authorized user; 200, 403 |
 | `POST /api/v1/products` | Register catalog product | Staff/manager; 201, 403, 409, 422 |
 | `GET /api/v1/products/{productId}` | Retrieve product | Authenticated authorized user; 200, 404 |
-| `PATCH /api/v1/products/{productId}` | Maintain product fields | Staff/manager; 200, 403, 404, 422 |
+| `PUT /api/v1/products/{productId}` | Replace catalog fields | Staff/manager; all product fields required; 200, 403, 404, 422 |
+| `PATCH /api/v1/products/{productId}` | Partially update product fields | Staff/manager; 200, 403, 404, 422 |
 | `POST /api/v1/products/{productId}/items` | Register physical item/identifiers | Staff/manager; 201, 403, 409, 422 |
 | `GET /api/v1/warranties` | Search existing warranties | Authorized user; 200, 401, 403, 404, 422 |
 | `POST /api/v1/warranties` | Register warranty and QR | Staff/manager; 201, 403, 409, 422 |
 | `GET /api/v1/warranties/{warrantyId}` | Retrieve permitted warranty | Authorized user; 200, 403, 404 |
+| `POST /api/v1/warranties/{warrantyId}/revoke` | Revoke warranty and QR lookup | Manager/administrator; 200, 403, 404, 409 |
 | `POST /api/v1/verification/qr` | Privacy-limited QR check | Public narrow exception; 200 or generic 404 |
 | `POST /api/v1/warranties/{warrantyId}/claims` | Submit claim | Owner; permitted staff-assisted entry; 201, 403, 404, 422 |
 | `GET /api/v1/claims` | List claims in access scope | Claims staff/manager; 200, 403, 422 |
@@ -77,8 +89,9 @@ checks.
 
 ```http
 POST /api/v1/warranties
-Authorization: Bearer <access-token>
+Cookie: DAMMAANADSESSID=<session-cookie>
 Content-Type: application/json
+X-CSRF-Token: <csrf-token>
 ```
 
 ```json
@@ -116,13 +129,13 @@ only when created and must not be logged or persisted in plaintext.
 
 ```http
 GET /api/v1/warranties?imei=356789012340001
-Authorization: Bearer <access-token>
+Cookie: DAMMAANADSESSID=<session-cookie>
 ```
 
 Search accepts one approved search key at a time (customer, product, IMEI,
 or serial) and returns only records in caller scope. The original receipt is
-not required to find an existing registration. A no-match result is `404`;
-it must never imply coverage.
+not required to find an existing registration. A no-match search returns
+`200` with an empty paginated array; it must never imply coverage.
 
 ### Privacy-limited QR check (FR-09)
 
@@ -150,15 +163,15 @@ not mean that coverage is active. `warrantyStatus` communicates the computed
 coverage state. The response contains no customer name, contact details,
 receipt reference, or raw database identifiers. Invalid, unknown, or revoked
 token cases return a generic `404` result so they are not represented as a
-valid registration. Rate limits and token revocation policy require review
-before implementation.
+valid registration. Rate limiting is not implemented and requires review.
 
 ### Claim submission and decision (FR-10–FR-11)
 
 ```http
 POST /api/v1/warranties/920/claims
-Authorization: Bearer <access-token>
+Cookie: DAMMAANADSESSID=<session-cookie>
 Content-Type: application/json
+X-CSRF-Token: <csrf-token>
 ```
 
 ```json
@@ -167,8 +180,9 @@ Content-Type: application/json
 
 ```http
 POST /api/v1/claims/501/decision
-Authorization: Bearer <claims-authorized-token>
+Cookie: DAMMAANADSESSID=<session-cookie>
 Content-Type: application/json
+X-CSRF-Token: <csrf-token>
 ```
 
 ```json
@@ -193,7 +207,8 @@ authorized staff submits a request under the claim, then a manager decides:
 { "decision": "approved", "reason": "Approved after service assessment." }
 ```
 
-Only after manager approval may authorized staff call the finalize route:
+Only after manager approval may authorized staff call the finalize route.
+Mutation requests also include the session cookie and `X-CSRF-Token`:
 
 ```json
 { "replacementProductItemId": 205 }
@@ -208,7 +223,7 @@ returns `403`.
 ```http
 GET /api/v1/reports/warranties?category=expired&from=2026-01-01&to=2026-12-31
 GET /api/v1/dashboard
-Authorization: Bearer <access-token>
+Cookie: DAMMAANADSESSID=<session-cookie>
 ```
 
 Report categories are `active`, `expired`, and `claim-related`. Report and
@@ -246,7 +261,7 @@ across clients and the shared API.
 | 404 | Resource not found; generic unknown/invalid QR response |
 | 409 | Duplicate identifier, conflicting state, or approval precondition |
 | 422 | Syntactically valid request with field/business validation errors |
-| 429 | Rate limit exceeded |
+| 429 | Reserved for rate limiting; not currently implemented by this local API |
 | 500 | Unexpected server failure; generic public response, correlated internally |
 
 Errors must not disclose whether a password/email pair partly matched, reveal
@@ -284,3 +299,7 @@ OQ-12 report measures, and OQ-13 privacy/retention/service targets. API
 contract tests, negative role/ownership tests, consistency tests between
 clients, and NFR performance/security tests remain proposed; none is claimed
 as run.
+
+The local API does not currently enforce login rate limits. A persistent
+rate-limit design would require an additive `auth_login_attempts` table or
+an approved shared limiter; no such migration is included or executed.

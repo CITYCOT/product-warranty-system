@@ -9,9 +9,11 @@ expiry calculations, IMEI/serial identification, claims, repairs,
 manager-approved replacements, QR verification, and warranty reports.
 
 The project proposes web and mobile applications, a shared REST API, and a
-relational database. This workspace contains Lab 03 planning documents and
-proposed Lab 04 design artifacts; it does not claim that a real interview,
-implementation, client approval, or testing has occurred.
+relational database. This workspace contains Lab 03 planning documents,
+proposed Lab 04 design artifacts, and the local Lab 05 PHP API. It does not
+claim that a real interview or client approval has occurred. Human-reported
+Lab 05 test results are summarized below and are not independently verified;
+web and mobile clients remain unimplemented.
 
 ## Initial Academic Scope
 
@@ -47,8 +49,8 @@ relational database is the source of truth for users, customers, products,
 identifiers, warranties, claims, repairs, and replacements. The clients do
 not maintain separate warranty databases.
 
-Technology, deployment, identity-provider, and QR implementation choices are
-not specified.
+At the end of Lab 04, technology, deployment, identity-provider, and QR
+implementation choices were not specified.
 
 ## Issue-Aligned Documentation
 
@@ -74,14 +76,15 @@ API requirement is `FR-16`.
 
 The hypothetical scenario and supplied issue titles are planning inputs, not
 verified client statements or evidence that GitHub issues were retrieved.
-Priorities, estimates, and policy decisions are proposals. No application
-code, commit, or push is part of this documentation revision.
+Priorities, estimates, and policy decisions are proposals. No commit or push
+was made. Lab 05 backend implementation status is documented separately below.
 
 ## Lab 04 — Proposed Design and Architecture
 
-The following artifacts are academic design proposals, not implemented
-functionality. They preserve the Lab 03 requirement and story identifiers,
-including the open policy decisions and proposed quality targets.
+The following artifacts record the Lab 04 academic design proposals; they
+preserve the Lab 03 requirement and story identifiers, including open policy
+decisions and proposed quality targets. The Lab 05 API implementation status
+is described in its own section below.
 
 | Artifact | Description |
 |---|---|
@@ -96,6 +99,10 @@ including the open policy decisions and proposed quality targets.
 | [Sample seed data](database/seed.sql) | Fictional Somali sample data with deliberately unusable password placeholders |
 
 ### XAMPP database setup (manual; not executed)
+
+These import steps apply only to a separate, empty development database
+after approval. They are **not** Lab 05 setup steps for the existing
+`dammaanad_db`; do not rerun them against its existing 11 tables and 80 rows.
 
 1. Start the XAMPP MySQL/MariaDB service.
 2. Open phpMyAdmin or the MySQL command-line client.
@@ -129,6 +136,7 @@ docs/
   ARCHITECTURE.md
   DATABASE_DESIGN.md
   API_DESIGN.md
+  API_TESTS.md
   diagrams/
     use-case.puml
     class.puml
@@ -137,4 +145,141 @@ docs/
 database/
   database.sql
   seed.sql
+api/
+  config/
+  controllers/
+  helpers/
+  middleware/
+  index.php
+  .htaccess
+postman/
+  Dammaanad.postman_collection.json
 ```
+
+## Lab 05 — PHP REST API (Local Development)
+
+The `api/` directory now contains a native PHP 8.2/PDO REST API for the
+documented warranty-management workflows. It uses server-side PHP sessions,
+an HttpOnly/SameSite cookie, CSRF tokens for mutations, role checks and
+parameterized PDO statements. The web and Flutter clients are not implemented.
+The API is development code requiring the remaining verification listed in
+[API test procedures](docs/API_TESTS.md).
+
+### Existing database safety
+
+The existing `dammaanad_db` and its data must be preserved. **Do not import
+`database/database.sql` or `database/seed.sql` over the existing database**
+as part of Lab 05. The API uses the existing 11-table schema, including
+`claim_status_history`; it requires no token/session migration. PHP session
+state is stored by PHP, not in MariaDB. No SQL was executed for this work.
+
+### Local configuration
+
+The defaults target XAMPP on this machine (`127.0.0.1:3306`, database
+`dammaanad_db`, local MySQL user `root` with an empty password). They are for
+local development only. Prefer setting Apache-process environment variables
+and restarting Apache; do not put real passwords in source control.
+
+| Variable | Local default / purpose |
+|---|---|
+| `APP_ENV` | `local` |
+| `APP_BASE_PATH` | `/lab3` |
+| `API_BASE_PATH` | `/lab3/api/v1` |
+| `DB_HOST` | `127.0.0.1` |
+| `DB_PORT` | `3306` |
+| `DB_NAME` | `dammaanad_db` |
+| `DB_USER` | `root` (local only) |
+| `DB_PASSWORD` | empty (local XAMPP default only) |
+| `APP_TIMEZONE` | `UTC` |
+| `SESSION_IDLE_TIMEOUT` | `1800` seconds |
+| `SESSION_ABSOLUTE_TIMEOUT` | `28800` seconds |
+| `SESSION_NAME` | `DAMMAANADSESSID` |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost,http://127.0.0.1` |
+| `WARRANTY_DATE_BOUNDARY` | `inclusive`; provisional, allowed values `inclusive` or `exclusive` |
+
+Confirm Apache's PHP 8.2 configuration enables `pdo_mysql`, JSON, and PHP
+sessions. `mbstring` is used when available; validation has a byte-length
+fallback. Use HTTPS for non-local environments. Do not expose this local
+configuration to a public network.
+
+### Apache routing and health check
+
+Enable `mod_rewrite`, permit `.htaccess` overrides for this project, and
+restart Apache. The API base URL is
+`http://localhost/lab3/api/v1`; an unauthenticated health check is
+`GET http://localhost/lab3/api/v1/health`. A healthy response reports both
+the API and database as `available`; if PDO cannot connect, the health route
+returns HTTP 503 with database `unavailable`.
+
+If rewrite support cannot be enabled, use the router fallback:
+`http://localhost/lab3/api/index.php?route=health`; append route segments to
+`route`, for example `?route=auth/session`. Verify Apache accepts query
+strings and that the API directory remains under the local project.
+
+### Secure local test accounts
+
+The seeded demo users have unusable password placeholders and cannot sign in.
+Do not replace or edit those users. Create separate local-only accounts via
+phpMyAdmin using the existing four role rows and unique emails:
+`api.admin.local@example.test`, `api.manager.local@example.test`,
+`api.staff.local@example.test`, and `api.customer.local@example.test`.
+
+Generate a password hash locally with PHP's `password_hash($password,
+PASSWORD_DEFAULT)` for a strong local test password. Do not put the password
+or generated hash in this repository, Postman collection, screenshots, or
+shared logs. In phpMyAdmin, insert one new `users` row per role using that
+role's existing ID, a unique email, the generated hash, and `is_active=1`.
+Then create a `customers` profile linked to the customer test user's ID via
+`customers.user_id`; use a separate disposable user for role-assignment and
+role-revocation tests. Check whether each email already exists before adding
+it to avoid duplicate inserts. Do not use any existing seeded account for
+mutating role tests.
+
+Enter the four role-account passwords and the disposable role-test password
+only into a private Postman environment (password values are blank in the
+committed collection). The customer test account must have a linked profile
+for ownership-scoped tests. Never use a seeded user as the disposable
+role-test account.
+
+### API contract and Postman
+
+See [API Design](docs/API_DESIGN.md) for routes, authorization, payloads and
+errors. The importable Postman v2.1 collection is
+[Dammaanad.postman_collection.json](postman/Dammaanad.postman_collection.json).
+Import it into Postman, set the four role-account passwords and separate
+role-test password in a private environment, and retain the collection's
+local `baseUrl`. Postman stores the HttpOnly session cookie in its cookie jar;
+login tests extract the CSRF token
+into a collection variable for mutation requests. The collection contains no
+live token or real credential.
+
+Run the request folders in order, with
+`WarrantyRevocationController` last so the warranty remains available to
+claim/replacement tests. Mutation tests create dedicated customer,
+product, item, warranty, claim, repair, and replacement records; these
+records are retained because the API intentionally provides no hard-delete
+endpoint. Do not run role changes unless `testUserId` identifies a separate
+disposable local user and `testRoleId` a valid existing role.
+
+## Lab 05 testing report — human-reported, 2026-12-22
+
+- All **56 Postman requests** reportedly returned their expected HTTP status
+  codes after the replacement fix. The per-request expected/reported code
+  table and test case IDs are in [API Tests](docs/API_TESTS.md). This is
+  status-code reporting only; no Postman assertion export was provided, so
+  this README does not claim that every automated assertion passed.
+- API health and database connectivity were reported as passing.
+- PHP syntax validation reportedly passed for all 18 PHP files **before**
+  the final ReplacementController revision. Syntax validation after that
+  revision remains pending.
+- Replacement creation initially returned 409, followed by three dependent
+  404 responses. A pending replacement record was found in the database.
+  After the controller revision, approval and finalization were reported
+  successful, the database status was confirmed as `finalized`, and a fresh
+  replacement request returned 201.
+
+These are human-provided results, not independently verified in this
+documentation update. Schema/foreign-key validation, preservation of all
+existing records, full response-body assertions, and remaining production
+and client verification are still outstanding. See
+[API Tests](docs/API_TESTS.md) for details and limitations.
