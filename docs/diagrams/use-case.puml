@@ -1,0 +1,75 @@
+@startuml
+title Dammaanad - Warranty Management Use Cases
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam actorStyle awesome
+
+actor Customer
+actor Staff
+actor Manager
+actor Administrator
+
+rectangle "Dammaanad Warranty System" {
+  usecase "Sign in / Sign out" as UCAuth
+  usecase "Assign / change / revoke user roles" as UCRoles
+  usecase "Register / update customer" as UCCustomer
+  usecase "Register / maintain product" as UCProduct
+  usecase "Verify IMEI / serial number" as UCIdentifier
+  usecase "Register warranty" as UCWarranty
+  usecase "Calculate warranty expiry" as UCExpiry
+  usecase "Search and verify warranty" as UCSearch
+  usecase "Verify warranty by QR" as UCQR
+  usecase "Submit claim" as UCSubmitClaim
+  usecase "Review claim\n(approve / reject)" as UCReviewClaim
+  usecase "Record claim decision\nand reason" as UCDecision
+  usecase "Manage repairs" as UCRepair
+  usecase "Request replacement" as UCRequestReplacement
+  usecase "Approve / reject replacement" as UCApproveReplacement
+  usecase "Finalize approved replacement" as UCFinalizeReplacement
+  usecase "View warranty reports" as UCReports
+  usecase "View dashboard / statistics" as UCDashboard
+}
+
+Customer --> UCAuth
+Customer --> UCSubmitClaim
+Customer --> UCQR
+Customer --> UCSearch
+Staff --> UCAuth
+Staff --> UCCustomer
+Staff --> UCProduct
+Staff --> UCIdentifier
+Staff --> UCWarranty
+Staff --> UCSearch
+Staff --> UCQR
+Staff --> UCSubmitClaim : assist where permitted
+Staff --> UCRepair
+Staff --> UCRequestReplacement
+Staff --> UCFinalizeReplacement
+Manager --> UCAuth
+Manager --> UCApproveReplacement
+Manager --> UCReports
+Manager --> UCDashboard
+Manager --> UCSearch
+Administrator --> UCAuth
+Administrator --> UCRoles
+Administrator --> UCReports
+
+UCWarranty .> UCIdentifier : <<include>>
+UCWarranty .> UCExpiry : <<include>>
+UCReviewClaim .> UCDecision : <<include>>
+note right of UCQR
+  Public verification is privacy-limited.
+  The result must not expose customer
+  personal information. Invalid, unknown,
+  or revoked tokens are not valid.
+end note
+note bottom of UCFinalizeReplacement
+  Finalization is blocked until an authorized
+  manager has approved the request.
+end note
+note bottom of UCAuth
+  Protected operations require authentication
+  and API-enforced role authorization.
+end note
+@enduml

@@ -1,0 +1,193 @@
+@startuml
+title Dammaanad - Domain Class Diagram
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+hide empty members
+
+enum WarrantyStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+enum ClaimStatus {
+  SUBMITTED
+  APPROVED
+  REJECTED
+  IN_REPAIR
+  RESOLVED
+  CLOSED
+}
+enum ReplacementStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  FINALIZED
+}
+enum RepairStatus {
+  REQUESTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+class Role {
+  +id: BIGINT
+  +name: VARCHAR(32)
+  +description: VARCHAR(255)
+  +createdAt: DATETIME
+  +assignTo(user: User): void
+  +revokeFrom(user: User): void
+}
+class User {
+  +id: BIGINT
+  +roleId: BIGINT?
+  +fullName: VARCHAR(160)
+  +email: VARCHAR(254)
+  +passwordHash: VARCHAR(255)
+  +isActive: BOOLEAN
+  +createdAt: DATETIME
+  +updatedAt: DATETIME
+  +authenticate(password: String): BOOLEAN
+  +hasPermission(action: String): BOOLEAN
+}
+class Customer {
+  +id: BIGINT
+  +userId: BIGINT?
+  +fullName: VARCHAR(160)
+  +phone: VARCHAR(32)?
+  +email: VARCHAR(254)?
+  +createdAt: DATETIME
+  +updatedAt: DATETIME
+  +updateProfile(): void
+}
+class Product {
+  +id: BIGINT
+  +sku: VARCHAR(64)
+  +brand: VARCHAR(100)
+  +model: VARCHAR(120)
+  +category: VARCHAR(80)
+  +description: VARCHAR(500)?
+  +createdAt: DATETIME
+  +updatedAt: DATETIME
+  +identifyItem(serial: String?, imei: String?): ProductItem
+}
+class ProductItem {
+  +id: BIGINT
+  +productId: BIGINT
+  +serialNumber: VARCHAR(100)?
+  +imei: CHAR(15)?
+  +createdAt: DATETIME
+  +validateIdentifiers(): BOOLEAN
+}
+class Warranty {
+  +id: BIGINT
+  +customerId: BIGINT
+  +productItemId: BIGINT
+  +registeredBy: BIGINT
+  +purchaseDate: DATE?
+  +coverageStart: DATE
+  +coverageDurationDays: SMALLINT
+  +expiresOn: DATE
+  +receiptReference: VARCHAR(120)?
+  +qrTokenHash: CHAR(64)
+  +revokedAt: DATETIME?
+  +createdAt: DATETIME
+  +updatedAt: DATETIME
+  +statusOn(date: DATE): WarrantyStatus
+  +verify(): VerificationResult
+}
+class Claim {
+  +id: BIGINT
+  +warrantyId: BIGINT
+  +submittedBy: BIGINT?
+  +description: TEXT
+  +status: ClaimStatus
+  +createdAt: DATETIME
+  +updatedAt: DATETIME
+  +submit(): void
+  +recordDecision(status: ClaimStatus, reason: String): void
+}
+class ClaimStatusHistory {
+  +id: BIGINT
+  +claimId: BIGINT
+  +changedBy: BIGINT?
+  +previousStatus: ClaimStatus?
+  +newStatus: ClaimStatus
+  +reason: TEXT?
+  +changedAt: DATETIME
+  +append(previous: ClaimStatus?, next: ClaimStatus, reason: String?): void
+}
+class Repair {
+  +id: BIGINT
+  +claimId: BIGINT
+  +createdBy: BIGINT
+  +status: RepairStatus
+  +openedAt: DATETIME
+  +completedAt: DATETIME?
+  +notes: TEXT?
+  +createdAt: DATETIME
+  +updatedAt: DATETIME
+  +updateStatus(status: String): void
+}
+class Replacement {
+  +id: BIGINT
+  +claimId: BIGINT
+  +requestedBy: BIGINT
+  +status: ReplacementStatus
+  +decisionBy: BIGINT?
+  +decisionAt: DATETIME?
+  +decisionReason: TEXT?
+  +replacementProductItemId: BIGINT?
+  +finalizedAt: DATETIME?
+  +createdAt: DATETIME
+  +updatedAt: DATETIME
+  +decide(manager: User, approved: BOOLEAN, reason: String?): void
+  +finalize(item: ProductItem): void
+}
+class AuditLog {
+  +id: BIGINT
+  +actorUserId: BIGINT?
+  +action: VARCHAR(80)
+  +entityType: VARCHAR(40)
+  +entityId: BIGINT?
+  +occurredAt: DATETIME
+  +ipAddress: VARCHAR(45)?
+  +record(): void
+}
+class VerificationResult {
+  +isValid: BOOLEAN
+  +status: WarrantyStatus?
+  +expiresOn: DATE?
+}
+
+Role "0..1" -- "0..*" User : assigned role
+User "0..1" -- "0..1" Customer : customer login
+Product "1" -- "0..*" ProductItem : catalog item
+Customer "1" -- "0..*" Warranty : owns registration
+ProductItem "1" -- "0..*" Warranty : covered device
+User "1" -- "0..*" Warranty : registers
+Warranty "1" -- "0..*" Claim : claim history
+User "0..1" -- "0..*" Claim : submits
+Claim "1" -- "0..*" Repair : service records
+Claim "1" -- "0..*" ClaimStatusHistory : status changes
+User "0..1" -- "0..*" ClaimStatusHistory : records
+User "1" -- "0..*" Repair : records
+Claim "1" -- "0..*" Replacement : replacement requests
+User "1" -- "0..*" Replacement : requests
+User "0..1" -- "0..*" Replacement : manager decision
+ProductItem "0..1" -- "0..*" Replacement : replacement device
+User "0..1" -- "0..*" AuditLog : audit actor
+Warranty ..> VerificationResult : produces
+
+note bottom of Warranty
+  Status is evaluated from expiresOn, revokedAt,
+  the current date, and the date-boundary policy
+  approved for implementation; it is not a stored
+  mutable status field.
+end note
+note bottom of Replacement
+  finalizedAt may be set only after an approved
+  manager decision. Authorization is enforced by
+  the shared API; this is a proposed design.
+end note
+@enduml
