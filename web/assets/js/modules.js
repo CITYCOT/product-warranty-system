@@ -2,6 +2,8 @@ import { renderCustomerModule, renderProductModule } from "./records.js";
 import { renderWarrantyModule, renderQrVerification } from "./warranties.js";
 import { renderClaimModule, renderRepairModule, renderReplacementModule } from "./service.js";
 import { renderAdminModule } from "./admin.js";
+import { errorMessage } from "./api.js";
+import { t } from "./i18n.js";
 import { localText, node } from "./module-ui.js";
 import { renderPublicQrForm } from "./warranties.js";
 
@@ -13,13 +15,13 @@ const moduleTitles = {
     products: ["Product catalog", "Kaydka alaabta"],
     "warranty-registration": ["Register a warranty", "Diiwaangeli dammaanad"],
     "warranty-lookup": ["Warranty lookup", "Raadi dammaanad"],
-    "qr-verification": ["QR verification", "Hubinta QR"],
+    "qr-verification": ["Verify a warranty", "Hubi dammaanad"],
     claims: ["Claims and service", "Codsiyada iyo adeegga"],
     "repairs": ["Repair updates", "Cusboonaysiinta dayactirka"],
     replacements: ["Replacement requests", "Codsiyada beddelka"],
     reports: ["Warranty reports", "Warbixinnada dammaanadda"],
     "users-and-roles": ["Users and roles", "Isticmaalayaasha iyo doorarka"],
-    settings: ["Preferences and integration status", "Doorbidyada iyo xaaladda isku-xirka"],
+    settings: ["Settings", "Dejinta"],
     "my-warranties": ["My warranties", "Dammaanadahayga"],
     "submit-claim": ["Submit a claim", "Gudbi codsi"],
     "claim-tracking": ["Claim tracking", "La socodka codsiga"],
@@ -86,9 +88,7 @@ export async function renderModule(module, user, options = {}) {
         const panel = node("section", "surface-card module-error");
         panel.append(
             node("h2", "", localText("This screen could not be loaded", "Boggan lama soo rari karin")),
-            node("p", "muted", error instanceof Error ? error.message : localText(
-                "An unexpected error occurred.", "Cilad lama filaan ah ayaa dhacday."
-            ))
+            node("p", "muted", errorMessage(error, t))
         );
         const retry = node("button", "button button-secondary", localText("Try again", "Mar kale isku day"));
         retry.type = "button";
@@ -115,7 +115,7 @@ export async function renderPublicVerification(tokenToPreserve) {
         const cleanup = await renderPublicQrForm(root);
         if (typeof cleanup === "function") publicCleanup = cleanup;
         const token = root.querySelector('[name="opaqueToken"]');
-        if (token) token.value = previousToken;
+        if (token && previousToken) token.value = previousToken;
     } catch {
         root.replaceChildren(node("p", "inline-error", localText(
             "The verification screen could not be initialized.", "Shaashadda hubinta lama bilaabi karin."

@@ -45,7 +45,7 @@ final class ProductController
 
     public function create(): never
     {
-        $actor = requireRole('staff', 'manager', 'administrator');
+        $actor = requireRole('staff', 'manager');
         $input = readJsonBody();
         $data = $this->validateProduct($input, true);
         $id = runTransaction($this->pdo, function () use ($data, $actor): int {
@@ -79,7 +79,7 @@ final class ProductController
 
     public function update(int $productId, bool $replace = false): never
     {
-        $actor = requireRole('staff', 'manager', 'administrator');
+        $actor = requireRole('staff', 'manager');
         $input = readJsonBody();
         $allowed = ['sku', 'brand', 'model', 'category', 'description'];
         if (array_diff(array_keys($input), $allowed) !== [] || $input === []) {

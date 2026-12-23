@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../helpers/response.php';
 require_once __DIR__ . '/../helpers/validation.php';
+require_once __DIR__ . '/../helpers/business_rules.php';
+require_once __DIR__ . '/../helpers/security.php';
 require_once __DIR__ . '/../middleware/roles.php';
 
 final class WarrantyController
@@ -13,7 +15,7 @@ final class WarrantyController
 
     public function create(): never
     {
-        $actor = requireRole('staff', 'manager', 'administrator');
+        $actor = requireRole('staff', 'manager');
         $input = readJsonBody();
         $customerId = positiveInt($input['customerId'] ?? null, 'customerId');
         $itemId = positiveInt($input['productItemId'] ?? null, 'productItemId');
@@ -31,17 +33,10 @@ final class WarrantyController
         if (!$customer->fetchColumn()) {
             apiError(404, 'NOT_FOUND', 'The requested customer was not found.');
         }
-        $item = $this->pdo->prepare('SELECT id FROM product_items WHERE id = :id');
-        $item->execute(['id' => $itemId]);
-        if (!$item->fetchColumn()) {
-            apiError(404, 'NOT_FOUND', 'The requested product item was not found.');
-        }
-
         $start = new DateTimeImmutable($coverageStart);
         $daysToAdd = $duration - (WARRANTY_DATE_BOUNDARY === 'inclusive' ? 1 : 0);
         $expiresOn = $start->modify('+' . $daysToAdd . ' days')->format('Y-m-d');
-        $qrToken = bin2hex(random_bytes(32));
-        $tokenHash = hash('sha256', $qrToken);
+        [$qrToken, $tokenHash] = newQrToken();
 
         $id = runTransaction($this->pdo, function () use (
             $customerId,
@@ -54,6 +49,14 @@ final class WarrantyController
             $receipt,
             $tokenHash
         ): int {
+            // Lock the physical item so two registrations for it cannot overlap.
+            $item = $this->pdo->prepare('SELECT id FROM product_items WHERE id = :id FOR UPDATE');
+            $item->execute(['id' => $itemId]);
+            if (!$item->fetchColumn()) {
+                apiError(404, 'NOT_FOUND', 'The requested product item was not found.');
+            }
+            assertNoOverlappingWarranty($this->pdo, $itemId, $coverageStart, $expiresOn);
+
             $statement = $this->pdo->prepare(
                 'INSERT INTO warranties
                  (customer_id, product_item_id, registered_by, purchase_date, coverage_start,
@@ -83,7 +86,8 @@ final class WarrantyController
             'status' => warrantyStatus($expiresOn, null),
             'coverageStart' => $coverageStart,
             'expiresOn' => $expiresOn,
-            'qr' => ['opaqueToken' => $qrToken],
+            // The raw token is returned only here; the database keeps its SHA-256 hash.
+            'qr' => qrPayload($qrToken),
         ]);
     }
 
@@ -122,14 +126,14 @@ final class WarrantyController
                     break;
                 case 'customer':
                     $filters[] = '(c.full_name LIKE :customer_name OR c.email LIKE :customer_email OR c.phone LIKE :customer_phone)';
-                    $search = '%' . trim((string) $_GET[$key]) . '%';
+                    $search = likePattern(trim((string) $_GET[$key]));
                     $params['customer_name'] = $search;
                     $params['customer_email'] = $search;
                     $params['customer_phone'] = $search;
                     break;
                 case 'product':
                     $filters[] = '(p.sku LIKE :product_sku OR p.brand LIKE :product_brand OR p.model LIKE :product_model)';
-                    $search = '%' . trim((string) $_GET[$key]) . '%';
+                    $search = likePattern(trim((string) $_GET[$key]));
                     $params['product_sku'] = $search;
                     $params['product_brand'] = $search;
                     $params['product_model'] = $search;
@@ -146,6 +150,10 @@ final class WarrantyController
         } elseif (!in_array($user['role'], ['staff', 'manager', 'administrator'], true)) {
             apiError(403, 'FORBIDDEN', 'You are not authorized to search warranties.');
         }
+        $statusFilter = warrantyStatusFilter('w');
+        if ($statusFilter !== null) {
+            $filters[] = '(' . $statusFilter . ')';
+        }
         $where = $filters === [] ? '' : ' WHERE ' . implode(' AND ', $filters);
         $joins = ' FROM warranties w
                    JOIN customers c ON c.id = w.customer_id
@@ -158,11 +166,11 @@ final class WarrantyController
 
         $statement = $this->pdo->prepare(
             'SELECT w.id, w.customer_id AS customerId, w.product_item_id AS productItemId,
-                    c.full_name AS customerName, p.sku, p.brand, p.model,
+                    c.full_name AS customerName, p.sku, p.brand, p.model, p.category,
                     pi.serial_number AS serialNumber, pi.imei, w.purchase_date AS purchaseDate,
                     w.coverage_start AS coverageStart, w.coverage_duration_days AS coverageDurationDays,
                     w.expires_on AS expiresOn, w.receipt_reference AS receiptReference,
-                    w.revoked_at AS revokedAt' . $joins . $where .
+                    w.revoked_at AS revokedAt, ' . $this->transferColumns() . $joins . $where .
             ' ORDER BY w.id DESC LIMIT :limit OFFSET :offset'
         );
         $this->bindParams($statement, $params);
@@ -179,10 +187,10 @@ final class WarrantyController
         $statement = $this->pdo->prepare(
             'SELECT w.id, w.customer_id AS customerId, w.product_item_id AS productItemId,
                     c.full_name AS customerName, c.phone AS customerPhone, c.email AS customerEmail,
-                    p.sku, p.brand, p.model, pi.serial_number AS serialNumber, pi.imei,
+                    p.sku, p.brand, p.model, p.category, pi.serial_number AS serialNumber, pi.imei,
                     w.purchase_date AS purchaseDate, w.coverage_start AS coverageStart,
                     w.coverage_duration_days AS coverageDurationDays, w.expires_on AS expiresOn,
-                    w.receipt_reference AS receiptReference, w.revoked_at AS revokedAt
+                    w.receipt_reference AS receiptReference, w.revoked_at AS revokedAt, ' . $this->transferColumns() . '
              FROM warranties w
              JOIN customers c ON c.id = w.customer_id
              JOIN product_items pi ON pi.id = w.product_item_id
@@ -197,26 +205,87 @@ final class WarrantyController
         sendSuccess(200, $this->publicWarranty($row));
     }
 
+    /**
+     * Public QR check. Returns only whether the code is recognised, the coverage
+     * status and the expiry date: no customer or product details. Failed lookups
+     * are audited without the token and limited per network address.
+     */
     public function verifyQr(): never
     {
+        $ip = clientIp();
+        $window = LOGIN_THROTTLE_WINDOW_MINUTES;
+        if ($ip !== null && countRecentAudit($this->pdo, 'qr.verification_failed', ['ip_address' => $ip], $window) >= QR_VERIFY_MAX_IP_FAILURES) {
+            throttleError('RATE_LIMITED', 'Too many unrecognised codes from this network. Try again later.', $window);
+        }
         $input = readJsonBody();
-        $token = requiredString($input, 'opaqueToken', 128, 'opaqueToken');
-        if (preg_match('/^[a-f0-9]{64}$/D', $token) !== 1 ||
-            array_diff(array_keys($input), ['opaqueToken']) !== []) {
-            apiError(404, 'QR_NOT_FOUND', 'The QR code is invalid or unavailable.');
+        $token = is_string($input['opaqueToken'] ?? null) ? strtolower(trim($input['opaqueToken'])) : '';
+        $warranty = false;
+        if (preg_match('/^[a-f0-9]{64}$/D', $token) === 1 && array_diff(array_keys($input), ['opaqueToken']) === []) {
+            $statement = $this->pdo->prepare(
+                'SELECT expires_on, revoked_at, ' . warrantyTransferredAtSql('w') . ' AS transferred_at
+                 FROM warranties w WHERE w.qr_token_hash = :hash LIMIT 1'
+            );
+            $statement->execute(['hash' => hash('sha256', $token)]);
+            $warranty = $statement->fetch();
         }
-        $statement = $this->pdo->prepare(
-            'SELECT expires_on, revoked_at FROM warranties WHERE qr_token_hash = :hash LIMIT 1'
-        );
-        $statement->execute(['hash' => hash('sha256', $token)]);
-        $warranty = $statement->fetch();
         if (!$warranty || $warranty['revoked_at'] !== null) {
+            writeAudit($this->pdo, null, 'qr.verification_failed', 'warranty', null);
             apiError(404, 'QR_NOT_FOUND', 'The QR code is invalid or unavailable.');
         }
+        $status = warrantyStatus($warranty['expires_on'], $warranty['revoked_at'], $warranty['transferred_at']);
         sendSuccess(200, [
             'codeRecognized' => true,
-            'warrantyStatus' => warrantyStatus($warranty['expires_on'], $warranty['revoked_at']),
-            'expiresOn' => $warranty['expires_on'],
+            'warrantyStatus' => $status,
+            // A transferred warranty's coverage continues on the replacement unit.
+            'expiresOn' => $status === 'transferred' ? null : $warranty['expires_on'],
+        ]);
+    }
+
+    /**
+     * POST /warranties/{id}/qr-token: issues a new verification code and
+     * invalidates the previous one. Staff, managers and the owning customer.
+     */
+    public function reissueQr(int $warrantyId): never
+    {
+        $actor = requireRole('customer', 'staff', 'manager');
+        requireWarrantyAccess($this->pdo, $warrantyId);
+        $input = readJsonBody();
+        if ($input !== []) {
+            validateFields([['field' => 'body', 'code' => 'INVALID_FIELDS', 'message' => 'QR reissue accepts an empty JSON object.']]);
+        }
+        $actorId = (int) $actor['id'];
+        if (countRecentAudit($this->pdo, 'warranty.qr_reissued', ['actor_user_id' => $actorId], 60) >= QR_REISSUE_MAX_PER_ACTOR_HOUR) {
+            throttleError('RATE_LIMITED', 'Too many verification codes issued. Try again later.', 60);
+        }
+        if (countRecentAudit($this->pdo, 'warranty.qr_reissued', ['entity_type' => 'warranty', 'entity_id' => $warrantyId], 1440) >= QR_REISSUE_MAX_PER_WARRANTY_DAY) {
+            throttleError('RATE_LIMITED', 'This warranty has reached its daily limit of new verification codes.', 1440);
+        }
+        [$token, $hash] = newQrToken();
+        runTransaction($this->pdo, function () use ($warrantyId, $hash, $actorId): void {
+            $find = $this->pdo->prepare(
+                'SELECT revoked_at, ' . warrantyTransferredAtSql('w') . ' AS transferred_at FROM warranties w WHERE w.id = :id FOR UPDATE'
+            );
+            $find->execute(['id' => $warrantyId]);
+            $warranty = $find->fetch();
+            if (!$warranty) {
+                apiError(404, 'NOT_FOUND', 'The requested warranty was not found.');
+            }
+            if ($warranty['revoked_at'] !== null) {
+                apiError(409, 'WARRANTY_NOT_ACTIVE', 'A revoked warranty cannot receive a new verification code.');
+            }
+            if ($warranty['transferred_at'] !== null) {
+                apiError(409, 'WARRANTY_TRANSFERRED', 'This warranty was transferred; use the replacement warranty\'s code.');
+            }
+            // Replacing the stored hash invalidates the previous token immediately.
+            $update = $this->pdo->prepare('UPDATE warranties SET qr_token_hash = :hash WHERE id = :id');
+            $update->execute(['hash' => $hash, 'id' => $warrantyId]);
+            writeAudit($this->pdo, $actorId, 'warranty.qr_reissued', 'warranty', $warrantyId);
+        });
+        sendSuccess(201, [
+            'warrantyId' => $warrantyId,
+            'qr' => qrPayload($token),
+            'previousCodeInvalidated' => true,
+            'reissuedAt' => gmdate('Y-m-d\TH:i:s\Z'),
         ]);
     }
 
@@ -228,7 +297,9 @@ final class WarrantyController
             validateFields([['field' => 'body', 'code' => 'INVALID_FIELDS', 'message' => 'Warranty revocation accepts an empty JSON object.']]);
         }
         runTransaction($this->pdo, function () use ($warrantyId, $actor): void {
-            $find = $this->pdo->prepare('SELECT revoked_at FROM warranties WHERE id = :id FOR UPDATE');
+            $find = $this->pdo->prepare(
+                'SELECT revoked_at, ' . warrantyTransferredAtSql('w') . ' AS transferred_at FROM warranties w WHERE w.id = :id FOR UPDATE'
+            );
             $find->execute(['id' => $warrantyId]);
             $warranty = $find->fetch();
             if (!$warranty) {
@@ -237,6 +308,9 @@ final class WarrantyController
             if ($warranty['revoked_at'] !== null) {
                 apiError(409, 'ALREADY_REVOKED', 'The warranty has already been revoked.');
             }
+            if ($warranty['transferred_at'] !== null) {
+                apiError(409, 'WARRANTY_TRANSFERRED', 'This warranty was transferred to a replacement item; revoke the replacement warranty instead.');
+            }
             $update = $this->pdo->prepare('UPDATE warranties SET revoked_at = UTC_TIMESTAMP() WHERE id = :id');
             $update->execute(['id' => $warrantyId]);
             writeAudit($this->pdo, (int) $actor['id'], 'warranty.revoked', 'warranty', $warrantyId);
@@ -244,9 +318,21 @@ final class WarrantyController
         sendSuccess(200, ['id' => $warrantyId, 'status' => 'revoked']);
     }
 
+    private function transferColumns(): string
+    {
+        if (!warrantyTransferEnabled($this->pdo)) {
+            return 'NULL AS transferredAt, NULL AS transferredFromWarrantyId, NULL AS transferredToWarrantyId';
+        }
+        return 'w.transferred_at AS transferredAt, w.transferred_from_warranty_id AS transferredFromWarrantyId,
+                (SELECT successor.id FROM warranties successor WHERE successor.transferred_from_warranty_id = w.id) AS transferredToWarrantyId';
+    }
+
     private function publicWarranty(array $row): array
     {
-        $row['status'] = warrantyStatus($row['expiresOn'], $row['revokedAt']);
+        $row['status'] = warrantyStatus($row['expiresOn'], $row['revokedAt'], $row['transferredAt'] ?? null);
+        foreach (['transferredFromWarrantyId', 'transferredToWarrantyId'] as $key) {
+            $row[$key] = isset($row[$key]) ? (int) $row[$key] : null;
+        }
         unset($row['revokedAt']);
         return $row;
     }

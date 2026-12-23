@@ -18,19 +18,19 @@ import {
 } from "./ui.js";
 
 const navigation = {
+    // Phase 2 permission policy (docs/ROLE_PERMISSIONS.md). Administrators get
+    // read-only oversight screens; they do not register, decide or finalize.
     administrator: [
         ["grid", "nav.dashboard", null],
         ["users", "nav.customers", "customers"],
         ["box", "nav.products", "products"],
-        ["shield", "nav.registration", "warranty-registration"],
         ["search", "nav.lookup", "warranty-lookup"],
-        ["qr", "nav.qr", "qr-verification"],
         ["clipboard", "nav.claims", "claims"],
-        ["wrench", "nav.repairs", "repairs"],
         ["chart", "nav.reports", "reports"],
-        ["user", "nav.users", "users-and-roles"],
+        ["qr", "nav.qr", "qr-verification"],
+        ["key", "nav.users", "users-and-roles"],
         ["settings", "nav.settings", "settings"],
-        ["user", "nav.profile", "profile"]
+        ["id-card", "nav.profile", "profile"]
     ],
     manager: [
         ["grid", "nav.dashboard", null],
@@ -44,7 +44,7 @@ const navigation = {
         ["arrows", "nav.replacements", "replacements"],
         ["chart", "nav.reports", "reports"],
         ["settings", "nav.settings", "settings"],
-        ["user", "nav.profile", "profile"]
+        ["id-card", "nav.profile", "profile"]
     ],
     staff: [
         ["grid", "nav.dashboard", null],
@@ -56,17 +56,16 @@ const navigation = {
         ["clipboard", "nav.claims", "claims"],
         ["wrench", "nav.repairs", "repairs"],
         ["arrows", "nav.replacements", "replacements"],
-        ["chart", "nav.reports", "reports"],
         ["settings", "nav.settings", "settings"],
-        ["user", "nav.profile", "profile"]
+        ["id-card", "nav.profile", "profile"]
     ],
     customer: [
         ["grid", "nav.dashboard", null],
         ["shield", "nav.myWarranties", "my-warranties"],
         ["clipboard", "nav.submitClaim", "submit-claim"],
         ["clock", "nav.claimTracking", "claim-tracking"],
-        ["user", "nav.profile", "profile"],
-        ["settings", "nav.settings", "settings"]
+        ["settings", "nav.settings", "settings"],
+        ["id-card", "nav.profile", "profile"]
     ]
 };
 

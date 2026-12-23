@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../helpers/response.php';
 require_once __DIR__ . '/../helpers/validation.php';
+require_once __DIR__ . '/../helpers/business_rules.php';
 require_once __DIR__ . '/../middleware/roles.php';
 
 final class ClaimController
@@ -14,7 +15,7 @@ final class ClaimController
     public function create(int $warrantyId): never
     {
         $actor = authenticatedUser();
-        if (!in_array($actor['role'] ?? null, ['customer', 'staff', 'manager', 'administrator'], true)) {
+        if (!in_array($actor['role'] ?? null, ['customer', 'staff'], true)) {
             apiError(403, 'FORBIDDEN', 'You are not authorized to submit a claim.');
         }
         requireWarrantyAccess($this->pdo, $warrantyId);
@@ -25,11 +26,9 @@ final class ClaimController
         }
 
         $id = runTransaction($this->pdo, function () use ($warrantyId, $actor, $description): int {
-            $exists = $this->pdo->prepare('SELECT id FROM warranties WHERE id = :id FOR UPDATE');
-            $exists->execute(['id' => $warrantyId]);
-            if (!$exists->fetchColumn()) {
-                apiError(404, 'NOT_FOUND', 'The requested warranty was not found.');
-            }
+            // The warranty row lock serializes concurrent submissions for it.
+            lockClaimableWarranty($this->pdo, $warrantyId);
+            assertNoOpenClaim($this->pdo, $warrantyId);
             $statement = $this->pdo->prepare(
                 'INSERT INTO claims (warranty_id, submitted_by, description, status)
                  VALUES (:warranty_id, :submitted_by, :description, :status)'
@@ -82,6 +81,10 @@ final class ClaimController
             $filters[] = 'cl.status = :status';
             $params['status'] = $status;
         }
+        if (isset($_GET['warrantyId']) && $_GET['warrantyId'] !== '') {
+            $filters[] = 'cl.warranty_id = :warranty_id';
+            $params['warranty_id'] = positiveInt($_GET['warrantyId'], 'warrantyId');
+        }
         $where = $filters === [] ? '' : ' WHERE ' . implode(' AND ', $filters);
         $joins = ' FROM claims cl JOIN warranties w ON w.id = cl.warranty_id';
         $count = $this->pdo->prepare('SELECT COUNT(*)' . $joins . $where);
@@ -129,12 +132,21 @@ final class ClaimController
         $history->execute(['claim_id' => $claimId]);
         unset($claim['customerId']);
         $claim['history'] = $history->fetchAll();
+        $claim['repairs'] = $this->repairSummaries($claimId);
+        $claim['replacements'] = $this->replacementSummaries($claimId);
+        $claim['allowedTransitions'] = array_values(array_filter(
+            ['resolved', 'closed'],
+            static fn (string $to): bool => claimTransitionAllowed((string) $claim['status'], $to)
+        ));
+        if (isCustomer()) {
+            unset($claim['submittedBy']);
+        }
         sendSuccess($status, $claim);
     }
 
     public function decide(int $claimId): never
     {
-        $actor = requireRole('staff', 'manager', 'administrator');
+        $actor = requireRole('staff', 'manager');
         $input = readJsonBody();
         $decision = $input['decision'] ?? null;
         $reason = optionalString($input, 'reason', 5000, 'reason');
@@ -175,6 +187,92 @@ final class ClaimController
             writeAudit($this->pdo, (int) $actor['id'], 'claim.' . $decision, 'claim', $claimId);
         });
         $this->show($claimId);
+    }
+
+    /**
+     * POST /claims/{id}/status {status: resolved|closed, reason}
+     * Allowed transitions: approved|in_repair -> resolved, rejected|resolved -> closed.
+     * in_repair is entered automatically when a repair is opened; approved and
+     * rejected come from the decision endpoint.
+     */
+    public function transition(int $claimId): never
+    {
+        $actor = requireRole('staff', 'manager');
+        $input = readJsonBody();
+        if (array_diff(array_keys($input), ['status', 'reason']) !== []) {
+            validateFields([['field' => 'body', 'code' => 'INVALID_FIELDS', 'message' => 'Use status and reason.']]);
+        }
+        $next = $input['status'] ?? null;
+        if (!in_array($next, ['resolved', 'closed'], true)) {
+            validateFields([['field' => 'status', 'code' => 'INVALID_VALUE', 'message' => 'Status must be resolved or closed. Use the decision endpoint to approve or reject.']]);
+        }
+        $reason = optionalString($input, 'reason', 5000, 'reason');
+
+        runTransaction($this->pdo, function () use ($claimId, $next, $reason, $actor): void {
+            $find = $this->pdo->prepare('SELECT status FROM claims WHERE id = :id FOR UPDATE');
+            $find->execute(['id' => $claimId]);
+            $current = $find->fetchColumn();
+            if ($current === false) {
+                apiError(404, 'NOT_FOUND', 'The requested claim was not found.');
+            }
+            if (!claimTransitionAllowed((string) $current, (string) $next)) {
+                apiError(409, 'INVALID_STATE', sprintf('A %s claim cannot move to %s.', $current, $next), [
+                    ['field' => 'status', 'code' => 'TRANSITION_NOT_ALLOWED', 'message' => 'Current status: ' . $current . '.'],
+                ]);
+            }
+            if ($next === 'resolved') {
+                // Open repairs or undecided/unfinished replacements must be completed first.
+                assertClaimHasNoOpenWork($this->pdo, $claimId);
+            }
+            changeClaimStatus($this->pdo, $claimId, (string) $current, (string) $next, (int) $actor['id'], $reason);
+            writeAudit($this->pdo, (int) $actor['id'], 'claim.' . $next, 'claim', $claimId);
+        });
+        $this->show($claimId);
+    }
+
+    private function repairSummaries(int $claimId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT id, status, opened_at, completed_at, notes FROM repairs WHERE claim_id = :id ORDER BY id'
+        );
+        $statement->execute(['id' => $claimId]);
+        $customer = isCustomer();
+        return array_map(static function (array $row) use ($customer): array {
+            $repair = [
+                'id' => (int) $row['id'],
+                'status' => $row['status'],
+                'openedAt' => $row['opened_at'],
+                'completedAt' => $row['completed_at'],
+            ];
+            if (!$customer) {
+                $repair['notes'] = $row['notes'];
+            }
+            return $repair;
+        }, $statement->fetchAll());
+    }
+
+    private function replacementSummaries(int $claimId): array
+    {
+        $warrantyColumn = warrantyTransferEnabled($this->pdo) ? 'r.replacement_warranty_id' : 'NULL';
+        $statement = $this->pdo->prepare(
+            'SELECT r.id, r.status, r.decision_at, r.decision_reason, r.replacement_product_item_id,
+                    pi.serial_number, pi.imei, ' . $warrantyColumn . ' AS replacement_warranty_id, r.finalized_at, r.created_at
+             FROM replacements r LEFT JOIN product_items pi ON pi.id = r.replacement_product_item_id
+             WHERE r.claim_id = :id ORDER BY r.id'
+        );
+        $statement->execute(['id' => $claimId]);
+        return array_map(static fn (array $row): array => [
+            'id' => (int) $row['id'],
+            'status' => $row['status'],
+            'requestedAt' => $row['created_at'],
+            'decisionAt' => $row['decision_at'],
+            'decisionReason' => $row['decision_reason'],
+            'replacementProductItemId' => $row['replacement_product_item_id'] === null ? null : (int) $row['replacement_product_item_id'],
+            'replacementSerialNumber' => $row['serial_number'],
+            'replacementImei' => $row['imei'],
+            'replacementWarrantyId' => $row['replacement_warranty_id'] === null ? null : (int) $row['replacement_warranty_id'],
+            'finalizedAt' => $row['finalized_at'],
+        ], $statement->fetchAll());
     }
 
     private function bindParams(PDOStatement $statement, array $params): void

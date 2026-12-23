@@ -1,10 +1,13 @@
-# Dammaanad Database Design (Proposed)
+# Dammaanad Database Design
 
 ## Status and conventions
 
-This is a design proposal, not an implemented or executed database. The
-script in [`../database/database.sql`](../database/database.sql) creates
-`dammaanad_db` without dropping existing databases or tables. It targets
+The script [`../database/database.sql`](../database/database.sql) creates
+`dammaanad_db` for a fresh install without dropping existing databases or
+tables; it includes migrations 001–003. Existing databases are upgraded with
+the additive scripts in [`../database/migrations/`](../database/migrations/)
+(see [Migrations](#migrations)). Lab 06 Phase 2 tests run against a
+disposable `test` database only. It targets
 MariaDB/MySQL using InnoDB and utf8mb4; verify the exact XAMPP engine version
 and check-constraint support before use. `BIGINT UNSIGNED` identifiers are
 auto-incrementing unless noted. Timestamps use server-local `DATETIME`;
@@ -42,8 +45,13 @@ Seeded proposal roles: administrator, manager, staff, customer.
 | `email` | VARCHAR(254) | NN, UQ |
 | `password_hash` | VARCHAR(255) | NN; adaptive password hash only |
 | `is_active` | TINYINT(1) | NN, default 1, CHECK 0 or 1 |
+| `password_change_required` | TINYINT(1) | NN, default 0, CHECK 0 or 1; set after an administrator creates the account or resets its password, cleared when the user changes it (migration 002) |
 | `created_at` | DATETIME | NN, default current timestamp |
 | `updated_at` | DATETIME | NN, automatic update timestamp |
+
+`users.email` is the **sign-in email**. `customers.email` is the customer's
+**contact email**; the two may differ. A null `role_id` means the account
+cannot sign in (`403 ACCOUNT_ROLE_REQUIRED`).
 
 `role_id` is indexed with `is_active`; user email is indexed by its unique
 constraint.
@@ -109,13 +117,16 @@ scope should be retailer-wide or otherwise before release.
 | `receipt_reference` | VARCHAR(120) | nullable; reference only, not a stored receipt |
 | `qr_token_hash` | CHAR(64) | NN, UQ; hash of opaque random token |
 | `revoked_at` | DATETIME | nullable; non-null means revoked |
+| `transferred_from_warranty_id` | BIGINT UNSIGNED | nullable, UQ, FK → `warranties.id` (restrict); set on a warranty created by replacement finalization (migration 001) |
+| `transferred_at` | DATETIME | nullable, indexed; set on the original warranty when its coverage moved to a replacement unit (migration 001) |
 | `created_at` | DATETIME | NN, default current timestamp |
 | `updated_at` | DATETIME | NN, automatic update timestamp |
 
 The customer, item, expiry, revocation, and registrar columns are indexed as
-shown in the schema. Warranty status is computed, not stored: revoked if
-revoked; otherwise active/expired according to the agreed date-boundary
-policy. The API must calculate `expires_on` from approved policy inputs.
+shown in the schema. Warranty status is computed, not stored, in this order:
+`revoked` if `revoked_at` is set; `transferred` if `transferred_at` is set;
+otherwise `active` or `expired` by the inclusive date boundary
+(`expires_on` is the last covered day). The API must calculate `expires_on` from approved policy inputs.
 
 ### `claims`
 
@@ -172,7 +183,8 @@ history. Its composite index supports chronological history retrieval.
 | `decision_by` | BIGINT UNSIGNED | nullable, FK → `users.id`, update cascade/delete restrict |
 | `decision_at` | DATETIME | nullable |
 | `decision_reason` | TEXT | nullable |
-| `replacement_product_item_id` | BIGINT UNSIGNED | nullable, FK → `product_items.id`, update cascade/delete restrict |
+| `replacement_product_item_id` | BIGINT UNSIGNED | nullable, UQ (migration 001), FK → `product_items.id`, update cascade/delete restrict |
+| `replacement_warranty_id` | BIGINT UNSIGNED | nullable, UQ, FK → `warranties.id`; the warranty created for the replacement unit (migration 001) |
 | `finalized_at` | DATETIME | nullable |
 | `created_at` | DATETIME | NN, default current timestamp |
 | `updated_at` | DATETIME | NN, automatic update timestamp |
@@ -199,6 +211,18 @@ is not enforceable with these simple CHECK constraints.
 The polymorphic entity reference avoids a misleading foreign key spanning
 multiple entity tables. Indexes support actor/time and entity/time audit
 queries. Do not log passwords, raw QR tokens, or unnecessary customer data.
+Migration 003 adds `idx_audit_action_ip_time (action, ip_address,
+occurred_at)` for the rate-limit counts.
+
+Audit actions added in Phase 2: `auth.login_failed`,
+`auth.login_rejected_no_role`, `auth.reauth_failed`, `auth.password_changed`,
+`profile.updated`, `profile.sign_in_email_changed`, `user.created`,
+`user.updated`, `user.activated`, `user.deactivated`, `user.password_reset`,
+`customer.account_linked`, `customer.account_unlinked`, `claim.resolved`,
+`claim.closed`, `warranty.qr_reissued`, `warranty.transferred`,
+`warranty.registered_by_transfer` and `qr.verification_failed` (no warranty
+id, no token). The rate limits count these rows; no separate throttle table
+exists.
 
 ## Relationships and cardinalities
 
@@ -246,10 +270,70 @@ not cascade-deleted, preserving warranty and service traceability.
   customer ownership, claim transitions, manager identity, and transaction
   atomicity must also be enforced in application logic.
 
-## Proposed database verification scenarios
+## Warranty transfer
 
-No SQL has been executed and none of these tests is reported as passed.
-Before implementation/release, verify at least:
+Finalizing an approved replacement (staff, one transaction) does the following:
+
+1. Locks the claim, then the replacement and original warranty, then the
+   replacement unit. Two concurrent finalizations of one claim serialize on
+   the claim lock, and the second one sees `finalized` (409).
+2. Requires an approved replacement, an original warranty that is neither
+   revoked nor already transferred, and a unit of the same product that has
+   never been registered or issued.
+3. Inserts a new warranty: same customer, purchase date and receipt
+   reference; `coverage_start` = transfer date (or the original expiry if it
+   has passed); `expires_on` = the original expiry date;
+   `transferred_from_warranty_id` = original id; new QR hash.
+4. Sets `transferred_at` on the original (only if it is still not revoked
+   and not transferred), records `replacement_warranty_id` and the unit on
+   the replacement, and moves the claim to `resolved` with a history row.
+5. Writes `replacement.finalized`, `warranty.transferred` and
+   `warranty.registered_by_transfer` audit rows.
+
+The original warranty row, its claims and its QR history are never deleted or
+changed except for `transferred_at`. Unique keys prevent a second transfer of
+the same warranty (`uq_warranties_transferred_from`) and reuse of a
+replacement unit (`uq_replacements_item`). The overlap rule ignores
+transferred warranties, so the replacement unit carries the only active
+coverage.
+
+**Existing records.** Replacements finalized before migration 001 keep
+`replacement_warranty_id = NULL`, and their original warranties are not marked
+transferred. The remaining coverage of those units was never recorded, so a
+manager must decide it; the migration's preflight lists them. Until migration
+001 is applied, the API refuses finalization with `503 MIGRATION_REQUIRED`
+instead of finalizing without a transfer.
+
+## Migrations
+
+The scripts in `database/migrations/` are additive. They use `IF NOT EXISTS`, can
+be run twice safely, and contain no DROP DATABASE, TRUNCATE or DELETE. They have
+not been run against `dammaanad_db`. Run them in this order, after a backup,
+with the application database selected (the scripts have no `USE`
+statement):
+
+| Order | File | Change | API without it |
+|---|---|---|---|
+| 1 | `001_warranty_transfer_links.sql` | `warranties.transferred_from_warranty_id`, `warranties.transferred_at`, `replacements.replacement_warranty_id`, unique keys, foreign keys, `uq_replacements_item` | Finalization returns 503; everything else works |
+| 2 | `002_user_password_change_flag.sql` | `users.password_change_required` | `passwordChangeRequired` is always false |
+| 3 | `003_audit_throttle_index.sql` | `audit_logs` index for rate limits | Same behaviour, slower counts on large logs |
+
+Each file starts with read-only preflight queries (selected database, current
+columns, duplicate checks) and ends with commented rollback statements.
+ALTER TABLE commits immediately, so a transaction cannot undo it: restore
+the backup, or run the rollback section before any transfer is recorded. The
+administrator dashboard reports which migrations are applied
+(`system.migrations`). The demonstration data cleanup
+(`database/demo_data_cleanup.sql`) is separate and independent of the
+migrations.
+
+## Database verification scenarios
+
+The automated suite `tests/api_integration.php` covers scenarios 1–4, 6–12 and
+14. It runs only against a disposable `test` database: it loads the Lab 05
+schema, applies the migrations twice, checks that the result matches a fresh
+`database.sql` install, and loads `seed.sql`. Scenarios 5 and 13 (identifier
+scope policy, performance) remain manual. The scenarios:
 
 1. Create the database/schema on the selected XAMPP MariaDB/MySQL version;
    confirm all CHECK constraints are enforced.

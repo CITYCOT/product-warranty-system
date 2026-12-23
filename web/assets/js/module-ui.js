@@ -1,5 +1,6 @@
 import { ApiError, apiRequest, errorMessage } from "./api.js";
 import { getLanguage, t } from "./i18n.js";
+import { formatImei, formatNumber, initials } from "./format.js";
 
 export function localText(english, somali) {
     return getLanguage() === "so" ? somali : english;
@@ -29,7 +30,7 @@ export function preserveFilterState(form) {
     return form;
 }
 
-export function createPage(root, title, description, eyebrow = "Dammaanad workspace") {
+export function createPage(root, title, description, eyebrow = t("nav.workspace")) {
     root.replaceChildren();
     const heading = node("section", "page-heading module-heading");
     const copy = node("div");
@@ -62,6 +63,9 @@ export function createField({
     options,
     autocomplete,
     rows,
+    inputMode,
+    pattern,
+    blankLabel,
     disabled = false
 }) {
     const wrapper = node("div", "form-field");
@@ -71,7 +75,7 @@ export function createField({
     let control;
     if (options) {
         control = node("select", "form-control");
-        const blank = node("option", "", localText("Choose an option", "Dooro ikhtiyaar"));
+        const blank = node("option", "", blankLabel ?? localText("Choose an option", "Dooro ikhtiyaar"));
         blank.value = "";
         control.append(blank);
         for (const option of options) {
@@ -97,6 +101,8 @@ export function createField({
     if (max !== undefined) control.max = String(max);
     if (step !== undefined) control.step = String(step);
     if (autocomplete) control.autocomplete = autocomplete;
+    if (inputMode) control.inputMode = inputMode;
+    if (pattern) control.pattern = pattern;
     if (rows && value) control.value = value;
     wrapper.append(labelElement, control);
     if (help) {
@@ -148,30 +154,56 @@ export function table(headers, rows, emptyMessage) {
     return wrapper;
 }
 
+const knownStatuses = new Set([
+    "active", "expired", "revoked", "submitted", "approved", "rejected", "in_repair",
+    "resolved", "closed", "requested", "in_progress", "completed", "cancelled", "pending", "finalized",
+    "transferred"
+]);
+
+/** Translated, colour-coded status label shared by every screen. */
 export function statusBadge(status) {
-    const normalized = String(status ?? "unknown").toLowerCase().replace(/[^a-z0-9_-]/g, "");
-    const badge = node("span", `status-badge status-${normalized}`, localText(
-        statusLabels.en[normalized] ?? status ?? "Unknown",
-        statusLabels.so[normalized] ?? status ?? "Lama yaqaan"
-    ));
+    const value = typeof status === "string" && knownStatuses.has(status) ? status : "unknown";
+    const badge = node("span", `status-badge status-${value}`, t(`status.${value}`));
     return badge;
 }
 
-const statusLabels = {
-    en: {
-        active: "Active", expired: "Expired", revoked: "Revoked", submitted: "Submitted",
-        approved: "Approved", rejected: "Rejected", in_repair: "In repair", resolved: "Resolved",
-        closed: "Closed", requested: "Requested", in_progress: "In progress", completed: "Completed",
-        cancelled: "Cancelled", pending: "Pending", finalized: "Finalized", unknown: "Unknown"
-    },
-    so: {
-        active: "Shaqaynaya", expired: "Dhacay", revoked: "La buriyey", submitted: "La gudbiyey",
-        approved: "La oggolaaday", rejected: "La diiday", in_repair: "Dayactir ku jira",
-        resolved: "La xalliyey", closed: "La xiray", requested: "La codsaday",
-        in_progress: "Socda", completed: "La dhammeeyey", cancelled: "La joojiyey",
-        pending: "Sugaya", finalized: "La dhammaystiray", unknown: "Lama yaqaan"
+/** Definition list of label/value pairs; values may be text or DOM nodes. */
+export function detailGrid(entries) {
+    const list = node("dl", "detail-grid");
+    for (const [label, value] of entries) {
+        const item = node("div", "detail-item");
+        const valueCell = node("dd");
+        if (value instanceof Node) valueCell.append(value);
+        else valueCell.textContent = displayValue(value);
+        item.append(node("dt", "", label), valueCell);
+        list.append(item);
     }
-};
+    return list;
+}
+
+/** Initials avatar used in directories and profile headers. */
+export function avatar(name, className = "avatar-initials") {
+    const element = node("span", className, initials(name));
+    element.setAttribute("aria-hidden", "true");
+    return element;
+}
+
+/** Serial number / IMEI shown in a readable monospace format. */
+export function identifier(record) {
+    const wrapper = node("span", "identifier-stack");
+    if (record?.imei) wrapper.append(node("span", "identifier", `IMEI ${formatImei(record.imei)}`));
+    if (record?.serialNumber) wrapper.append(node("span", "identifier", `S/N ${record.serialNumber}`));
+    if (!wrapper.childElementCount) wrapper.textContent = "—";
+    return wrapper;
+}
+
+/** Name cell with an initials avatar. */
+export function personCell(name, href = "") {
+    const cell = node("span", "person-cell");
+    const label = href ? link(href, name ?? "—", "person-cell-name") : node("span", "person-cell-name", name ?? "—");
+    cell.append(avatar(name), label);
+    return cell;
+}
 
 export function pagination(meta, onPage) {
     const page = Number(meta?.page);
@@ -187,8 +219,8 @@ export function pagination(meta, onPage) {
     const nav = node("nav", "pagination-bar");
     nav.setAttribute("aria-label", localText("Pagination", "Bogagga"));
     nav.append(node("span", "muted", localText(
-        total === 0 ? "No records" : `Page ${page} of ${pages} · ${total} records`,
-        total === 0 ? "Diiwaan ma jiro" : `Bogga ${page} ee ${pages} · ${total} diiwaan`
+        total === 0 ? "No records" : `Page ${formatNumber(page)} of ${formatNumber(pages)} · ${formatNumber(total)} records`,
+        total === 0 ? "Diiwaan ma jiro" : `Bogga ${formatNumber(page)} ee ${formatNumber(pages)} · ${formatNumber(total)} diiwaan`
     )));
     const actions = node("div", "pagination-actions");
     const previous = button(localText("Previous", "Hore"));

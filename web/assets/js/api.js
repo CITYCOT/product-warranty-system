@@ -96,6 +96,25 @@ export async function apiRequest(path, options = {}) {
     return payload;
 }
 
+function translated(translate, key) {
+    const value = translate(key);
+    return typeof value === "string" && value !== key ? value : "";
+}
+
+/** Translated message for one 422 field detail, or "" when none is known. */
+function validationMessage(detail, translate) {
+    if (!detail || typeof detail !== "object") return "";
+    const code = typeof detail.code === "string" ? detail.code : "";
+    const field = typeof detail.field === "string" ? detail.field : "";
+    return translated(translate, `validation.code.${code}`)
+        || translated(translate, `validation.field.${field}`);
+}
+
+/**
+ * Converts an API or network failure into a short, translated message for
+ * people. Raw server text is never shown; unknown cases fall back to a
+ * general message for the HTTP status.
+ */
 export function errorMessage(error, translate) {
     if (!(error instanceof ApiError)) {
         return translate("common.statusOther");
@@ -106,18 +125,18 @@ export function errorMessage(error, translate) {
             ? translate("common.networkError")
             : translate("common.statusOther");
     }
+
+    const byCode = translated(translate, `error.${error.code}`);
+    if (byCode) return byCode;
+
     if (error.status === 401) return translate("common.status401");
     if (error.status === 403) return translate("common.status403");
     if (error.status === 404) return translate("common.status404");
-    if (error.status === 409) return error.message || translate("common.status409");
+    if (error.status === 409) return translate("common.status409");
     if (error.status === 422) {
-        const fieldMessages = error.details
-            .map((detail) => detail && typeof detail.message === "string" ? detail.message : "")
-            .filter(Boolean);
-        return fieldMessages.length > 0
-            ? fieldMessages.join(" ")
-            : error.message || translate("common.status422");
+        const messages = [...new Set(error.details.map((detail) => validationMessage(detail, translate)).filter(Boolean))];
+        return messages.length > 0 ? messages.join(" ") : translate("common.status422");
     }
     if (error.status >= 500) return translate("common.status500");
-    return error.message || translate("common.statusOther");
+    return translate("common.statusOther");
 }

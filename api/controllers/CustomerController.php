@@ -45,7 +45,7 @@ final class CustomerController
 
     public function create(): never
     {
-        $actor = requireRole('staff', 'manager', 'administrator');
+        $actor = requireRole('staff', 'manager');
         $input = readJsonBody();
         $name = requiredString($input, 'fullName', 160, 'fullName');
         $phone = optionalString($input, 'phone', 32, 'phone');
@@ -92,7 +92,7 @@ final class CustomerController
         $role = authenticatedUser()['role'] ?? null;
         $actor = $role === 'customer'
             ? requireCustomerOwns($this->pdo, $customerId)
-            : requireRole('staff', 'manager', 'administrator');
+            : requireRole('staff', 'manager');
         $input = readJsonBody();
         $allowed = ['fullName', 'phone', 'email'];
         $fields = [];
@@ -126,6 +126,13 @@ final class CustomerController
                 'UPDATE customers SET ' . implode(', ', $assignments) . ' WHERE id = :id'
             );
             $statement->execute($fields + ['id' => $customerId]);
+            if (isset($fields['full_name'])) {
+                // Keep the linked sign-in account's display name in step with the customer record.
+                $sync = $this->pdo->prepare(
+                    'UPDATE users u JOIN customers c ON c.user_id = u.id SET u.full_name = :name WHERE c.id = :id'
+                );
+                $sync->execute(['name' => $fields['full_name'], 'id' => $customerId]);
+            }
             writeAudit($this->pdo, (int) $actor['id'], 'customer.updated', 'customer', $customerId);
         });
         $this->show($customerId);

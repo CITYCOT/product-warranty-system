@@ -5,9 +5,14 @@ require_once __DIR__ . '/config/config.php';
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/helpers/response.php';
 require_once __DIR__ . '/helpers/validation.php';
+require_once __DIR__ . '/helpers/schema.php';
+require_once __DIR__ . '/helpers/security.php';
+require_once __DIR__ . '/helpers/business_rules.php';
+require_once __DIR__ . '/helpers/statistics.php';
 require_once __DIR__ . '/middleware/auth.php';
 require_once __DIR__ . '/middleware/roles.php';
 require_once __DIR__ . '/controllers/AuthController.php';
+require_once __DIR__ . '/controllers/ProfileController.php';
 require_once __DIR__ . '/controllers/UserController.php';
 require_once __DIR__ . '/controllers/CustomerController.php';
 require_once __DIR__ . '/controllers/ProductController.php';
@@ -55,8 +60,49 @@ function normalizedRoute(): string
     return '/';
 }
 
+/** Methods supported by each route, for 405 responses with an accurate Allow header. */
+function allowedMethods(string $path): ?array
+{
+    $routes = [
+        '#^/health$#' => ['GET'],
+        '#^/auth/session$#' => ['POST', 'DELETE'],
+        '#^/verification/qr$#' => ['POST'],
+        '#^/me$#' => ['GET', 'PATCH'],
+        '#^/me/password$#' => ['POST'],
+        '#^/roles$#' => ['GET'],
+        '#^/users$#' => ['GET', 'POST'],
+        '#^/users/\d+$#' => ['GET', 'PATCH'],
+        '#^/users/\d+/role$#' => ['PUT', 'DELETE'],
+        '#^/users/\d+/password-reset$#' => ['POST'],
+        '#^/customers$#' => ['GET', 'POST'],
+        '#^/customers/\d+$#' => ['GET', 'PATCH', 'PUT'],
+        '#^/products$#' => ['GET', 'POST'],
+        '#^/products/\d+$#' => ['GET', 'PATCH', 'PUT'],
+        '#^/products/\d+/items$#' => ['GET', 'POST'],
+        '#^/product-items(?:/\d+)?$#' => ['GET'],
+        '#^/warranties$#' => ['GET', 'POST'],
+        '#^/warranties/\d+$#' => ['GET'],
+        '#^/warranties/\d+/(?:claims|revoke|qr-token)$#' => ['POST'],
+        '#^/claims(?:/\d+)?$#' => ['GET'],
+        '#^/claims/\d+/(?:decision|status|repairs|replacements)$#' => ['POST'],
+        '#^/repairs$#' => ['GET'],
+        '#^/repairs/\d+$#' => ['GET', 'PATCH'],
+        '#^/replacements(?:/\d+)?$#' => ['GET'],
+        '#^/replacements/\d+/(?:decision|finalize)$#' => ['POST'],
+        '#^/reports/(?:warranties|summary)$#' => ['GET'],
+        '#^/dashboard$#' => ['GET'],
+    ];
+    foreach ($routes as $pattern => $methods) {
+        if (preg_match($pattern, $path) === 1) {
+            return $methods;
+        }
+    }
+    return null;
+}
+
 function routeRequest(PDO $pdo, string $method, string $path): void
 {
+    schemaRegisterConnection($pdo);
     $auth = new AuthController($pdo);
     if ($path === '/health' && $method === 'GET') {
         try {
@@ -84,6 +130,33 @@ function routeRequest(PDO $pdo, string $method, string $path): void
     }
     if ($path === '/me' && $method === 'GET') {
         $auth->currentUser();
+    }
+    if ($path === '/me' && $method === 'PATCH') {
+        (new ProfileController($pdo))->update();
+    }
+    if ($path === '/me/password' && $method === 'POST') {
+        (new ProfileController($pdo))->changePassword();
+    }
+    if ($path === '/users') {
+        $controller = new UserController($pdo);
+        if ($method === 'GET') {
+            $controller->index();
+        }
+        if ($method === 'POST') {
+            $controller->create();
+        }
+    }
+    if (preg_match('#^/users/(\d+)$#', $path, $matches)) {
+        $controller = new UserController($pdo);
+        if ($method === 'GET') {
+            $controller->show((int) $matches[1]);
+        }
+        if ($method === 'PATCH') {
+            $controller->update((int) $matches[1]);
+        }
+    }
+    if (preg_match('#^/users/(\d+)/password-reset$#', $path, $matches) && $method === 'POST') {
+        (new UserController($pdo))->resetPassword((int) $matches[1]);
     }
     if ($path === '/roles' && $method === 'GET') {
         (new UserController($pdo))->roles();
@@ -126,8 +199,20 @@ function routeRequest(PDO $pdo, string $method, string $path): void
             $controller->create();
         }
     }
-    if (preg_match('#^/products/(\d+)/items$#', $path, $matches) && $method === 'POST') {
-        (new ProductItemController($pdo))->create((int) $matches[1]);
+    if (preg_match('#^/products/(\d+)/items$#', $path, $matches)) {
+        $controller = new ProductItemController($pdo);
+        if ($method === 'GET') {
+            $controller->indexForProduct((int) $matches[1]);
+        }
+        if ($method === 'POST') {
+            $controller->create((int) $matches[1]);
+        }
+    }
+    if ($path === '/product-items' && $method === 'GET') {
+        (new ProductItemController($pdo))->index();
+    }
+    if (preg_match('#^/product-items/(\d+)$#', $path, $matches) && $method === 'GET') {
+        (new ProductItemController($pdo))->show((int) $matches[1]);
     }
     if (preg_match('#^/products/(\d+)$#', $path, $matches)) {
         $controller = new ProductController($pdo);
@@ -154,6 +239,9 @@ function routeRequest(PDO $pdo, string $method, string $path): void
     if (preg_match('#^/warranties/(\d+)/revoke$#', $path, $matches) && $method === 'POST') {
         (new WarrantyController($pdo))->revoke((int) $matches[1]);
     }
+    if (preg_match('#^/warranties/(\d+)/qr-token$#', $path, $matches) && $method === 'POST') {
+        (new WarrantyController($pdo))->reissueQr((int) $matches[1]);
+    }
     if (preg_match('#^/warranties/(\d+)$#', $path, $matches) && $method === 'GET') {
         (new WarrantyController($pdo))->show((int) $matches[1]);
     }
@@ -164,6 +252,9 @@ function routeRequest(PDO $pdo, string $method, string $path): void
     if (preg_match('#^/claims/(\d+)/decision$#', $path, $matches) && $method === 'POST') {
         (new ClaimController($pdo))->decide((int) $matches[1]);
     }
+    if (preg_match('#^/claims/(\d+)/status$#', $path, $matches) && $method === 'POST') {
+        (new ClaimController($pdo))->transition((int) $matches[1]);
+    }
     if (preg_match('#^/claims/(\d+)/repairs$#', $path, $matches) && $method === 'POST') {
         (new RepairController($pdo))->create((int) $matches[1]);
     }
@@ -173,8 +264,22 @@ function routeRequest(PDO $pdo, string $method, string $path): void
     if (preg_match('#^/claims/(\d+)$#', $path, $matches) && $method === 'GET') {
         (new ClaimController($pdo))->show((int) $matches[1]);
     }
-    if (preg_match('#^/repairs/(\d+)$#', $path, $matches) && $method === 'PATCH') {
-        (new RepairController($pdo))->update((int) $matches[1]);
+    if ($path === '/repairs' && $method === 'GET') {
+        (new RepairController($pdo))->index();
+    }
+    if (preg_match('#^/repairs/(\d+)$#', $path, $matches)) {
+        if ($method === 'GET') {
+            (new RepairController($pdo))->show((int) $matches[1]);
+        }
+        if ($method === 'PATCH') {
+            (new RepairController($pdo))->update((int) $matches[1]);
+        }
+    }
+    if ($path === '/replacements' && $method === 'GET') {
+        (new ReplacementController($pdo))->index();
+    }
+    if (preg_match('#^/replacements/(\d+)$#', $path, $matches) && $method === 'GET') {
+        (new ReplacementController($pdo))->show((int) $matches[1]);
     }
     if (preg_match('#^/replacements/(\d+)/decision$#', $path, $matches) && $method === 'POST') {
         (new ReplacementController($pdo))->decide((int) $matches[1]);
@@ -185,15 +290,16 @@ function routeRequest(PDO $pdo, string $method, string $path): void
     if ($path === '/reports/warranties' && $method === 'GET') {
         (new ReportController($pdo))->warranties();
     }
+    if ($path === '/reports/summary' && $method === 'GET') {
+        (new ReportController($pdo))->summary();
+    }
     if ($path === '/dashboard' && $method === 'GET') {
         (new DashboardController($pdo))->show();
     }
 
-    if (preg_match(
-        '#^/(health|auth/session|me|roles|users/\d+/role|customers(?:/\d+)?|products(?:/\d+)?(?:/items)?|warranties(?:/\d+)?(?:/(?:claims|revoke))?|verification/qr|claims(?:/\d+)?(?:/(?:decision|repairs|replacements))?|repairs/\d+|replacements/\d+/(?:decision|finalize)|reports/warranties|dashboard)$#',
-        $path
-    ) === 1) {
-        header('Allow: GET, POST, PUT, PATCH, DELETE');
+    $allowed = allowedMethods($path);
+    if ($allowed !== null) {
+        header('Allow: ' . implode(', ', $allowed));
         apiError(405, 'METHOD_NOT_ALLOWED', 'This HTTP method is not supported for the requested endpoint.');
     }
     apiError(404, 'NOT_FOUND', 'The requested endpoint was not found.');

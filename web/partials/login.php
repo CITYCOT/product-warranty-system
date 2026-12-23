@@ -5,12 +5,6 @@
                 <img src="assets/images/brand-mark.svg" alt="" width="44" height="44">
                 <span>Dammaanad</span>
             </a>
-            <div class="login-preferences">
-                <button class="icon-button theme-toggle" type="button" aria-label="Switch to dark mode" title="Switch theme">
-                    <svg class="icon"><use href="assets/icons.svg#moon"></use></svg>
-                </button>
-                <button class="language-toggle" type="button" aria-label="Switch language" title="Switch language">SO</button>
-            </div>
         </div>
         <div class="showcase-copy">
             <p class="eyebrow eyebrow-mint" data-i18n="login.eyebrow">WARRANTY, MADE SIMPLE</p>

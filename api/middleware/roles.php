@@ -49,3 +49,28 @@ function requireWarrantyAccess(PDO $pdo, int $warrantyId): array
     }
     return $user;
 }
+
+/**
+ * Adds the customer-ownership condition for list queries joined to warranties.
+ * Returns false when a customer has no linked customer record (empty result).
+ * Other roles must already have passed requireRole().
+ */
+function applyCustomerScope(PDO $pdo, string $warrantyAlias, array &$filters, array &$params): bool
+{
+    $user = authenticatedUser();
+    if (($user['role'] ?? null) !== 'customer') {
+        return true;
+    }
+    $customerId = customerProfileId($pdo, (int) $user['id']);
+    if ($customerId === null) {
+        return false;
+    }
+    $filters[] = $warrantyAlias . '.customer_id = :scope_customer_id';
+    $params['scope_customer_id'] = $customerId;
+    return true;
+}
+
+function isCustomer(): bool
+{
+    return (authenticatedUser()['role'] ?? null) === 'customer';
+}

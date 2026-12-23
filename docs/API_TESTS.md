@@ -1,6 +1,146 @@
-# Dammaanad Lab 05 — API Setup and Test Procedures
+# Dammaanad API — Setup and Test Procedures (Lab 05, updated for Lab 06 Phase 2)
 
-## Status
+## Lab 06 Phase 2 — automated tests and Postman changes
+
+### Test suites
+
+All database tests use a disposable database named `test` (or `*_test`). Every
+script refuses any other name. `dammaanad_db` is never opened, and each run
+drops only the Dammaanad tables it created in `test`.
+
+| Command (run from the project root) | What it covers | Result on 2026-12-23 |
+|---|---|---|
+| `C:\xampp\php\php.exe tests\run.php` | Business rules: claim transition matrix, transfer coverage dates, password policy, session fingerprints, QR token and URL, LIKE escaping, plus temporary-table database rules | 88 passed, 0 failed |
+| `C:\xampp\php\php.exe tests\api_integration.php` | 193 HTTP checks through the PHP built-in server: Lab 05 schema fallback, migrations 001–003 applied twice, authentication, roleless refusal, user directory, sessions ended by role/password/activation changes, profile and password, permission matrix, ownership, product items, duplicate warranty, QR reissue and old-token invalidation, claim transitions, repairs, replacement eligibility and transfer, reports, dashboards, throttling, fresh `database.sql` equal to the migrated schema, `seed.sql` load | 193 passed, 0 failed |
+| `C:\xampp\php\php.exe tests\postman_replay.php` | Runs the whole Postman collection (109 requests) in headless Microsoft Edge against the PHP built-in server and `test`, with the collection's own test scripts. Counts one test per `pm.test()`, like the Postman Runner | 109 requests, 113 tests: 112 passed, 1 skipped, 0 failed, 0 script errors, 0 requests without tests |
+| Headless Edge: `msedge --headless=new --dump-dom http://localhost/lab3/tests/frontend.html` | Frontend helpers, translations (including the Phase 2 error codes and `transferred` status), module loading | 81 passed, 0 failed |
+| `php -l` on every PHP file | Syntax | 35 files, 0 errors |
+
+The skipped test is "session cookie is HttpOnly" in request 2: browsers never
+let scripts read `Set-Cookie`. Postman Desktop can read it, so there it runs
+as a normal test. `tests/api_integration.php` checks the same flags (HttpOnly,
+SameSite=Strict) from the raw response headers. Newman was not used because
+Node.js is not installed. Postman itself was not run against `dammaanad_db`
+for this report.
+
+**Correction (2026-12-23).** Earlier versions of this table and of
+`web/README.md` reported "210 assertions passed, 1 skipped" for the replay.
+That number was not an assertion count. The old runner wrapped every request
+script in an extra test of its own and counted it as well as the real
+`pm.test()` blocks inside it: 101 real tests + 108 test-script wrappers + 2
+pre-request wrappers = 211, minus 1 skipped = 210. The runner now counts only
+`pm.test()` calls. It reports a script that throws outside any test as a
+script error, and lists requests with no tests. A run fails if either is
+non-zero. The assertion count (`pm.expect()` and
+`pm.response.to.have.status()` calls in the file) is a separate figure: 415
+in the current collection.
+
+### Human-reported Postman Desktop run (before the QA pass)
+
+On 2026-12-23 the user ran the previous 108-request version of the
+collection in Postman Desktop against an isolated `dammaanad_test` database
+and reported: 108 requests selected, 101 tests passed, 0 failed, 0 skipped,
+0 errors. Eight sign-in requests showed 0 passed / 0 failed in the Grid view
+because their checks were not inside a `pm.test()`. That is a human-reported
+result and was not repeated by the assistant. The corrected collection
+described below has not yet been run in Postman Desktop.
+
+Optional environment variables: `TEST_DB_NAME`, `TEST_DB_USER`,
+`TEST_DB_PASS`, `TEST_DB_HOST`, `TEST_DB_PORT`, `MYSQL_CLI`, `TEST_API_PORT`,
+`EDGE_PATH`.
+
+### Postman QA pass (2026-12-23): 109 requests, 113 tests
+
+Every request now registers at least one `pm.test()`. The 108 existing
+requests keep their method, URL, body and pre-request script; only their test
+scripts changed. One request was added.
+
+| Area | Change |
+|---|---|
+| Sign-in requests (8 that had no tests, plus "Login - local administrator", "Login - administrator" and "Customer login") | The whole check runs inside `pm.test()`: status 200, expected role, positive user ID, email equal to the account variable, CSRF token a string of at least 32 characters, no password hash. The token is saved only after these pass |
+| Role denials (#27, #34, #72, #76, #86, #98, #99, #100) | 403 **and** `error.code` `FORBIDDEN`. A missing or stale CSRF token returns 403 `CSRF_TOKEN_REQUIRED`, so a status-only check could pass for the wrong reason |
+| 422 responses | `VALIDATION_FAILED` and the field in `error.details` (with the detail code where the API sets one). Covers #16, #25, #30, #31, #40, #43, #44, #49, #64 |
+| 409 / 404 responses | Error code: `DUPLICATE_IDENTIFIER` (#45), `APPROVAL_REQUIRED` (#73), `QR_NOT_FOUND` (#54) |
+| 401 responses | `UNAUTHENTICATED` (#6, and the new request, and "No session after rejected roleless sign-in") |
+| Creates | ID is a positive integer before it is saved, plus the submitted values (customer, product, both items, warranty, claim status `submitted`, repair status `in_progress`, replacement) |
+| Updates | The changed field comes back changed (customer phone, product description, assigned role ID, profile and account names) |
+| Detail and list requests | The returned ID equals the saved variable. Search and list results include the record created by the run (lists are newest first) |
+| Reports | Active, expired and transferred reports contain only rows with that status. The active report includes the replacement warranty. The transferred report includes the original warranty. The claim-related report has a `claimId` on every row and links the dedicated claim to the dedicated warranty |
+| Logout | 204 with an empty body. New request **"Manager session ended after logout"** (`GET /me` → 401 `UNAUTHENTICATED`) between "Logout - manager" and "Reject sign-in for roleless account" |
+| Role-test lookup | `testUserId` is reset to 0 first, then set only if exactly one non-administrator account matches `testUserEmail`. "List roles" saves `testRoleName` (new variable) and checks that it is not `administrator` |
+| Variables | Account emails read with `pm.variables.get()`, so values set in a Postman environment are compared correctly |
+
+The account email variables now match `database/demo_data_cleanup.sql`:
+
+| Variable | Value |
+|---|---|
+| `adminEmail` | `administrator@example.com` |
+| `managerEmail` | `manager@example.com` |
+| `staffEmail` | `staff@example.com` |
+| `customerEmail` | `api.customer.local@example.test` |
+| `testUserEmail` | `api.role-test.local@example.test` (must have no role between runs) |
+
+All five password variables and `csrfToken` are empty in the file.
+
+### Postman collection, Phase 2 (108 requests, was 56)
+
+Before running it against the local database, apply migrations 001–003 (see
+DATABASE_DESIGN.md). Without migration 001, "Finalize approved replacement"
+returns `503 MIGRATION_REQUIRED` and the transfer requests that follow fail.
+
+Requests changed because the Phase 2 policy changed their expected result:
+
+| Request | Lab 05 expectation | Phase 2 expectation |
+|---|---|---|
+| Current authenticated user | 200 | 200 and checks `fullName`, `customerId`, `passwordChangeRequired`, no password hash |
+| Login – administrator | 200 | Also stores `adminUserId` and checks that `full_name` equals `fullName` |
+| Customer login | 200 | Also checks `customerId` |
+| Finalize approved replacement | Run as manager, 200 | Run as **staff** (new "Login – staff for finalization" before it), 200 with `transfer`; stores `testReplacementWarrantyId` |
+| Reports (3 requests) | Ran in the manager session left by the replacement folder | New "Login – manager for reports" first |
+| Dashboard statistics | 200 with sections | Also checks `role`, `pendingApprovals`, `charts` |
+| Revoke dedicated warranty (API-054) | Revoke `testWarrantyId` → 200 | Renamed "Revoke replacement warranty"; revokes `testReplacementWarrantyId`. The original is now `transferred`, and a new request checks that revoking it gives `409 WARRANTY_TRANSFERRED` |
+| Login – role-revoked user (API-055) | 200 with `role: null` | Renamed "Reject sign-in for roleless account": `403 ACCOUNT_ROLE_REQUIRED`. A new "Logout – manager" runs before it |
+| Deny warranty access to role-revoked user (API-056) | 403 | Renamed "No session after rejected roleless sign-in": `401` |
+
+New requests (52): user directory (find the role-test user, list, roleless
+filter, view, self-deactivation 409, self reset 409, duplicate email 409,
+customer account without record 422, unchanged-name update); customer
+profile, unchanged-name profile update, role change refused, weak and wrong
+password, customer dashboard, customer refused product items; product item
+serial lookup, detail, in-stock list, invalid IMEI; duplicate warranty, status
+filter, QR reissue, old and new QR checks; invalid claim transition; repair
+list and detail with history; manager cannot finalize, replacement list and
+detail, original warranty transferred, replacement warranty linked,
+transferred QR status, claim detail with repair and replacement, claim on a
+transferred warranty refused, staff refused reports, staff dashboard;
+transferred report, summary report; an **AdministratorOversight** folder
+(dashboard, read customers, cannot edit customers, cannot create products,
+cannot decide replacements, read repairs, summary report).
+
+`testUserId` is now looked up from `testUserEmail` by "Find role-test user in
+the directory". The role requests only ever touch that account, and only when
+it is not an administrator. New collection variables: `adminUserId`,
+`customerFullName`, `testUserFullName`, `testPreviousQrToken`,
+`testReplacementWarrantyId`, `testReplacementQrToken`. The five password
+variables stay empty in the file.
+
+The collection makes no lasting change to demonstration accounts. Its profile
+and account updates write back each account's current name, and the password
+tests are refused before anything changes. Each run still creates one test
+customer, product, two items, a warranty, a claim, a repair, a replacement and
+a replacement warranty, as in Lab 05.
+
+### After running the demonstration cleanup
+
+Section 1 of `database/demo_data_cleanup.sql` renames the administrator,
+manager and staff test accounts. The collection's email variables already
+use the new addresses (table above); passwords are unchanged. If you run the
+collection against a database where the cleanup has **not** been committed,
+set `adminEmail`, `managerEmail` and `staffEmail` in your Postman environment
+to `api.admin.local@example.test`, `api.manager.local@example.test` and
+`api.staff.local@example.test`.
+
+## Lab 05 status (historical)
 
 These procedures cover the local PHP 8.2 / XAMPP API. On 2026-12-22, the
 user reported that all 56 requests in the Postman collection returned their
@@ -66,17 +206,21 @@ and fallback routing remain **NOT INDEPENDENTLY VERIFIED**.
 
 Seed password placeholders intentionally cannot authenticate. Create four
 new local-only users with distinct emails for administrator, manager, staff,
-and customer roles, plus a separate disposable role-test user. Generate a
+and customer roles, plus a separate disposable role-test user with **no
+role**. Use these emails in a fresh isolated test database. A database that
+went through `database/demo_data_cleanup.sql` already has them. Generate a
 `PASSWORD_DEFAULT` hash locally using the
 installed PHP 8.2 `password_hash()` function; enter the password privately
 and never write it or its hash into source control or the collection. In
 phpMyAdmin, insert new users using the existing role IDs and unique emails:
 
-- `api.admin.local@example.test`
-- `api.manager.local@example.test`
-- `api.staff.local@example.test`
+- `administrator@example.com`
+- `manager@example.com`
+- `staff@example.com`
 - `api.customer.local@example.test`
-- `api.role-test.local@example.test` (initial role: customer)
+- `api.role-test.local@example.test` (no role: `role_id` NULL; the
+  collection assigns and then revokes a role, and expects sign-in to be
+  refused with `ACCOUNT_ROLE_REQUIRED`)
 
 Set `is_active=1`, use the generated hash in `password_hash`, and do not
 modify seeded rows. Link the customer login to one new customer profile
@@ -96,19 +240,19 @@ rows; they do not update or delete existing users.
 
 ```sql
 INSERT INTO users (role_id, full_name, email, password_hash, is_active)
-SELECT r.id, 'Local API Administrator', 'api.admin.local@example.test', '<LOCAL_HASH>', 1
+SELECT r.id, 'Administrator', 'administrator@example.com', '<LOCAL_HASH>', 1
 FROM roles r WHERE r.name = 'administrator'
-  AND NOT EXISTS (SELECT 1 FROM users WHERE email = 'api.admin.local@example.test');
+  AND NOT EXISTS (SELECT 1 FROM users WHERE email = 'administrator@example.com');
 
 INSERT INTO users (role_id, full_name, email, password_hash, is_active)
-SELECT r.id, 'Local API Manager', 'api.manager.local@example.test', '<LOCAL_HASH>', 1
+SELECT r.id, 'Manager', 'manager@example.com', '<LOCAL_HASH>', 1
 FROM roles r WHERE r.name = 'manager'
-  AND NOT EXISTS (SELECT 1 FROM users WHERE email = 'api.manager.local@example.test');
+  AND NOT EXISTS (SELECT 1 FROM users WHERE email = 'manager@example.com');
 
 INSERT INTO users (role_id, full_name, email, password_hash, is_active)
-SELECT r.id, 'Local API Staff', 'api.staff.local@example.test', '<LOCAL_HASH>', 1
+SELECT r.id, 'Staff', 'staff@example.com', '<LOCAL_HASH>', 1
 FROM roles r WHERE r.name = 'staff'
-  AND NOT EXISTS (SELECT 1 FROM users WHERE email = 'api.staff.local@example.test');
+  AND NOT EXISTS (SELECT 1 FROM users WHERE email = 'staff@example.com');
 
 INSERT INTO users (role_id, full_name, email, password_hash, is_active)
 SELECT r.id, 'Local API Customer', 'api.customer.local@example.test', '<LOCAL_HASH>', 1
@@ -116,9 +260,9 @@ FROM roles r WHERE r.name = 'customer'
   AND NOT EXISTS (SELECT 1 FROM users WHERE email = 'api.customer.local@example.test');
 
 INSERT INTO users (role_id, full_name, email, password_hash, is_active)
-SELECT r.id, 'Disposable API Role Test', 'api.role-test.local@example.test', '<LOCAL_HASH>', 1
-FROM roles r WHERE r.name = 'customer'
-  AND NOT EXISTS (SELECT 1 FROM users WHERE email = 'api.role-test.local@example.test');
+SELECT NULL, 'Disposable API Role Test', 'api.role-test.local@example.test', '<LOCAL_HASH>', 1
+FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM users WHERE email = 'api.role-test.local@example.test');
 
 INSERT INTO customers (user_id, full_name, email)
 SELECT u.id, 'Local API Customer', 'api.customer.local@example.test'
@@ -127,28 +271,30 @@ WHERE u.email = 'api.customer.local@example.test'
   AND NOT EXISTS (SELECT 1 FROM customers c WHERE c.user_id = u.id);
 ```
 
-After creating the disposable user, look up its ID with a read-only query
-such as `SELECT id FROM users WHERE email = 'api.role-test.local@example.test';`
-and set the collection's `testUserId`; set `testRoleId` to an existing role
-ID and `testUserPassword` privately. The assignment/revocation Postman
-requests change only that disposable user.
+"Find role-test user in the directory" looks up `testUserId` from
+`testUserEmail` on every run; you do not set it by hand. Set
+`testUserPassword` privately. `testRoleId` (default 3) must name an existing
+non-administrator role; "List roles - administrator" fails otherwise. The
+assignment/revocation requests change only that disposable user.
 
 ## API endpoint inventory
 
-There are **34 HTTP method/route operations** in the local router:
+There are **51 HTTP method/route operations** in the local router (34 from
+Lab 05, 17 added in Lab 06 Phase 2; see API_DESIGN.md for the full catalog):
 
 | Controller / group | Operations |
 |---|---|
 | Health | `GET /health` |
 | Auth | `POST /auth/session`, `DELETE /auth/session`, `GET /me` |
-| User | `GET /roles`, `PUT /users/{id}/role`, `DELETE /users/{id}/role` |
+| Profile (Phase 2) | `PATCH /me`, `POST /me/password` |
+| User | `GET /roles`, `PUT /users/{id}/role`, `DELETE /users/{id}/role`; Phase 2: `GET/POST /users`, `GET/PATCH /users/{id}`, `POST /users/{id}/password-reset` |
 | Customer | `GET/POST /customers`, `GET/PUT/PATCH /customers/{id}` |
-| Product | `GET/POST /products`, `GET/PUT/PATCH /products/{id}`, `POST /products/{id}/items` |
-| Warranty | `GET/POST /warranties`, `GET /warranties/{id}`, `POST /warranties/{id}/claims`, `POST /warranties/{id}/revoke`, `POST /verification/qr` |
-| Claim | `GET /claims`, `GET /claims/{id}`, `POST /claims/{id}/decision` |
-| Repair | `POST /claims/{id}/repairs`, `PATCH /repairs/{id}` |
-| Replacement | `POST /claims/{id}/replacements`, `POST /replacements/{id}/decision`, `POST /replacements/{id}/finalize` |
-| Report | `GET /reports/warranties` |
+| Product | `GET/POST /products`, `GET/PUT/PATCH /products/{id}`, `POST /products/{id}/items`; Phase 2: `GET /products/{id}/items`, `GET /product-items`, `GET /product-items/{id}` |
+| Warranty | `GET/POST /warranties`, `GET /warranties/{id}`, `POST /warranties/{id}/claims`, `POST /warranties/{id}/revoke`, `POST /verification/qr`; Phase 2: `POST /warranties/{id}/qr-token` |
+| Claim | `GET /claims`, `GET /claims/{id}`, `POST /claims/{id}/decision`; Phase 2: `POST /claims/{id}/status` |
+| Repair | `POST /claims/{id}/repairs`, `PATCH /repairs/{id}`; Phase 2: `GET /repairs`, `GET /repairs/{id}` |
+| Replacement | `POST /claims/{id}/replacements`, `POST /replacements/{id}/decision`, `POST /replacements/{id}/finalize`; Phase 2: `GET /replacements`, `GET /replacements/{id}` |
+| Report | `GET /reports/warranties`; Phase 2: `GET /reports/summary` |
 | Dashboard | `GET /dashboard` |
 
 `PUT` replaces all supported customer/product fields; `PATCH` changes only
@@ -156,7 +302,11 @@ provided fields. Physical delete operations are intentionally absent to
 preserve warranty and audit history. Unsupported methods on recognized routes
 return 405. Unknown routes return 404.
 
-## Authorization proposal implemented
+## Authorization (Lab 05, superseded)
+
+The table below is the Lab 05 matrix, kept for the record. The current
+policy is in [ROLE_PERMISSIONS.md](ROLE_PERMISSIONS.md).
+
 
 | Operation | Allowed local roles |
 |---|---|
@@ -186,6 +336,27 @@ automatically retains the session cookie; login scripts save the returned
 CSRF token for mutation requests. Do not export/share an environment
 containing credentials or session cookies.
 
+Run it only against an isolated test database (for example
+`dammaanad_test`), never `dammaanad_db`. The automated scripts in `tests/`
+refuse both of those names and use the disposable `test` database instead.
+
+**Re-importing after an update.** Postman keeps the old copy until you
+replace it:
+
+1. In Postman Desktop, delete the old "Dammaanad API - Local (Lab 06
+   Phase 2)" collection, or choose **Replace** when the import dialog says
+   it already exists.
+2. **Import** → select `postman/Dammaanad.postman_collection.json`.
+3. Collection variables keep their *current values* from earlier runs. Open
+   the collection → **Variables** → **Reset all**, so the new email values
+   and the cleared IDs take effect.
+4. Select your private environment that holds the five passwords. Remove any
+   old `adminEmail`, `managerEmail` or `staffEmail` values from it, because
+   environment values override the collection.
+5. Run the whole collection in order with the Collection Runner. Expected
+   result: 109 requests, 113 tests, 0 failed, and every request showing at
+   least one test in the Grid view.
+
 Run folders in order:
 
 1. Health, Auth, User
@@ -194,19 +365,21 @@ Run folders in order:
 4. Warranty
 5. Claim, Repair, Replacement
 6. Report, Dashboard
-7. WarrantyRevocationController (run last so the dedicated warranty remains
-   available to claim and replacement tests; includes a post-revocation
-   roleless-user access check)
+7. AdministratorOversight (Phase 2)
+8. WarrantyRevocationController (run last; revokes the replacement warranty,
+   signs out, confirms the session ended, and checks that the roleless
+   account cannot sign in)
 
 Requests that create records use fresh values and save resulting IDs as
 collection variables. The API has no hard-delete route, so test-generated
 rows remain in the database; clean up only through a separately approved,
 carefully scoped manual procedure if necessary. The duplicate-serial test
 only attempts an insert conflicting with a seed identifier and should not
-change the seed record. Role mutation requests default to user ID 0 and must
-not be run until configured with a dedicated disposable account.
+change the seed record. Role mutation requests use the ID found by "Find
+role-test user in the directory". If that lookup fails, `testUserId` stays 0
+and the role requests fail rather than touching another account.
 
-## Human-reported Postman HTTP status results
+## Human-reported Postman HTTP status results (Lab 05)
 
 The collection has 56 requests. Expected statuses below are transcribed from
 the collection's status assertions. The user reported that each actual status

@@ -128,6 +128,58 @@ export function buildIcon(name, className = "icon") {
     return icon;
 }
 
+/**
+ * Accessible confirmation dialog. Resolves true when confirmed, false when
+ * cancelled or dismissed with Escape. Falls back to window.confirm where
+ * <dialog> is unavailable.
+ */
+export function confirmDialog({ title, message, confirmLabel, cancelLabel, danger = false }) {
+    if (typeof HTMLDialogElement !== "function") {
+        return Promise.resolve(window.confirm(`${title}\n\n${message}`));
+    }
+    return new Promise((resolve) => {
+        const dialog = document.createElement("dialog");
+        dialog.className = "confirm-dialog";
+        dialog.setAttribute("aria-labelledby", "confirmDialogTitle");
+        dialog.setAttribute("aria-describedby", "confirmDialogMessage");
+        const icon = document.createElement("span");
+        icon.className = `confirm-dialog-icon${danger ? " is-danger" : ""}`;
+        icon.append(buildIcon(danger ? "alert" : "info"));
+        const heading = document.createElement("h2");
+        heading.id = "confirmDialogTitle";
+        heading.textContent = title;
+        const text = document.createElement("p");
+        text.id = "confirmDialogMessage";
+        text.textContent = message;
+        const actions = document.createElement("div");
+        actions.className = "confirm-dialog-actions";
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "button button-secondary";
+        cancel.textContent = cancelLabel || t("common.cancel");
+        const confirm = document.createElement("button");
+        confirm.type = "button";
+        confirm.className = `button ${danger ? "button-danger-solid" : "button-primary"}`;
+        confirm.textContent = confirmLabel || t("common.confirm");
+        actions.append(cancel, confirm);
+        dialog.append(icon, heading, text, actions);
+        document.body.append(dialog);
+        const close = (result) => {
+            dialog.close();
+            dialog.remove();
+            resolve(result);
+        };
+        cancel.addEventListener("click", () => close(false));
+        confirm.addEventListener("click", () => close(true));
+        dialog.addEventListener("cancel", (event) => {
+            event.preventDefault();
+            close(false);
+        });
+        dialog.showModal();
+        cancel.focus();
+    });
+}
+
 export function createEmptyState(title, description, options = {}) {
     const container = document.createElement("div");
     container.className = `empty-state${options.error ? " is-error" : ""}`;

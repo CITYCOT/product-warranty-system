@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Frontend helper tests</title>
+    <style>
+        body { margin: 24px; font: 14px/1.5 Consolas, monospace; background: #fff; color: #0f172a; }
+        .pass { color: #047857; }
+        .fail { color: #b91c1c; font-weight: bold; }
+    </style>
+</head>
+<body>
+<!--
+    Unit tests for the web frontend helpers. Open through Apache:
+    http://localhost/lab3/tests/frontend.html
+    No API calls are made; results are written to #results and to the title.
+-->
+<h1>Frontend helper tests</h1>
+<pre id="results">Running…</pre>
+<script type="module">
+    import { ApiError, errorMessage } from "../web/assets/js/api.js";
+    import { applyLanguage, hasTranslation, t } from "../web/assets/js/i18n.js";
+    import { daysUntil, formatDate, formatImei, formatLongCode, initials, parseReference, productName, referenceNumber } from "../web/assets/js/format.js";
+    import { productImageKey } from "../web/assets/js/product-media.js";
+    import { extractVerificationToken } from "../web/assets/js/qr-scanner.js";
+    import { identifier, statusBadge } from "../web/assets/js/module-ui.js";
+
+    const lines = [];
+    let passed = 0;
+    let failed = 0;
+    function check(name, actual, expected) {
+        const ok = JSON.stringify(actual) === JSON.stringify(expected);
+        if (ok) passed++; else failed++;
+        lines.push(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : `  expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`}`);
+    }
+
+    try {
+        applyLanguage("en");
+
+        // Reference numbers
+        check("warranty reference", referenceNumber("warranty", 12), "W-000012");
+        check("claim reference", referenceNumber("claim", 5), "CLM-000005");
+        check("invalid reference id", referenceNumber("claim", 0), "—");
+        check("parse RPR-000012", parseReference("RPR-000012"), "12");
+        check("parse #7", parseReference("#7"), "7");
+        check("parse plain 14", parseReference(" 14 "), "14");
+        check("parse rejects text", parseReference("abc"), "");
+        check("parse rejects zero", parseReference("0"), "");
+
+        // Identifiers and names
+        check("IMEI grouping", formatImei("356789012340001"), "35 678901 234000 1");
+        check("invalid IMEI unchanged", formatImei("12345"), "12345");
+        check("long code grouping", formatLongCode("abcdefgh12"), "abcd efgh 12");
+        check("initials", initials("Aamina Maxamuud Warsame"), "AM");
+        check("initials empty", initials(""), "—");
+        check("product name", productName({ brand: "Samsung", model: "Galaxy A15" }), "Samsung Galaxy A15");
+        check("date format en", formatDate("2026-01-15"), "15 Jan 2026");
+        check("date format empty", formatDate(""), "—");
+        check("days until today", daysUntil(new Date().toISOString().slice(0, 10)) <= 1, true);
+
+        // Product imagery (seed catalogue and free-text categories)
+        const products = [
+            [{ sku: "PH-SAM-A15", model: "Galaxy A15", category: "Smartphone" }, "smartphone"],
+            [{ sku: "LT-HP-250G10", model: "250 G10", category: "Laptop" }, "laptop"],
+            [{ sku: "TB-SAM-A9", model: "Galaxy Tab A9", category: "Tablet" }, "tablet"],
+            [{ sku: "TV-TCL-P635", model: "P635 43-inch", category: "Television" }, "television"],
+            [{ sku: "AU-JBL-FLIP6", model: "Flip 6", category: "Audio", description: "Portable Bluetooth speaker" }, "speaker"],
+            [{ model: "WH-1000XM5", category: "Headphones" }, "headphones"],
+            [{ model: "Watch 6", category: "Smartwatches" }, "smartwatch"],
+            [{ model: "65W charger", category: "Accessories" }, "accessory"],
+            [{ model: "Phone charger", category: "Electronics" }, "accessory"],
+            [{ model: "Lab Device", category: "" }, "device"],
+            [{ model: "Galaxy", category: "Telefoon" }, "smartphone"],
+            [{ sku: "AU-X", model: "X", category: "Audio" }, "speaker"]
+        ];
+        for (const [record, expected] of products) {
+            check(`image for ${record.category || "(no category)"} ${record.model}`, productImageKey(record), expected);
+        }
+
+        // QR token extraction
+        const token = "a".repeat(32) + "0123456789abcdef".repeat(2);
+        check("bare token", extractVerificationToken(token), token);
+        check("token with spaces", extractVerificationToken(formatLongCode(token)), token);
+        check("uppercase token", extractVerificationToken(token.toUpperCase()), token);
+        check("token in link fragment", extractVerificationToken(`http://localhost/lab3/web/?page=verify#token=${token}`), token);
+        check("token in query", extractVerificationToken(`https://example.com/verify?token=${token}`), token);
+        check("short code rejected", extractVerificationToken("abc123"), "");
+        check("non-hex rejected", extractVerificationToken("z".repeat(64)), "");
+
+        // Error messages never expose server text
+        const secret = "SQLSTATE[23000] internal detail";
+        check("network error", errorMessage(new ApiError(0, "NETWORK_ERROR", secret), t), t("common.networkError"));
+        check("known code translated", errorMessage(new ApiError(409, "WARRANTY_OVERLAP", secret), t), t("error.WARRANTY_OVERLAP"));
+        check("unknown 409 generic", errorMessage(new ApiError(409, "SOMETHING_NEW", secret), t), t("common.status409"));
+        check("500 generic", errorMessage(new ApiError(500, "INTERNAL_ERROR", secret), t).includes("SQLSTATE"), false);
+        check("422 detail translated", errorMessage(new ApiError(422, "VALIDATION_FAILED", secret, [{ field: "email", code: "INVALID_EMAIL", message: secret }]), t), t("validation.code.INVALID_EMAIL"));
+        check("non-ApiError generic", errorMessage(new Error(secret), t).includes("SQLSTATE"), false);
+        for (const code of ["WARRANTY_NOT_ACTIVE", "OPEN_CLAIM_EXISTS", "CLAIM_NOT_ELIGIBLE", "REPAIR_ALREADY_OPEN", "REPLACEMENT_EXISTS", "REPLACEMENT_ITEM_UNAVAILABLE", "LAST_ADMINISTRATOR"]) {
+            check(`error.${code} translated`, hasTranslation(`error.${code}`), true);
+        }
+
+        // Shared UI pieces
+        const badge = statusBadge("in_repair");
+        check("badge class", badge.className, "status-badge status-in_repair");
+        check("badge text", badge.textContent, t("status.in_repair"));
+        check("unknown status badge", statusBadge("<b>x</b>").className, "status-badge status-unknown");
+        // Phase 2 additions
+        check("transferred status badge", statusBadge("transferred").className, "status-badge status-transferred");
+        check("transferred status text", statusBadge("transferred").textContent, "Transferred");
+        for (const code of ["ACCOUNT_ROLE_REQUIRED", "LOGIN_THROTTLED", "RATE_LIMITED", "SESSION_REVOKED", "MIGRATION_REQUIRED", "WARRANTY_TRANSFERRED", "CLAIM_HAS_OPEN_WORK", "REAUTHENTICATION_FAILED", "EMAIL_IN_USE", "CUSTOMER_ALREADY_LINKED", "CANNOT_DEACTIVATE_SELF", "SELF_RESET_NOT_ALLOWED"]) {
+            check(`error.${code} translated`, hasTranslation(`error.${code}`), true);
+        }
+        check("password policy detail translated", errorMessage(new ApiError(422, "VALIDATION_FAILED", secret, [{ field: "newPassword", code: "PASSWORD_TOO_SHORT", message: secret }]), t), t("validation.code.PASSWORD_TOO_SHORT"));
+        check("identifier stack", identifier({ imei: "356789012340001", serialNumber: "SN-1" }).textContent, "IMEI 35 678901 234000 1S/N SN-1");
+
+        // Somali translations
+        applyLanguage("so");
+        check("Somali revoked status", t("status.revoked"), "La buriyey");
+        check("Somali cancel", t("common.cancel"), "Jooji");
+        check("Somali transferred status", t("status.transferred"), "La wareejiyey");
+        check("Somali roleless sign-in message", t("error.ACCOUNT_ROLE_REQUIRED") !== "error.ACCOUNT_ROLE_REQUIRED" && t("error.ACCOUNT_ROLE_REQUIRED").startsWith("Akoonkan"), true);
+        check("Somali error translated", errorMessage(new ApiError(409, "OPEN_CLAIM_EXISTS", secret), t) !== t("common.status409"), true);
+        applyLanguage("en");
+
+        // Every screen module must link (a missing export breaks the whole app).
+        for (const path of ["dashboard.js", "modules.js", "records.js", "warranties.js", "service.js", "admin.js", "ui.js", "auth.js"]) {
+            try {
+                await import(`../web/assets/js/${path}`);
+                check(`module loads: ${path}`, true, true);
+            } catch (error) {
+                check(`module loads: ${path}`, String(error?.message ?? error), "loaded");
+            }
+        }
+    } catch (error) {
+        failed++;
+        lines.push(`FAIL  test page error: ${error?.message ?? error}`);
+    }
+
+    const output = document.getElementById("results");
+    output.replaceChildren(...lines.map((line) => {
+        const span = document.createElement("span");
+        span.className = line.startsWith("PASS") ? "pass" : "fail";
+        span.textContent = `${line}\n`;
+        return span;
+    }), document.createTextNode(`\nResult: ${passed} passed, ${failed} failed`));
+    document.title = failed === 0 ? `PASS ${passed}` : `FAIL ${failed} of ${passed + failed}`;
+    document.body.dataset.result = failed === 0 ? "pass" : "fail";
+</script>
+</body>
+</html>

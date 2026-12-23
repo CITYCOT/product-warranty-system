@@ -16,6 +16,8 @@ function normalizeUser(value) {
         fullName: value.fullName,
         email: value.email,
         role: allowedRoles.has(value.role) ? value.role : null,
+        customerId: Number.isInteger(value.customerId) ? value.customerId : null,
+        passwordChangeRequired: value.passwordChangeRequired === true,
         csrfToken: typeof value.csrfToken === "string" ? value.csrfToken : null
     };
 }
@@ -40,9 +42,12 @@ export async function signIn(email, password) {
     const loginUser = response.data.user;
     currentUser = normalizeUser({
         id: loginUser.id,
-        fullName: loginUser.full_name,
+        // fullName since Phase 2; full_name kept by the API for older clients.
+        fullName: loginUser.fullName ?? loginUser.full_name,
         email: loginUser.email,
         role: loginUser.role,
+        customerId: loginUser.customerId,
+        passwordChangeRequired: loginUser.passwordChangeRequired,
         csrfToken: response.data.csrfToken
     });
     setCsrfToken(currentUser.csrfToken);

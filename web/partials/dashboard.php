@@ -12,7 +12,7 @@
 
 <div id="dashboardNotice" class="notice-banner" role="status" hidden></div>
 <div id="dashboardMain" class="dashboard-main">
-    <section id="metricsSection" class="metric-grid" aria-label="Dashboard summary">
+    <section id="metricsSection" class="metric-grid" aria-label="Summary">
         <article class="metric-card metric-skeleton" aria-hidden="true"><span></span><i></i><b></b></article>
         <article class="metric-card metric-skeleton" aria-hidden="true"><span></span><i></i><b></b></article>
         <article class="metric-card metric-skeleton" aria-hidden="true"><span></span><i></i><b></b></article>
@@ -76,16 +76,48 @@
             </div>
             <div class="shortcut-list">
                 <a class="shortcut-row" href="?page=module&amp;module=warranty-registration">
-                    <span class="shortcut-icon"><svg class="icon"><use href="assets/icons.svg#shield"></use></svg></span>
-                    <span><strong data-i18n="dashboard.registerWarranty">Register a warranty</strong><small data-i18n="dashboard.nextPhase">Frontend module in the next phase</small></span>
-                    <svg class="icon shortcut-arrow"><use href="assets/icons.svg#arrow-right"></use></svg>
+                    <span class="shortcut-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shield"></use></svg></span>
+                    <span><strong data-i18n="dashboard.registerWarranty">Register a warranty</strong><small data-i18n="dashboard.registerWarrantyHint">Link a registered item to its customer</small></span>
+                    <svg class="icon shortcut-arrow" aria-hidden="true"><use href="assets/icons.svg#arrow-right"></use></svg>
                 </a>
                 <a class="shortcut-row" href="?page=module&amp;module=products">
-                    <span class="shortcut-icon shortcut-blue"><svg class="icon"><use href="assets/icons.svg#box"></use></svg></span>
-                    <span><strong data-i18n="dashboard.registerProduct">Register a product</strong><small data-i18n="dashboard.nextPhase">Frontend module in the next phase</small></span>
-                    <svg class="icon shortcut-arrow"><use href="assets/icons.svg#arrow-right"></use></svg>
+                    <span class="shortcut-icon shortcut-blue"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#box"></use></svg></span>
+                    <span><strong data-i18n="dashboard.registerProduct">Register a product</strong><small data-i18n="dashboard.registerProductHint">Add models and register serial numbers</small></span>
+                    <svg class="icon shortcut-arrow" aria-hidden="true"><use href="assets/icons.svg#arrow-right"></use></svg>
                 </a>
             </div>
+        </section>
+    </section>
+
+    <section id="adminDashboardSections" class="dashboard-columns" hidden>
+        <section class="surface-card data-card" aria-labelledby="adminTasksTitle">
+            <div class="section-heading">
+                <div><p class="eyebrow" data-i18n="dashboard.adminShortcuts">ADMINISTRATION</p><h2 id="adminTasksTitle" data-i18n="dashboard.adminTasks">Administration tasks</h2></div>
+            </div>
+            <div class="shortcut-list">
+                <a class="shortcut-row" href="?page=module&amp;module=users-and-roles">
+                    <span class="shortcut-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#key"></use></svg></span>
+                    <span><strong data-i18n="dashboard.manageRoles">Manage user roles</strong><small data-i18n="dashboard.manageRolesHint">Assign or remove access for an account</small></span>
+                    <svg class="icon shortcut-arrow" aria-hidden="true"><use href="assets/icons.svg#arrow-right"></use></svg>
+                </a>
+                <a class="shortcut-row" href="?page=module&amp;module=warranty-lookup">
+                    <span class="shortcut-icon shortcut-blue"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"></use></svg></span>
+                    <span><strong data-i18n="dashboard.lookupWarranty">Look up a warranty</strong><small data-i18n="dashboard.lookupWarrantyHint">Search by IMEI, serial number or customer</small></span>
+                    <svg class="icon shortcut-arrow" aria-hidden="true"><use href="assets/icons.svg#arrow-right"></use></svg>
+                </a>
+                <a class="shortcut-row" href="?page=module&amp;module=qr-verification">
+                    <span class="shortcut-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#qr"></use></svg></span>
+                    <span><strong data-i18n="dashboard.verifyQr">Verify a warranty code</strong><small data-i18n="dashboard.verifyQrHint">Confirm warranty status for a customer</small></span>
+                    <svg class="icon shortcut-arrow" aria-hidden="true"><use href="assets/icons.svg#arrow-right"></use></svg>
+                </a>
+            </div>
+        </section>
+        <section class="surface-card data-card" aria-labelledby="adminWarrantiesTitle">
+            <div class="section-heading">
+                <div><p class="eyebrow" data-i18n="dashboard.latestRecords">LATEST RECORDS</p><h2 id="adminWarrantiesTitle" data-i18n="dashboard.recentWarranties">Recent warranties</h2></div>
+                <a class="text-link" href="?page=module&amp;module=warranty-lookup" data-i18n="dashboard.viewRecords">View records</a>
+            </div>
+            <div id="adminWarranties" class="record-list" aria-live="polite"></div>
         </section>
     </section>
 
@@ -104,10 +136,5 @@
             </div>
             <div id="recentWarranties" class="record-list" aria-live="polite"></div>
         </section>
-    </section>
-
-    <section id="managerLimits" class="notice-banner notice-neutral" hidden>
-        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#info"></use></svg>
-        <p data-i18n="dashboard.managerLimits">The API does not provide a replacement queue or branch-level metrics. Those figures are not displayed.</p>
     </section>
 </div>

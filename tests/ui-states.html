@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>UI states</title>
+    <link rel="stylesheet" href="../web/assets/css/app.css">
+    <style>
+        body { padding: 20px 16px; background: var(--canvas); }
+        .states { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; max-width: 1100px; margin: 0 auto; }
+        .state { padding: 16px; }
+        .state h2 { margin: 0 0 12px; color: var(--muted); font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .4px; }
+        .gallery { display: flex; flex-wrap: wrap; gap: 14px; }
+        .gallery figure { display: grid; justify-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: 11px; }
+        .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+    </style>
+</head>
+<body>
+<!--
+    Visual fixture for manual and screenshot checks of shared styles.
+    Open through Apache: http://localhost/lab3/tests/ui-states.html
+    Append ?theme=dark for the dark theme. Autofill cannot be simulated here;
+    check it in a real browser with a saved password.
+-->
+<div class="states">
+    <section class="surface-card state">
+        <h2>Empty</h2>
+        <div class="form-field">
+            <label for="e1">Email address</label>
+            <div class="input-with-icon">
+                <svg class="icon" aria-hidden="true"><use href="../web/assets/icons.svg#mail"></use></svg>
+                <input id="e1" type="email" placeholder="you@company.com">
+            </div>
+        </div>
+        <div class="form-field" style="margin-top:14px">
+            <label for="p1">Password</label>
+            <div class="input-with-icon">
+                <svg class="icon" aria-hidden="true"><use href="../web/assets/icons.svg#lock"></use></svg>
+                <input id="p1" type="password" placeholder="Enter your password">
+                <button class="password-toggle" type="button" aria-label="Show password"><svg class="icon" aria-hidden="true"><use href="../web/assets/icons.svg#eye"></use></svg></button>
+            </div>
+        </div>
+    </section>
+    <section class="surface-card state">
+        <h2>Filled</h2>
+        <div class="form-field">
+            <label for="e2">Email address</label>
+            <div class="input-with-icon">
+                <svg class="icon" aria-hidden="true"><use href="../web/assets/icons.svg#mail"></use></svg>
+                <input id="e2" type="email" value="aamina.warsame.longaddress@example.com">
+            </div>
+        </div>
+        <div class="form-field" style="margin-top:14px">
+            <label for="p2">Password</label>
+            <div class="input-with-icon">
+                <svg class="icon" aria-hidden="true"><use href="../web/assets/icons.svg#lock"></use></svg>
+                <input id="p2" type="password" value="averylongpasswordvalue123">
+                <button class="password-toggle" type="button" aria-label="Show password"><svg class="icon" aria-hidden="true"><use href="../web/assets/icons.svg#eye"></use></svg></button>
+            </div>
+        </div>
+    </section>
+    <section class="surface-card state">
+        <h2>Focused / password shown</h2>
+        <div class="form-field">
+            <label for="e3">Email address</label>
+            <div class="input-with-icon">
+                <svg class="icon" aria-hidden="true"><use href="../web/assets/icons.svg#mail"></use></svg>
+                <input id="e3" type="email" value="staff@example.com" autofocus>
+            </div>
+        </div>
+        <div class="form-field" style="margin-top:14px">
+            <label for="p3">Password</label>
+            <div class="input-with-icon">
+                <svg class="icon" aria-hidden="true"><use href="../web/assets/icons.svg#lock"></use></svg>
+                <input id="p3" type="text" value="visible-password-text-that-is-long">
+                <button class="password-toggle" type="button" aria-label="Hide password"><svg class="icon" aria-hidden="true"><use href="../web/assets/icons.svg#eye-off"></use></svg></button>
+            </div>
+            <p class="field-error">Enter your password.</p>
+        </div>
+    </section>
+    <section class="surface-card state">
+        <h2>Product images</h2>
+        <div class="gallery">
+            <figure><img class="product-media product-media-md" src="../web/assets/images/products/smartphone.svg" alt=""><figcaption>smartphone</figcaption></figure>
+            <figure><img class="product-media product-media-md" src="../web/assets/images/products/laptop.svg" alt=""><figcaption>laptop</figcaption></figure>
+            <figure><img class="product-media product-media-md" src="../web/assets/images/products/tablet.svg" alt=""><figcaption>tablet</figcaption></figure>
+            <figure><img class="product-media product-media-md" src="../web/assets/images/products/television.svg" alt=""><figcaption>television</figcaption></figure>
+            <figure><img class="product-media product-media-md" src="../web/assets/images/products/speaker.svg" alt=""><figcaption>speaker</figcaption></figure>
+            <figure><img class="product-media product-media-md" src="../web/assets/images/products/headphones.svg" alt=""><figcaption>headphones</figcaption></figure>
+            <figure><img class="product-media product-media-md" src="../web/assets/images/products/smartwatch.svg" alt=""><figcaption>smartwatch</figcaption></figure>
+            <figure><img class="product-media product-media-md" src="../web/assets/images/products/accessory.svg" alt=""><figcaption>accessory</figcaption></figure>
+            <figure><img class="product-media product-media-md" src="../web/assets/images/products/device.svg" alt=""><figcaption>device</figcaption></figure>
+        </div>
+    </section>
+    <section class="surface-card state">
+        <h2>Status badges</h2>
+        <div class="badges">
+            <span class="status-badge status-active">Active</span>
+            <span class="status-badge status-expired">Expired</span>
+            <span class="status-badge status-revoked">Revoked</span>
+            <span class="status-badge status-submitted">Submitted</span>
+            <span class="status-badge status-approved">Approved</span>
+            <span class="status-badge status-in_repair">In repair</span>
+            <span class="status-badge status-rejected">Rejected</span>
+            <span class="status-badge status-closed">Closed</span>
+            <span class="status-badge status-unknown">Unknown</span>
+        </div>
+        <p style="margin-top:14px"><span class="person-cell"><span class="avatar-initials">AW</span><span class="person-cell-name">Aamina Maxamuud Warsame</span></span></p>
+        <p><span class="identifier-stack"><span class="identifier">IMEI 35 678901 234000 1</span><span class="identifier">S/N SN-0001</span></span></p>
+    </section>
+    <section class="surface-card state">
+        <h2>Buttons</h2>
+        <div class="module-actions">
+            <button class="button button-primary" type="button">Register warranty</button>
+            <button class="button button-secondary" type="button">Cancel</button>
+            <button class="button button-danger" type="button">Revoke</button>
+            <button class="button button-danger-solid" type="button">Revoke warranty</button>
+        </div>
+    </section>
+</div>
+<script>
+    try {
+        if (new URLSearchParams(location.search).get("theme") === "dark") document.documentElement.dataset.theme = "dark";
+    } catch { /* ignore */ }
+</script>
+</body>
+</html>

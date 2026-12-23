@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/schema.php';
+
 function readJsonBody(): array
 {
     $raw = file_get_contents('php://input');
@@ -132,10 +134,17 @@ function conflictFrom(PDOException $exception): bool
     return isset($exception->errorInfo[1]) && (int) $exception->errorInfo[1] === 1062;
 }
 
-function warrantyStatus(string $expiresOn, ?string $revokedAt): string
+/**
+ * Derived warranty status. Precedence: revoked, then transferred (coverage moved
+ * to a replacement item), then the coverage dates.
+ */
+function warrantyStatus(string $expiresOn, ?string $revokedAt, ?string $transferredAt = null): string
 {
     if ($revokedAt !== null) {
         return 'revoked';
+    }
+    if ($transferredAt !== null) {
+        return 'transferred';
     }
 
     $today = new DateTimeImmutable('today');
@@ -146,18 +155,118 @@ function warrantyStatus(string $expiresOn, ?string $revokedAt): string
     return $active ? 'active' : 'expired';
 }
 
-function warrantyStatusSql(string $alias, string $status): string
+function warrantyStatuses(): array
 {
-    if (!in_array($status, ['active', 'expired', 'revoked'], true)) {
-        apiError(422, 'VALIDATION_FAILED', 'Warranty status must be active, expired, or revoked.', [
-            ['field' => 'category', 'code' => 'INVALID_VALUE', 'message' => 'Unsupported warranty status.'],
+    // "transferred" is always a valid value so the API contract does not change
+    // with migration 001; before it is applied the filter simply matches nothing.
+    return ['active', 'expired', 'revoked', 'transferred'];
+}
+
+/** SQL expression selecting transferred_at, or NULL before migration 001. */
+function warrantyTransferredAtSql(string $alias): string
+{
+    return warrantyTransferEnabled() ? $alias . '.transferred_at' : 'NULL';
+}
+
+/** Condition for a warranty that currently provides coverage. */
+function warrantyActiveSql(string $alias): string
+{
+    return warrantyStatusSql($alias, 'active');
+}
+
+function warrantyStatusSql(string $alias, string $status, string $field = 'category'): string
+{
+    if (!in_array($status, warrantyStatuses(), true)) {
+        apiError(422, 'VALIDATION_FAILED', 'Unsupported warranty status.', [
+            ['field' => $field, 'code' => 'INVALID_VALUE', 'message' => 'Use one of: ' . implode(', ', warrantyStatuses()) . '.'],
         ]);
     }
     if ($status === 'revoked') {
         return $alias . '.revoked_at IS NOT NULL';
     }
+    if ($status === 'transferred') {
+        if (!warrantyTransferEnabled()) {
+            return '0 = 1'; // no transfers can exist before migration 001
+        }
+        return $alias . '.revoked_at IS NULL AND ' . $alias . '.transferred_at IS NOT NULL';
+    }
+    $notTransferred = warrantyTransferEnabled() ? ' AND ' . $alias . '.transferred_at IS NULL' : '';
     $comparison = WARRANTY_DATE_BOUNDARY === 'inclusive'
         ? ($status === 'active' ? '>=' : '<')
         : ($status === 'active' ? '>' : '<=');
-    return $alias . '.revoked_at IS NULL AND ' . $alias . '.expires_on ' . $comparison . ' UTC_DATE()';
+    return $alias . '.revoked_at IS NULL' . $notTransferred . ' AND ' . $alias . '.expires_on ' . $comparison . ' UTC_DATE()';
+}
+
+/** Applies a "status" query filter for warranty lists. */
+function warrantyStatusFilter(string $alias): ?string
+{
+    if (!isset($_GET['status']) || $_GET['status'] === '') {
+        return null;
+    }
+    return warrantyStatusSql($alias, (string) $_GET['status'], 'status');
+}
+
+/** Optional exact-match status filter for claims, repairs and replacements. */
+function enumFilter(string $param, array $allowed): ?string
+{
+    if (!isset($_GET[$param]) || $_GET[$param] === '') {
+        return null;
+    }
+    $value = (string) $_GET[$param];
+    if (!in_array($value, $allowed, true)) {
+        validateFields([['field' => $param, 'code' => 'INVALID_VALUE', 'message' => 'Use one of: ' . implode(', ', $allowed) . '.']]);
+    }
+    return $value;
+}
+
+/** Optional free-text search term (trimmed, at most 160 characters). */
+function searchTerm(string $param = 'q'): ?string
+{
+    if (!isset($_GET[$param])) {
+        return null;
+    }
+    $value = trim((string) $_GET[$param]);
+    if ($value === '') {
+        return null;
+    }
+    if ((function_exists('mb_strlen') ? mb_strlen($value, 'UTF-8') : strlen($value)) > 160) {
+        validateFields([['field' => $param, 'code' => 'INVALID_VALUE', 'message' => 'The search text is too long.']]);
+    }
+    return $value;
+}
+
+/** Escapes LIKE wildcards so user input is matched literally. */
+function likePattern(string $value): string
+{
+    return '%' . addcslashes($value, '\\%_') . '%';
+}
+
+function bindAll(PDOStatement $statement, array $params): void
+{
+    foreach ($params as $key => $value) {
+        $statement->bindValue(':' . $key, $value, is_int($value) ? PDO::PARAM_INT : ($value === null ? PDO::PARAM_NULL : PDO::PARAM_STR));
+    }
+}
+
+/** Runs a COUNT query and a paginated SELECT that share filters and parameters. */
+function paginatedQuery(PDO $pdo, string $countSql, string $selectSql, array $params, array $pagination): array
+{
+    $count = $pdo->prepare($countSql);
+    bindAll($count, $params);
+    $count->execute();
+    $total = (int) $count->fetchColumn();
+    $statement = $pdo->prepare($selectSql . ' LIMIT :limit OFFSET :offset');
+    bindAll($statement, $params);
+    $statement->bindValue(':limit', $pagination['limit'], PDO::PARAM_INT);
+    $statement->bindValue(':offset', $pagination['offset'], PDO::PARAM_INT);
+    $statement->execute();
+    return [$statement->fetchAll(), $total];
+}
+
+function boolParam(mixed $value, string $field): bool
+{
+    if (!is_bool($value)) {
+        validateFields([['field' => $field, 'code' => 'INVALID_VALUE', 'message' => $field . ' must be true or false.']]);
+    }
+    return $value;
 }

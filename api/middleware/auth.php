@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../helpers/response.php';
+require_once __DIR__ . '/../helpers/security.php';
 
 function requestIsHttps(): bool
 {
@@ -69,7 +70,7 @@ function requireAuth(PDO $pdo): array
     }
 
     $statement = $pdo->prepare(
-        'SELECT u.id, u.role_id, u.full_name, u.email, u.is_active, r.name AS role
+        'SELECT u.id, u.role_id, u.full_name, u.email, u.is_active, u.password_hash, r.name AS role
          FROM users u LEFT JOIN roles r ON r.id = u.role_id
          WHERE u.id = :id LIMIT 1'
     );
@@ -79,6 +80,13 @@ function requireAuth(PDO $pdo): array
         destroyApiSession();
         apiError(401, 'UNAUTHENTICATED', 'Authentication is required or has expired.');
     }
+    // A password, role or activation change since sign-in ends the session.
+    $fingerprint = $_SESSION['auth_fingerprint'] ?? '';
+    if (!is_string($fingerprint) || !hash_equals(sessionFingerprint($user), $fingerprint) || $user['role'] === null) {
+        destroyApiSession();
+        apiError(401, 'SESSION_REVOKED', 'Your session has ended because your account changed. Sign in again.');
+    }
+    unset($user['password_hash']);
 
     $_SESSION['last_activity_at'] = $now;
     $GLOBALS['api_current_user'] = $user;

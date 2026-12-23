@@ -97,6 +97,8 @@ is described in its own section below.
 | [ERD](docs/diagrams/erd.puml) | Crow's-foot relationships corresponding to the proposed SQL schema |
 | [Database schema](database/database.sql) | Non-destructive `dammaanad_db` InnoDB schema for MariaDB/MySQL |
 | [Sample seed data](database/seed.sql) | Fictional Somali sample data with deliberately unusable password placeholders |
+| [Migrations](database/migrations/) | Additive upgrades for an existing database (Lab 06 Phase 2), run in numeric order |
+| [Role permissions](docs/ROLE_PERMISSIONS.md) | Final role and permission policy enforced by the API |
 
 ### XAMPP database setup (manual; not executed)
 
@@ -145,6 +147,8 @@ docs/
 database/
   database.sql
   seed.sql
+  demo_data_cleanup.sql
+  migrations/
 api/
   config/
   controllers/
@@ -170,8 +174,14 @@ The API is development code requiring the remaining verification listed in
 The existing `dammaanad_db` and its data must be preserved. **Do not import
 `database/database.sql` or `database/seed.sql` over the existing database**
 as part of Lab 05. The API uses the existing 11-table schema, including
-`claim_status_history`; it requires no token/session migration. PHP session
-state is stored by PHP, not in MariaDB. No SQL was executed for this work.
+`claim_status_history`. Lab 06 Phase 2 adds three additive migrations in
+`database/migrations/` (warranty transfer links, password change flag, audit
+index). They have not been run against `dammaanad_db`; apply them in order
+after a backup (see [Database design](docs/DATABASE_DESIGN.md#migrations)).
+Until migration 001 is applied, replacement finalization answers
+`503 MIGRATION_REQUIRED`. PHP session state is stored by PHP, not in MariaDB.
+Automated tests use only a disposable `test` database (see
+[API test procedures](docs/API_TESTS.md)).
 
 ### Local configuration
 
@@ -220,9 +230,11 @@ strings and that the API directory remains under the local project.
 
 The seeded demo users have unusable password placeholders and cannot sign in.
 Do not replace or edit those users. Create separate local-only accounts via
-phpMyAdmin using the existing four role rows and unique emails:
-`api.admin.local@example.test`, `api.manager.local@example.test`,
-`api.staff.local@example.test`, and `api.customer.local@example.test`.
+phpMyAdmin using the existing four role rows and the emails the Postman
+collection expects: `administrator@example.com`, `manager@example.com`,
+`staff@example.com`, and `api.customer.local@example.test`, plus a roleless
+`api.role-test.local@example.test` account (these match
+`database/demo_data_cleanup.sql`; see [API Tests](docs/API_TESTS.md)).
 
 Generate a password hash locally with PHP's `password_hash($password,
 PASSWORD_DEFAULT)` for a strong local test password. Do not put the password
@@ -255,11 +267,18 @@ live token or real credential.
 
 Run the request folders in order, with
 `WarrantyRevocationController` last so the warranty remains available to
-claim/replacement tests. Mutation tests create dedicated customer,
+claim/replacement tests. Run it only against an isolated test database,
+never `dammaanad_db`. Mutation tests create dedicated customer,
 product, item, warranty, claim, repair, and replacement records; these
 records are retained because the API intentionally provides no hard-delete
-endpoint. Do not run role changes unless `testUserId` identifies a separate
-disposable local user and `testRoleId` a valid existing role.
+endpoint. `testUserId` is looked up from `testUserEmail` on each run, and the
+role requests stop if that account is missing or is an administrator.
+
+The Lab 06 collection has 109 requests and 113 `pm.test()` checks, with at
+least one on every request. `tests/postman_replay.php` runs it automatically
+against a disposable `test` database (112 passed, 1 skipped in a browser,
+0 failed on 2026-12-23). Re-import steps are in
+[API Tests](docs/API_TESTS.md#postman-import-and-safe-execution).
 
 ## Lab 05 testing report — human-reported, 2026-12-22
 

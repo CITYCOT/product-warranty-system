@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../helpers/response.php';
 require_once __DIR__ . '/../helpers/validation.php';
+require_once __DIR__ . '/../helpers/security.php';
 require_once __DIR__ . '/../middleware/auth.php';
+require_once __DIR__ . '/../middleware/roles.php';
 
 final class AuthController
 {
@@ -24,22 +26,30 @@ final class AuthController
         }
 
         $statement = $this->pdo->prepare(
-            'SELECT u.id, u.full_name, u.email, u.password_hash, u.is_active, r.name AS role
+            'SELECT u.id, u.role_id, u.full_name, u.email, u.password_hash, u.is_active, r.name AS role
              FROM users u LEFT JOIN roles r ON r.id = u.role_id
              WHERE u.email = :email LIMIT 1'
         );
         $statement->execute(['email' => $email]);
         $user = $statement->fetch();
-        if (!$user || (int) $user['is_active'] !== 1 || !password_verify($password, $user['password_hash'])) {
+
+        // Throttle before checking the password so guessing stops early.
+        assertLoginAllowed($this->pdo, $user ? (int) $user['id'] : null, clientIp());
+        $passwordValid = password_verify($password, $user ? $user['password_hash'] : DUMMY_PASSWORD_HASH);
+        if (!$user || !$passwordValid || (int) $user['is_active'] !== 1) {
+            recordLoginFailure($this->pdo, $user ? (int) $user['id'] : null);
             apiError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect.');
+        }
+        if ($user['role'] === null) {
+            // Correct credentials, but no role grants any access.
+            writeAudit($this->pdo, (int) $user['id'], 'auth.login_rejected_no_role', 'user', (int) $user['id']);
+            apiError(403, 'ACCOUNT_ROLE_REQUIRED', 'This account has no assigned role. Contact your system administrator.');
         }
 
         if (password_needs_rehash($user['password_hash'], PASSWORD_DEFAULT)) {
+            $user['password_hash'] = password_hash($password, PASSWORD_DEFAULT);
             $update = $this->pdo->prepare('UPDATE users SET password_hash = :hash WHERE id = :id');
-            $update->execute([
-                'hash' => password_hash($password, PASSWORD_DEFAULT),
-                'id' => $user['id'],
-            ]);
+            $update->execute(['hash' => $user['password_hash'], 'id' => $user['id']]);
         }
 
         writeAudit($this->pdo, (int) $user['id'], 'auth.login', 'user', (int) $user['id']);
@@ -49,13 +59,14 @@ final class AuthController
             'auth_started_at' => time(),
             'last_activity_at' => time(),
             'csrf_token' => bin2hex(random_bytes(32)),
+            'auth_fingerprint' => sessionFingerprint($user),
         ];
 
-        unset($user['password_hash']);
-        unset($user['is_active']);
-        $user['id'] = (int) $user['id'];
+        $profile = userProfile($this->pdo, $user);
+        // full_name is kept for clients written against the Lab 05 response.
+        $profile['full_name'] = $profile['fullName'];
         sendSuccess(200, [
-            'user' => $user,
+            'user' => $profile,
             'csrfToken' => $_SESSION['csrf_token'],
             'expiresInSeconds' => SESSION_IDLE_TIMEOUT,
             'absoluteExpiresInSeconds' => SESSION_ABSOLUTE_TIMEOUT,
@@ -72,13 +83,41 @@ final class AuthController
 
     public function currentUser(): never
     {
-        $user = authenticatedUser();
-        sendSuccess(200, [
-            'id' => (int) $user['id'],
-            'fullName' => $user['full_name'],
-            'email' => $user['email'],
-            'role' => $user['role'],
-            'csrfToken' => $_SESSION['csrf_token'] ?? null,
-        ]);
+        $profile = userProfile($this->pdo, authenticatedUser());
+        $profile['csrfToken'] = $_SESSION['csrf_token'] ?? null;
+        sendSuccess(200, $profile);
     }
+}
+
+/**
+ * Account profile shared by sign-in, GET /me and PATCH /me. Customers also get
+ * their linked customer record (customerId, phone, contactEmail).
+ */
+function userProfile(PDO $pdo, array $user): array
+{
+    $userId = (int) $user['id'];
+    $flagColumn = passwordChangeFlagEnabled($pdo) ? 'u.password_change_required' : '0';
+    $statement = $pdo->prepare(
+        'SELECT u.full_name, u.email, u.created_at, ' . $flagColumn . ' AS password_change_required,
+                c.id AS customer_id, c.phone, c.email AS contact_email
+         FROM users u LEFT JOIN customers c ON c.user_id = u.id
+         WHERE u.id = :id'
+    );
+    $statement->execute(['id' => $userId]);
+    $row = $statement->fetch() ?: [];
+    $profile = [
+        'id' => $userId,
+        'fullName' => $row['full_name'] ?? $user['full_name'],
+        'email' => $row['email'] ?? $user['email'],
+        'role' => $user['role'],
+        'customerId' => null,
+        'passwordChangeRequired' => (int) ($row['password_change_required'] ?? 0) === 1,
+        'createdAt' => $row['created_at'] ?? null,
+    ];
+    if ($user['role'] === 'customer' && isset($row['customer_id'])) {
+        $profile['customerId'] = (int) $row['customer_id'];
+        $profile['phone'] = $row['phone'];
+        $profile['contactEmail'] = $row['contact_email'];
+    }
+    return $profile;
 }

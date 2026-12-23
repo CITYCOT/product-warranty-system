@@ -1,12 +1,9 @@
 import { apiRequest, ApiError, errorMessage } from "./api.js";
+import { formatDate, formatNumber, productName, referenceNumber } from "./format.js";
 import { getLanguage, t } from "./i18n.js";
+import { statusBadge } from "./module-ui.js";
+import { productImage } from "./product-media.js";
 import { buildIcon, createEmptyState, setButtonLoading } from "./ui.js";
-
-const knownStatuses = new Set([
-    "active", "expired", "revoked", "submitted", "approved", "rejected",
-    "in_repair", "resolved", "closed", "requested", "in_progress",
-    "completed", "cancelled", "pending", "finalized"
-]);
 
 function isRecord(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -14,7 +11,7 @@ function isRecord(value) {
 
 function requireRecordList(response) {
     if (!response || !Array.isArray(response.data) || !isRecord(response.meta)) {
-        throw new ApiError(200, "INVALID_RESPONSE", "The API returned an unexpected list response.");
+        throw new ApiError(200, "INVALID_RESPONSE", "Unexpected list response.");
     }
     return response.data;
 }
@@ -23,27 +20,13 @@ function requireTotal(response) {
     requireRecordList(response);
     const total = Number(response.meta.total);
     if (!Number.isInteger(total) || total < 0) {
-        throw new ApiError(200, "INVALID_RESPONSE", "The API returned invalid pagination metadata.");
+        throw new ApiError(200, "INVALID_RESPONSE", "Invalid pagination metadata.");
     }
     return total;
 }
 
 function numberText(value) {
-    if (!Number.isFinite(Number(value))) return "—";
-    return new Intl.NumberFormat(getLanguage() === "so" ? "so-SO" : "en").format(Number(value));
-}
-
-function formatDate(value) {
-    if (typeof value !== "string" || value === "") return "—";
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(value)
-        ? new Date(`${value}T00:00:00`)
-        : new Date(value);
-    if (Number.isNaN(date.getTime())) return value;
-    return new Intl.DateTimeFormat(getLanguage() === "so" ? "so-SO" : "en-GB", {
-        day: "numeric",
-        month: "short",
-        year: "numeric"
-    }).format(date);
+    return Number.isFinite(Number(value)) ? formatNumber(Number(value)) : "—";
 }
 
 function makeElement(tag, className = "", text = "") {
@@ -51,13 +34,6 @@ function makeElement(tag, className = "", text = "") {
     if (className) element.className = className;
     if (text !== "") element.textContent = String(text);
     return element;
-}
-
-function statusBadge(status) {
-    const safeStatus = typeof status === "string" && knownStatuses.has(status) ? status : "";
-    const badge = makeElement("span", `status-badge${safeStatus ? ` status-${safeStatus}` : ""}`);
-    badge.textContent = safeStatus ? t(`status.${safeStatus}`) : (typeof status === "string" ? status : "—");
-    return badge;
 }
 
 function recordIcon(name) {
@@ -107,16 +83,17 @@ function renderWarrantyRow(warranty, customerView = false) {
     const row = makeElement("a", "record-row");
     const module = customerView ? "my-warranties" : "warranty-lookup";
     row.href = `?page=module&module=${module}&id=${encodeURIComponent(warranty.id)}`;
-    row.setAttribute("aria-label", `${t("dashboard.warrantyRecord")} #${warranty.id ?? "—"}`);
-    row.append(recordIcon("shield"));
-    const productName = [warranty.brand, warranty.model].filter((part) => typeof part === "string" && part !== "").join(" ");
-    const identifier = warranty.imei || warranty.serialNumber || "";
-    const title = productName || `${t("dashboard.warrantyRecord")} #${warranty.id ?? "—"}`;
-    const details = [];
+    const reference = referenceNumber("warranty", warranty.id);
+    const thumb = makeElement("span", "record-thumb");
+    thumb.append(productImage(warranty, "sm"));
+    row.append(thumb);
+    const title = productName(warranty) || t("dashboard.unknownProduct");
+    const details = [reference];
     if (!customerView && typeof warranty.customerName === "string") details.push(warranty.customerName);
-    if (identifier) details.push(`${t("dashboard.productIdentifier")}: ${identifier}`);
-    if (warranty.sku) details.push(`SKU ${warranty.sku}`);
-    appendRecordTitle(row, title, details.join(" · ") || t("dashboard.unknownProduct"));
+    if (warranty.serialNumber) details.push(`S/N ${warranty.serialNumber}`);
+    else if (warranty.imei) details.push(`IMEI ${warranty.imei}`);
+    appendRecordTitle(row, title, details.join(" · "));
+    row.setAttribute("aria-label", `${title}, ${reference}`);
 
     const trailing = makeElement("span", "record-trailing");
     trailing.append(statusBadge(warranty.status));
@@ -131,12 +108,12 @@ function renderClaimRow(claim, customerView = false) {
     const row = makeElement("a", "record-row");
     const module = customerView ? "claim-tracking" : "claims";
     row.href = `?page=module&module=${module}&id=${encodeURIComponent(claim.id)}`;
-    row.setAttribute("aria-label", `${t("dashboard.claimNumber")} #${claim.id ?? "—"}`);
+    const title = `${t("dashboard.claimNumber")} ${referenceNumber("claim", claim.id)}`;
+    row.setAttribute("aria-label", title);
     row.append(recordIcon("clipboard"));
-    const title = `${t("dashboard.claimNumber")} #${claim.id ?? "—"}`;
     const description = typeof claim.description === "string" && claim.description.trim() !== ""
         ? claim.description.trim()
-        : `${t("dashboard.warrantyRecord")} #${claim.warrantyId ?? "—"}`;
+        : `${t("dashboard.warrantyRecord")} ${referenceNumber("warranty", claim.warrantyId)}`;
     appendRecordTitle(row, title, description);
     const trailing = makeElement("span", "record-trailing");
     trailing.append(statusBadge(claim.status));
@@ -170,6 +147,12 @@ async function loadList(containerId, endpoint, renderRow, emptyTitle, emptyDescr
 
 function requireDashboardSummary(response) {
     const data = response?.data;
+    // An empty status map may arrive as [] from older API builds.
+    if (isRecord(data)) {
+        for (const key of ["claims", "repairs"]) {
+            if (Array.isArray(data[key]) && data[key].length === 0) data[key] = {};
+        }
+    }
     const countPaths = [
         ["customers", "total"],
         ["products", "catalog"],
@@ -188,7 +171,7 @@ function requireDashboardSummary(response) {
             ? !isRecord(value) || Object.values(value).some((count) => !isCount(count))
             : !isCount(value);
     })) {
-        throw new ApiError(200, "INVALID_RESPONSE", "The API returned an unexpected dashboard response.");
+        throw new ApiError(200, "INVALID_RESPONSE", "Unexpected dashboard response.");
     }
     return data;
 }
@@ -199,26 +182,16 @@ async function loadOperationsMetrics(role) {
     try {
         const response = await apiRequest("/dashboard");
         const data = requireDashboardSummary(response);
-        let metrics;
-        if (role === "administrator") {
-            metrics = [
-                createMetric(t("dashboard.customers"), data.customers.total, "users", "blue"),
-                createMetric(t("dashboard.products"), data.products.catalog, "box", "violet", `${numberText(data.products.items)} ${t("dashboard.itemCount")}`),
-                createMetric(t("dashboard.activeWarranties"), data.warranties.active, "shield-check"),
-                createMetric(t("dashboard.expiredWarranties"), data.warranties.expired, "clock", "amber"),
-                createMetric(t("dashboard.totalWarranties"), data.warranties.total, "clipboard", "blue")
-            ];
-        } else {
-            const submitted = Number(data.claims.submitted ?? 0);
-            const inRepair = Number(data.claims.in_repair ?? 0);
-            metrics = [
-                createMetric(t("dashboard.activeWarranties"), data.warranties.active, "shield-check"),
-                createMetric(t("dashboard.claimsSubmitted"), submitted, "clipboard", "amber"),
-                createMetric(t("dashboard.claimsInRepair"), inRepair, "wrench", "blue"),
-                createMetric(t("dashboard.productsRegistered"), data.products.items, "box", "violet"),
-                createMetric(t("dashboard.customers"), data.customers.total, "users", "blue")
-            ];
-        }
+        const submitted = Number(data.claims.submitted ?? 0);
+        const inRepair = Number(data.claims.in_repair ?? 0);
+        const metrics = [
+            createMetric(t("dashboard.activeWarranties"), data.warranties.active, "shield-check", "", `${numberText(data.warranties.total)} ${t("dashboard.totalWarranties").toLocaleLowerCase()}`),
+            createMetric(t("dashboard.claimsAwaitingReview"), submitted, "clipboard", "amber"),
+            createMetric(t("dashboard.claimsInRepair"), inRepair, "wrench", "blue"),
+            createMetric(t("dashboard.expiredWarranties"), data.warranties.expired, "clock", "amber"),
+            createMetric(t("dashboard.products"), data.products.catalog, "box", "violet", `${numberText(data.products.items)} ${t("dashboard.itemCount")}`),
+            createMetric(t("dashboard.customers"), data.customers.total, "users", "blue")
+        ];
         grid.removeAttribute("aria-busy");
         setMetrics(metrics);
     } catch (error) {
@@ -238,14 +211,14 @@ async function loadStaffMetrics() {
     const grid = document.getElementById("metricsSection");
     grid.setAttribute("aria-busy", "true");
     try {
-        const paths = ["/customers?limit=1", "/products?limit=1", "/warranties?limit=1", "/claims?limit=1"];
+        const paths = ["/claims?status=submitted&limit=1", "/warranties?limit=1", "/customers?limit=1", "/products?limit=1"];
         const responses = await Promise.all(paths.map((path) => apiRequest(path)));
         const totals = responses.map(requireTotal);
         const metrics = [
-            createMetric(t("dashboard.customers"), totals[0], "users", "blue"),
-            createMetric(t("dashboard.products"), totals[1], "box", "violet"),
-            createMetric(t("dashboard.totalWarranties"), totals[2], "shield-check"),
-            createMetric(t("dashboard.claimsSubmitted"), totals[3], "clipboard", "amber")
+            createMetric(t("dashboard.claimsAwaitingReview"), totals[0], "clipboard", "amber"),
+            createMetric(t("dashboard.totalWarranties"), totals[1], "shield-check"),
+            createMetric(t("dashboard.customers"), totals[2], "users", "blue"),
+            createMetric(t("dashboard.products"), totals[3], "box", "violet")
         ];
         grid.removeAttribute("aria-busy");
         setMetrics(metrics);
@@ -259,6 +232,24 @@ async function loadStaffMetrics() {
                 { error: true, onRetry: loadStaffMetrics }
             )
         ]);
+    }
+}
+
+async function loadAdminMetrics() {
+    const grid = document.getElementById("metricsSection");
+    grid.setAttribute("aria-busy", "true");
+    try {
+        // The warranty list has no status filter, so only the overall total is shown here.
+        const [warranties, roles] = await Promise.all([apiRequest("/warranties?limit=1"), apiRequest("/roles")]);
+        const metrics = [
+            createMetric(t("dashboard.totalWarranties"), requireTotal(warranties), "shield-check"),
+            createMetric(t("dashboard.rolesConfigured"), Array.isArray(roles?.data) ? roles.data.length : 0, "key", "violet")
+        ];
+        grid.removeAttribute("aria-busy");
+        setMetrics(metrics);
+    } catch (error) {
+        grid.removeAttribute("aria-busy");
+        setMetrics([createEmptyState(t("common.requestErrorTitle"), errorMessage(error, t), { error: true, onRetry: loadAdminMetrics })]);
     }
 }
 
@@ -391,12 +382,12 @@ export async function renderDashboard(user) {
     const staffSections = document.getElementById("staffDashboardSections");
     const operationsSections = document.getElementById("operationsSections");
     const quickSearch = document.getElementById("quickSearchSection");
-    const managerLimits = document.getElementById("managerLimits");
+    const adminSections = document.getElementById("adminDashboardSections");
     customerSections.hidden = user.role !== "customer";
     staffSections.hidden = user.role !== "staff";
-    operationsSections.hidden = !["administrator", "manager"].includes(user.role);
+    operationsSections.hidden = user.role !== "manager";
+    if (adminSections) adminSections.hidden = user.role !== "administrator";
     quickSearch.hidden = user.role !== "staff";
-    managerLimits.hidden = user.role !== "manager";
 
     if (user.role === "customer") {
         document.getElementById("metricsSection").hidden = true;
@@ -408,13 +399,21 @@ export async function renderDashboard(user) {
     if (user.role === "staff") {
         await Promise.all([
             loadStaffMetrics(),
-            loadList("staffClaims", "/claims?limit=5", renderClaimRow, t("common.emptyTitle"), t("common.emptyDescription"))
+            loadList("staffClaims", "/claims?status=submitted&limit=5", renderClaimRow, t("common.emptyTitle"), t("common.emptyDescription"))
         ]);
         const form = document.getElementById("warrantySearchForm");
         if (form && form.dataset.bound !== "true") {
             form.dataset.bound = "true";
             form.addEventListener("submit", runWarrantySearch);
         }
+        return;
+    }
+
+    if (user.role === "administrator") {
+        await Promise.all([
+            loadAdminMetrics(),
+            loadList("adminWarranties", "/warranties?limit=5", (row) => renderWarrantyRow(row), t("common.emptyTitle"), t("common.emptyDescription"))
+        ]);
         return;
     }
 

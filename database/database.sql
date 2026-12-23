@@ -1,4 +1,5 @@
--- Dammaanad proposed schema for MariaDB / MySQL (XAMPP).
+-- Dammaanad schema for MariaDB / MySQL (XAMPP), including migrations 001-003.
+-- Fresh installs only. Existing databases: apply database/migrations/ in order.
 -- Non-destructive: creates the database if absent and never drops objects.
 -- Final policy choices (identifier scope, warranty dates/statuses, role
 -- permissions and retention) require human approval before implementation.
@@ -23,11 +24,13 @@ CREATE TABLE IF NOT EXISTS users (
   email VARCHAR(254) NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
+  password_change_required TINYINT(1) NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   CONSTRAINT uq_users_email UNIQUE (email),
   CONSTRAINT chk_users_active CHECK (is_active IN (0, 1)),
+  CONSTRAINT chk_users_password_change CHECK (password_change_required IN (0, 1)),
   CONSTRAINT fk_users_role FOREIGN KEY (role_id) REFERENCES roles (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
   INDEX idx_users_role_active (role_id, is_active)
@@ -95,10 +98,13 @@ CREATE TABLE IF NOT EXISTS warranties (
   receipt_reference VARCHAR(120) NULL,
   qr_token_hash CHAR(64) NOT NULL,
   revoked_at DATETIME NULL,
+  transferred_from_warranty_id BIGINT UNSIGNED NULL,
+  transferred_at DATETIME NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   CONSTRAINT uq_warranties_qr_hash UNIQUE (qr_token_hash),
+  CONSTRAINT uq_warranties_transferred_from UNIQUE (transferred_from_warranty_id),
   CONSTRAINT chk_warranties_duration CHECK (coverage_duration_days > 0),
   CONSTRAINT chk_warranties_dates CHECK (expires_on >= coverage_start),
   CONSTRAINT fk_warranties_customer FOREIGN KEY (customer_id) REFERENCES customers (id)
@@ -107,10 +113,13 @@ CREATE TABLE IF NOT EXISTS warranties (
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_warranties_registrar FOREIGN KEY (registered_by) REFERENCES users (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_warranties_transferred_from FOREIGN KEY (transferred_from_warranty_id) REFERENCES warranties (id)
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   INDEX idx_warranties_customer (customer_id, created_at),
   INDEX idx_warranties_item (product_item_id),
   INDEX idx_warranties_expiry (expires_on),
-  INDEX idx_warranties_revoked (revoked_at)
+  INDEX idx_warranties_revoked (revoked_at),
+  INDEX idx_warranties_transferred_at (transferred_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS claims (
@@ -176,6 +185,7 @@ CREATE TABLE IF NOT EXISTS replacements (
   decision_at DATETIME NULL,
   decision_reason TEXT NULL,
   replacement_product_item_id BIGINT UNSIGNED NULL,
+  replacement_warranty_id BIGINT UNSIGNED NULL,
   finalized_at DATETIME NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -196,6 +206,10 @@ CREATE TABLE IF NOT EXISTS replacements (
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_replacements_item FOREIGN KEY (replacement_product_item_id) REFERENCES product_items (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_replacements_warranty FOREIGN KEY (replacement_warranty_id) REFERENCES warranties (id)
+    ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT uq_replacements_item UNIQUE (replacement_product_item_id),
+  CONSTRAINT uq_replacements_warranty UNIQUE (replacement_warranty_id),
   INDEX idx_replacements_claim (claim_id),
   INDEX idx_replacements_status (status, created_at),
   INDEX idx_replacements_decider (decision_by)
@@ -213,5 +227,6 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   CONSTRAINT fk_audit_actor FOREIGN KEY (actor_user_id) REFERENCES users (id)
     ON UPDATE CASCADE ON DELETE SET NULL,
   INDEX idx_audit_entity (entity_type, entity_id, occurred_at),
-  INDEX idx_audit_actor_time (actor_user_id, occurred_at)
+  INDEX idx_audit_actor_time (actor_user_id, occurred_at),
+  INDEX idx_audit_action_ip_time (action, ip_address, occurred_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -313,3 +313,75 @@ accepted or used.
   no independent verification of Postman assertions or PHP syntax after the
   revision, no independent schema/foreign-key review, and no verification
   that all pre-existing sample records remained unchanged.
+
+## Lab 06 — Phase 2 QA and Postman improvement pass (2026-12-23)
+
+### Trigger
+
+- The user ran the 108-request collection in Postman Desktop against an
+  isolated `dammaanad_test` database and reported 101 tests passed, 0
+  failed, 0 skipped, 0 errors. Several requests showed 0 passed / 0 failed
+  in the Grid view. This is a human-reported result.
+- A read-only review found 108 requests and 101 `pm.test()` calls. Eight
+  sign-in requests had their checks outside any `pm.test()`, so Postman
+  registered no test for them.
+- The earlier AI report of "210 assertions passed, 1 skipped" was wrong. The
+  headless runner counted an extra test for every script it ran: 101 real
+  tests + 110 script wrappers − 1 skipped = 210. It was not an assertion
+  count. This AI error was repeated in `docs/API_TESTS.md` and
+  `web/README.md`, and both are now corrected.
+
+### Changes (AI-generated, applied at the user's request)
+
+- `postman/Dammaanad.postman_collection.json`: rewrote the test scripts of
+  all 108 requests so every request registers at least one `pm.test()`.
+  - Sign-ins check status, role, user ID, email and CSRF token.
+  - Role denials check `FORBIDDEN`, so a `CSRF_TOKEN_REQUIRED` 403 no longer
+    passes.
+  - 401, 404, 409 and 422 responses check their error code, and 422s also
+    check the field in `error.details`.
+  - Creates check the ID before saving it, updates check the changed value,
+    and detail, list and report requests check that they return the run's
+    own records.
+  - Added one request, "Manager session ended after logout" (`GET /me` →
+    401).
+  - Added the `testRoleName` variable.
+  - Set the account emails to match `database/demo_data_cleanup.sql`.
+  - The method, URL, body and pre-request script of the 108 existing
+    requests are unchanged, which was checked by comparing the files.
+    Password variables and `csrfToken` stay empty.
+- `tests/postman_runner.html`: counts one test per `pm.test()`, reports
+  script errors and requests without tests separately, and implements
+  `pm.variables`, `{{$guid}}`, `.property(key, value)`, `.match` and
+  `.below`. Unsupported `expect()` calls now fail instead of passing
+  silently. CSRF and QR tokens are masked in failure output.
+- `tests/postman_replay.php`: a run passes only with 0 failed, 0 script
+  errors and 0 requests without tests.
+- `tests/support.php`: additionally refuses `dammaanad_db` and
+  `dammaanad_test` by name.
+- Documentation: `docs/API_TESTS.md`, `web/README.md`, `README.md`.
+
+No API, business rule, authorization rule, database script, `app/` or
+`stitch-reference/` file was changed. No SQL was run against `dammaanad_db`
+or `dammaanad_test`.
+
+### Verification (run by the assistant, disposable `test` database)
+
+- `tests/postman_replay.php`: 109 requests, 113 tests: 112 passed, 1
+  skipped, 0 failed, 0 script errors, 0 requests without tests, 0 PHP
+  errors. The skipped test is the `Set-Cookie` HttpOnly check, which a
+  browser cannot read but Postman Desktop can.
+- The first replay after the rewrite had 1 failure: the "Assign role"
+  response is `{userId, roleId}`, not a user object. The assertion was
+  corrected to match the documented response. The API was not changed.
+- `tests/run.php`: 88 passed, 0 failed. `tests/api_integration.php`: 193
+  passed, 0 failed. `php -l` on the changed PHP files: no errors.
+
+### Remaining human verification
+
+- Re-import the collection and run it in Postman Desktop against an
+  isolated test database. Expect 109 requests, 113 tests, 0 failed and no
+  request with 0 tests. This run has not been done.
+- The new refusal of `dammaanad_test` in `tests/support.php` was reviewed in
+  code but not executed, because pointing the scripts at that database was
+  deliberately avoided.

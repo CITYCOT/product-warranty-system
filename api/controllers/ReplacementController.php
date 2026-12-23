@@ -3,28 +3,41 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../helpers/response.php';
 require_once __DIR__ . '/../helpers/validation.php';
+require_once __DIR__ . '/../helpers/business_rules.php';
+require_once __DIR__ . '/../helpers/security.php';
 require_once __DIR__ . '/../middleware/roles.php';
+require_once __DIR__ . '/RepairController.php';
 
+/*
+ * Replacement workflow: staff request -> manager approves or rejects -> staff
+ * finalize by issuing an unused unit of the same model. Finalization transfers
+ * the remaining coverage to the new unit (finding B3):
+ *   - the original warranty is kept and marked transferred (history preserved);
+ *   - a new warranty is created for the replacement unit with the same customer
+ *     and the original expiry date, linked through transferred_from_warranty_id;
+ *   - the replacement records replacement_warranty_id;
+ *   - the claim moves to resolved.
+ * Lock order everywhere: claim -> replacement/warranty -> product item.
+ */
 final class ReplacementController
 {
+    private const STATUSES = ['pending', 'approved', 'rejected', 'finalized'];
+
     public function __construct(private readonly PDO $pdo)
     {
     }
 
     public function create(int $claimId): never
     {
-        $actor = requireRole('staff', 'manager');
+        $actor = requireRole('staff');
         $input = readJsonBody();
         if ($input !== []) {
             validateFields([['field' => 'body', 'code' => 'INVALID_FIELDS', 'message' => 'Replacement request accepts an empty JSON object.']]);
         }
 
         $replacement = runTransaction($this->pdo, function () use ($claimId, $actor): array {
-            $claim = $this->pdo->prepare('SELECT id FROM claims WHERE id = :id FOR UPDATE');
-            $claim->execute(['id' => $claimId]);
-            if (!$claim->fetchColumn()) {
-                apiError(404, 'NOT_FOUND', 'The requested claim was not found.');
-            }
+            lockServiceableClaim($this->pdo, $claimId);
+            assertNoActiveReplacement($this->pdo, $claimId);
             $statement = $this->pdo->prepare(
                 'INSERT INTO replacements (claim_id, requested_by, status)
                  VALUES (:claim_id, :requested_by, :status)'
@@ -58,6 +71,8 @@ final class ReplacementController
         }
 
         $replacement = runTransaction($this->pdo, function () use ($replacementId, $decision, $reason, $actor): array {
+            // Lock order matches create(): claim first, then replacement.
+            lockServiceableClaim($this->pdo, $this->claimIdFor($replacementId));
             $find = $this->pdo->prepare('SELECT status FROM replacements WHERE id = :id FOR UPDATE');
             $find->execute(['id' => $replacementId]);
             $replacement = $find->fetch();
@@ -87,17 +102,23 @@ final class ReplacementController
 
     public function finalize(int $replacementId): never
     {
-        $actor = requireRole('staff', 'manager');
+        $actor = requireRole('staff');
         $input = readJsonBody();
         $itemId = positiveInt($input['replacementProductItemId'] ?? null, 'replacementProductItemId');
         if (array_diff(array_keys($input), ['replacementProductItemId']) !== []) {
             validateFields([['field' => 'body', 'code' => 'INVALID_FIELDS', 'message' => 'Unsupported finalization field.']]);
         }
+        requireWarrantyTransferSchema($this->pdo);
+        [$qrToken, $qrHash] = newQrToken();
 
-        $replacement = runTransaction($this->pdo, function () use ($replacementId, $itemId, $actor): array {
+        $result = runTransaction($this->pdo, function () use ($replacementId, $itemId, $actor, $qrHash): array {
+            $actorId = (int) $actor['id'];
+            // Claim lock first: concurrent finalizations of this claim wait here.
+            $claim = lockServiceableClaim($this->pdo, $this->claimIdFor($replacementId));
             $find = $this->pdo->prepare(
-                'SELECT r.status, c.warranty_id, w.product_item_id AS original_item_id,
-                        original.product_id AS original_product_id
+                'SELECT r.status, w.id AS warranty_id, w.customer_id, w.purchase_date, w.expires_on,
+                        w.receipt_reference, w.revoked_at, w.transferred_at,
+                        w.product_item_id AS original_item_id, original.product_id AS original_product_id
                  FROM replacements r
                  JOIN claims c ON c.id = r.claim_id
                  JOIN warranties w ON w.id = c.warranty_id
@@ -112,6 +133,14 @@ final class ReplacementController
             if ($replacement['status'] !== 'approved') {
                 apiError(409, 'APPROVAL_REQUIRED', 'Only an approved replacement can be finalized.');
             }
+            if ($replacement['revoked_at'] !== null) {
+                apiError(409, 'WARRANTY_NOT_ACTIVE', 'The warranty was revoked, so its coverage cannot be transferred.', [
+                    ['field' => 'warrantyStatus', 'code' => 'REVOKED', 'message' => 'The warranty is revoked.'],
+                ]);
+            }
+            if ($replacement['transferred_at'] !== null) {
+                apiError(409, 'WARRANTY_TRANSFERRED', 'This warranty has already been transferred to another item.');
+            }
 
             $itemQuery = $this->pdo->prepare('SELECT id, product_id FROM product_items WHERE id = :id FOR UPDATE');
             $itemQuery->execute(['id' => $itemId]);
@@ -125,23 +154,188 @@ final class ReplacementController
             if ((int) $item['product_id'] !== (int) $replacement['original_product_id']) {
                 validateFields([['field' => 'replacementProductItemId', 'code' => 'PRODUCT_MISMATCH', 'message' => 'Replacement item must match the original product model.']]);
             }
+            assertReplacementItemAvailable($this->pdo, $itemId, $replacementId);
 
+            [$coverageStart, $duration] = transferredCoverage((string) $replacement['expires_on'], gmdate('Y-m-d'));
+            assertNoOverlappingWarranty($this->pdo, $itemId, $coverageStart, (string) $replacement['expires_on']);
+            $originalWarrantyId = (int) $replacement['warranty_id'];
+            $insert = $this->pdo->prepare(
+                'INSERT INTO warranties
+                 (customer_id, product_item_id, registered_by, purchase_date, coverage_start,
+                  coverage_duration_days, expires_on, receipt_reference, qr_token_hash, transferred_from_warranty_id)
+                 VALUES (:customer_id, :item_id, :registrar, :purchase_date, :coverage_start,
+                         :duration, :expires_on, :receipt, :token_hash, :original_id)'
+            );
+            $insert->execute([
+                'customer_id' => (int) $replacement['customer_id'],
+                'item_id' => $itemId,
+                'registrar' => $actorId,
+                'purchase_date' => $replacement['purchase_date'],
+                'coverage_start' => $coverageStart,
+                'duration' => $duration,
+                'expires_on' => $replacement['expires_on'],
+                'receipt' => $replacement['receipt_reference'],
+                'token_hash' => $qrHash,
+                'original_id' => $originalWarrantyId,
+            ]);
+            $newWarrantyId = (int) $this->pdo->lastInsertId();
+
+            $markOriginal = $this->pdo->prepare(
+                'UPDATE warranties SET transferred_at = UTC_TIMESTAMP()
+                 WHERE id = :id AND transferred_at IS NULL AND revoked_at IS NULL'
+            );
+            $markOriginal->execute(['id' => $originalWarrantyId]);
             $statement = $this->pdo->prepare(
                 "UPDATE replacements
                  SET status = 'finalized', replacement_product_item_id = :item_id,
-                     finalized_at = UTC_TIMESTAMP()
+                     replacement_warranty_id = :warranty_id, finalized_at = UTC_TIMESTAMP()
                  WHERE id = :id AND status = 'approved'"
             );
-            $statement->execute(['item_id' => $itemId, 'id' => $replacementId]);
-            if ($statement->rowCount() !== 1) {
+            $statement->execute(['item_id' => $itemId, 'warranty_id' => $newWarrantyId, 'id' => $replacementId]);
+            if ($statement->rowCount() !== 1 || $markOriginal->rowCount() !== 1) {
                 apiError(409, 'INVALID_STATE', 'The replacement state changed; reload and retry.');
             }
-            writeAudit($this->pdo, (int) $actor['id'], 'replacement.finalized', 'replacement', $replacementId);
-            return $this->find($replacementId);
+            changeClaimStatus($this->pdo, (int) $claim['id'], (string) $claim['status'], 'resolved', $actorId, 'Replacement issued; warranty coverage transferred.');
+
+            writeAudit($this->pdo, $actorId, 'replacement.finalized', 'replacement', $replacementId);
+            writeAudit($this->pdo, $actorId, 'warranty.transferred', 'warranty', $originalWarrantyId);
+            writeAudit($this->pdo, $actorId, 'warranty.registered_by_transfer', 'warranty', $newWarrantyId);
+            return [
+                'replacement' => $this->find($replacementId),
+                'transfer' => [
+                    'originalWarrantyId' => $originalWarrantyId,
+                    'replacementWarrantyId' => $newWarrantyId,
+                    'coverageStart' => $coverageStart,
+                    'expiresOn' => $replacement['expires_on'],
+                    'coverageDurationDays' => $duration,
+                ],
+            ];
         });
-        sendSuccess(200, $replacement);
+        $data = $result['replacement'];
+        // The new warranty's verification code is returned once, like a registration.
+        $data['transfer'] = $result['transfer'] + ['qr' => qrPayload($qrToken)];
+        sendSuccess(200, $data);
     }
 
+    /** GET /replacements */
+    public function index(): never
+    {
+        requireRole('customer', 'staff', 'manager', 'administrator');
+        $pagination = paginationParams();
+        $filters = [];
+        $params = [];
+        if (!applyCustomerScope($this->pdo, 'w', $filters, $params)) {
+            sendSuccess(200, [], paginationMeta($pagination, 0));
+        }
+        $status = enumFilter('status', self::STATUSES);
+        if ($status !== null) {
+            $filters[] = 'r.status = :status';
+            $params['status'] = $status;
+        }
+        foreach (['claimId' => 'r.claim_id', 'warrantyId' => 'cl.warranty_id'] as $param => $column) {
+            if (isset($_GET[$param]) && $_GET[$param] !== '') {
+                $filters[] = $column . ' = :' . $param;
+                $params[$param] = positiveInt($_GET[$param], $param);
+            }
+        }
+        serviceSearchFilter($filters, $params);
+        $where = $filters === [] ? '' : ' WHERE ' . implode(' AND ', $filters);
+        [$rows, $total] = paginatedQuery(
+            $this->pdo,
+            'SELECT COUNT(*)' . $this->from() . $where,
+            'SELECT ' . $this->columns() . $this->from() . $where . ' ORDER BY r.id DESC',
+            $params,
+            $pagination
+        );
+        sendSuccess(200, array_map([$this, 'present'], $rows), paginationMeta($pagination, $total));
+    }
+
+    /** GET /replacements/{id} */
+    public function show(int $replacementId): never
+    {
+        requireRole('customer', 'staff', 'manager', 'administrator');
+        $filters = ['r.id = :id'];
+        $params = ['id' => $replacementId];
+        $visible = applyCustomerScope($this->pdo, 'w', $filters, $params);
+        $statement = $this->pdo->prepare('SELECT ' . $this->columns() . $this->from() . ' WHERE ' . implode(' AND ', $filters));
+        bindAll($statement, $params);
+        $statement->execute();
+        $row = $statement->fetch();
+        if (!$visible || !$row) {
+            apiError(404, 'NOT_FOUND', 'The requested replacement was not found.');
+        }
+        sendSuccess(200, $this->present($row));
+    }
+
+    private function from(): string
+    {
+        return ' FROM replacements r
+            JOIN claims cl ON cl.id = r.claim_id
+            JOIN warranties w ON w.id = cl.warranty_id
+            JOIN customers c ON c.id = w.customer_id
+            JOIN product_items pi ON pi.id = w.product_item_id
+            JOIN products p ON p.id = pi.product_id
+            LEFT JOIN product_items ri ON ri.id = r.replacement_product_item_id';
+    }
+
+    private function columns(): string
+    {
+        return 'r.id, r.claim_id, cl.status AS claim_status, cl.warranty_id, w.customer_id, c.full_name AS customer_name,
+                p.id AS product_id, p.sku, p.brand, p.model, p.category, pi.serial_number, pi.imei,
+                r.status, r.requested_by, r.decision_by, r.decision_at, r.decision_reason,
+                r.replacement_product_item_id, ri.serial_number AS replacement_serial_number, ri.imei AS replacement_imei,
+                ' . (warrantyTransferEnabled($this->pdo) ? 'r.replacement_warranty_id' : 'NULL AS replacement_warranty_id') . ',
+                r.finalized_at, r.created_at, r.updated_at';
+    }
+
+    private function present(array $row): array
+    {
+        $replacement = [
+            'id' => (int) $row['id'],
+            'claimId' => (int) $row['claim_id'],
+            'claimStatus' => $row['claim_status'],
+            'warrantyId' => (int) $row['warranty_id'],
+            'customerId' => (int) $row['customer_id'],
+            'customerName' => $row['customer_name'],
+            'product' => [
+                'id' => (int) $row['product_id'],
+                'sku' => $row['sku'],
+                'brand' => $row['brand'],
+                'model' => $row['model'],
+                'category' => $row['category'],
+            ],
+            'originalSerialNumber' => $row['serial_number'],
+            'originalImei' => $row['imei'],
+            'status' => $row['status'],
+            'decisionAt' => $row['decision_at'],
+            'decisionReason' => $row['decision_reason'],
+            'replacementProductItemId' => $row['replacement_product_item_id'] === null ? null : (int) $row['replacement_product_item_id'],
+            'replacementSerialNumber' => $row['replacement_serial_number'],
+            'replacementImei' => $row['replacement_imei'],
+            'replacementWarrantyId' => $row['replacement_warranty_id'] === null ? null : (int) $row['replacement_warranty_id'],
+            'finalizedAt' => $row['finalized_at'],
+            'createdAt' => $row['created_at'],
+            'updatedAt' => $row['updated_at'],
+        ];
+        if (!isCustomer()) {
+            $replacement['requestedBy'] = (int) $row['requested_by'];
+            $replacement['decisionBy'] = $row['decision_by'] === null ? null : (int) $row['decision_by'];
+        }
+        return $replacement;
+    }
+
+    private function claimIdFor(int $replacementId): int
+    {
+        $statement = $this->pdo->prepare('SELECT claim_id FROM replacements WHERE id = :id');
+        $statement->execute(['id' => $replacementId]);
+        $claimId = $statement->fetchColumn();
+        if ($claimId === false) {
+            apiError(404, 'NOT_FOUND', 'The requested replacement was not found.');
+        }
+        return (int) $claimId;
+    }
+
+    /** Lab 05 response shape for mutating endpoints (plus replacementWarrantyId). */
     private function find(int $replacementId): array
     {
         $statement = $this->pdo->prepare(
@@ -156,6 +350,7 @@ final class ReplacementController
                     replacement_item.serial_number AS replacementSerialNumber,
                     replacement_item.imei AS replacementImei,
                     replacement_item.product_id AS replacementProductId,
+                    ' . (warrantyTransferEnabled($this->pdo) ? 'replacements.replacement_warranty_id' : 'NULL') . ' AS replacementWarrantyId,
                     replacements.finalized_at AS finalizedAt,
                     replacements.created_at AS createdAt,
                     replacements.updated_at AS updatedAt
