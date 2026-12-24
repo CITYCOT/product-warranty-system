@@ -221,6 +221,16 @@ restart Apache. The API base URL is
 the API and database as `available`; if PDO cannot connect, the health route
 returns HTTP 503 with database `unavailable`.
 
+Only `web/` and `api/` are served. The project-root `.htaccess` refuses
+everything else (Git metadata, `database/`, `tests/`, `cli/`, `docs/`,
+`vendor/`, Composer files and backups); `web/.htaccess` and `api/.htaccess`
+re-open their folder for `index.php` and static assets only, and directory
+listings are off. These rules need `.htaccess` overrides: on a server with
+`AllowOverride None`, copy them into the virtual host. The PHP scripts in
+`tests/` also answer 404 to any web request; they run only from the command
+line. Security headers come from `web/index.php` and `api/index.php`, not
+from Apache.
+
 If rewrite support cannot be enabled, use the router fallback:
 `http://localhost/lab3/api/index.php?route=health`; append route segments to
 `route`, for example `?route=auth/session`. Verify Apache accepts query

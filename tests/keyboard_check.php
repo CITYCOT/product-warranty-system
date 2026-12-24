@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+// Command-line only: never runs through a web server.
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
 /*
  * Keyboard and screen-reader structure checks (Lab 06 Phase 5B) in real
  * headless Microsoft Edge.

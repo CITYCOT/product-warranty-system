@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+// Command-line only: never runs through a web server.
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
 /*
  * Shared helpers for tests that need a database: tests/api_integration.php and
  * tests/postman_replay.php. Including this file refuses to continue unless the

@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+// Command-line only: never runs through a web server.
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
 /*
  * CSV export measurements (Phase 5D). Builds the schema in the disposable test
  * database, adds synthetic warranties up to each target size (0, 1, 5,000,

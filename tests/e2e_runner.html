@@ -972,6 +972,12 @@ const groups = {
         await waitFor(() => $$(".metric-card:not(.metric-skeleton)").length > 0, 20000);
         await sleep(1500);
         check("admin dashboard shows role distribution and system status", /Installed|Not installed/.test(pageText()) && $$(".bar-chart").length >= 1);
+        // Phase 5E: every migration has a readable name; no raw identifier such as 004_... is shown.
+        const migrationNames = ["Warranty transfer links", "Required password change", "Sign-in protection index",
+            "Replacement coverage and audit details", "Password recovery", "Notifications, email and reminders"];
+        check("system status names all six database updates in plain language",
+            migrationNames.every((name) => $$(".status-list li").some((item) => item.textContent.includes(name)))
+            && !/\b00\d_[a-z_]+/.test(pageText()));
         noErrors("admin dashboard");
         await openModule("users-and-roles");
         check("user directory lists accounts with roles", $$("tbody tr").length >= 5 && $$(".role-badge").length >= 5);

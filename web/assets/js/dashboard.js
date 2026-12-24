@@ -283,7 +283,10 @@ function migrationLabel(key) {
     const labels = {
         "001_warranty_transfer_links": localText("Warranty transfer links", "Xiriirinta wareejinta dammaanadda"),
         "002_user_password_change_flag": localText("Required password change", "Beddelka furaha sirta ee khasabka ah"),
-        "003_audit_throttle_index": localText("Sign-in protection index", "Tusmada ilaalinta gelitaanka")
+        "003_audit_throttle_index": localText("Sign-in protection index", "Tusmada ilaalinta gelitaanka"),
+        "004_replacement_coverage_audit_details": localText("Replacement coverage and audit details", "Daboolista beddelka iyo faahfaahinta diiwaanka"),
+        "005_password_recovery": localText("Password recovery", "Soo celinta furaha sirta"),
+        "006_notifications": localText("Notifications, email and reminders", "Ogeysiisyada, iimaylka iyo xusuusinta")
     };
     return labels[key] ?? key;
 }

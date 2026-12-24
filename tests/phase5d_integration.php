@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+// Command-line only: never runs through a web server.
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
 /*
  * Phase 5D sections of tests/api_integration.php (included from it after the
  * Phase 5C file, in the same scope, so its helpers are available:

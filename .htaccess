@@ -1,0 +1,21 @@
+# Dammaanad project root (Lab 06 Phase 5E security fix).
+#
+# Only two folders are public:
+#   web/  the web app (index.php and the files in web/assets/)
+#   api/  the REST API (every route goes through api/index.php)
+# Both re-allow access in their own .htaccess. Everything else in the project
+# is refused here: Git metadata, hidden files, database scripts, tests, CLI
+# tools, documentation, configuration, Composer files and vendor/, backups,
+# archives and the design references.
+#
+# Uses only directives that AllowOverride All permits; no global Apache change.
+
+Options -Indexes
+
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

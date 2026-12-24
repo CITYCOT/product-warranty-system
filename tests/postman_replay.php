@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+// Command-line only: never runs through a web server.
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
 /*
  * Runs postman/Dammaanad.postman_collection.json end to end without Newman.
  *

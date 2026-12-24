@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+// Only for the PHP built-in test server started by the test scripts; never runs under Apache.
+if (PHP_SAPI !== 'cli-server') {
+    http_response_code(404);
+    exit;
+}
+
 // Router for the PHP built-in server used by tests/api_integration.php and
 // tests/postman_replay.php. Only API paths are served, plus (for the Postman
 // replay only) the runner page, the collection and a one-time variables file.

@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+// Command-line only: never runs through a web server.
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
 /*
  * Test-only helpers (Lab 06 Phase 5B) for tests/print_check.php and
  * tests/keyboard_check.php:
