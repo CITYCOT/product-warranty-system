@@ -385,3 +385,739 @@ or `dammaanad_test`.
 - The new refusal of `dammaanad_test` in `tests/support.php` was reviewed in
   code but not executed, because pointing the scripts at that database was
   deliberately avoided.
+
+## Lab 06 — Phase 3: frontend workflows and API integration (2026-12-23)
+
+### Trigger
+
+The user asked for Phase 3: complete the frontend workflows for all four
+roles on the existing PHP/MariaDB/REST/vanilla-JS architecture, with tests,
+documentation and a final report, without committing.
+
+Before Phase 3, the user reported a Postman Desktop run of the 109-request
+collection: 113 tests passed, 0 failed, 0 skipped, 0 errors (human-reported).
+
+### Changes (AI-generated, applied at the user's request)
+
+- New modules: `pickers.js` (customer, product, unit and warranty search
+  pickers), `users.js` (account directory and administration), `profile.js`
+  (profile, password strength, forced change, settings), `reports.js`
+  (summary, charts, honest CSV export), `charts.js` (SVG charts),
+  `qr-code.js` (local QR generation, PNG download, print).
+- Rewritten: `warranties.js` (5-step registration wizard, warranty card with
+  coverage meter, transfer history, QR reissue, print), `service.js` (claim,
+  repair and replacement queues and detail pages, with explanations for
+  unavailable actions), `records.js` (customer and product details, unit
+  lookup, account links), `dashboard.js` (four role dashboards from
+  `GET /dashboard`), `admin.js` (thin dispatcher).
+- Updated: `app.js` (navigation, forced password change, forbidden page with
+  a way back), `qr-scanner.js` (jsQR fallback, image upload), `i18n.js`
+  (English and Somali for all new text and API validation details),
+  `module-ui.js`, `modules.js`, `app.css` (Phase 3 block; light-mode muted
+  text darkened to #586779 for 4.5:1 contrast).
+- Vendored libraries with licences in `web/assets/vendor/`: qrcode-generator
+  2.0.4 (MIT) and jsQR 1.4.0 (Apache-2.0). No CDN or remote QR service.
+- Backend, additive only: `GET /claims` and `GET /claims/{id}` return
+  customer and product display fields; the list accepts `q` and `customerId`.
+  Customers stay limited to their own records. No schema change, no rule
+  weakened.
+- Tests: `tests/e2e_replay.php` and `tests/e2e_runner.html` (new browser
+  end-to-end suite), Phase 3 cases in `tests/frontend.html`, four claim
+  filter checks in `tests/api_integration.php`, E2E web serving in
+  `tests/api_router.php`.
+
+No file in `app/` or `stitch-reference/` was changed. No SQL was run against
+`dammaanad_db` or `dammaanad_test`; only a read-only table count was taken to
+confirm they were untouched.
+
+### Problems found and fixed during testing
+
+- Light-mode muted text was 4.34:1 on the page background; darkened.
+- A user with a role who opened a forbidden screen was silently redirected;
+  the screen now explains and offers a way back.
+- The profile page did not show saved phone numbers because the cached
+  session omits them; it now reads `GET /me`.
+- Duplicate field IDs and a CSS class clash between profile and login pages.
+- An early version of the last-administrator E2E test really removed the test
+  administrator's role in the disposable database. It was rewritten to
+  deactivate the other administrators, check the refusal, and restore them.
+
+### Verification (run by the assistant, disposable `test` database)
+
+- `tests/e2e_replay.php` (fresh database, all groups): 653 passed, 0 failed,
+  0 PHP warnings.
+- `tests/frontend.html` in headless Edge: 105 passed, 0 failed.
+- `tests/api_integration.php`: 197 passed, 0 failed. `tests/run.php`: 88
+  passed. `tests/postman_replay.php`: 109 requests, 113 tests, 112 passed,
+  1 skipped, 0 failed. `php -l`: 36 files, 0 errors.
+
+### Remaining human verification
+
+- Phone camera scanning against a real printed code (headless tests cover
+  generation, decoding and image upload, not a physical camera).
+- Printing and "Save as PDF" output on paper.
+- Screen reader and keyboard-only walkthrough.
+- A Postman Desktop run after the claim list change (the automated replay
+  passed).
+
+## Lab 06 — Phase 4: UI/UX refinement, server-side account rules and QA (2026-12-23)
+
+### Trigger
+
+The user requested the Phase 4 refinement pass:
+- professional UI/UX, keeping the existing design;
+- a fix for the product catalog showing "[object HTMLSpanElement]";
+- a WORKSPACE link to the dashboard;
+- server-side enforcement of mandatory password change and of customer-role
+  linking;
+- a browser audit, a screenshot package and documentation.
+
+No commit, push or merge was requested.
+
+### Changes (AI-generated, applied at the user's request)
+
+- **Backend** (`api/middleware/auth.php`, `api/index.php`,
+  `api/controllers/UserController.php`):
+  - a `403 PASSWORD_CHANGE_REQUIRED` gate after CSRF;
+  - customer role and link validated together (`CUSTOMER_LINK_REQUIRED`,
+    `CUSTOMER_LINK_CONFLICT`, `NOT_APPLICABLE`);
+  - no schema change.
+- **Root cause of the catalog bug:** `node()` in `module-ui.js` converted DOM
+  nodes to text. The new `appendContent()` appends nodes and text and ignores
+  other objects. The E2E raw-data check now catches any `[object …]`.
+- **Shell:**
+  - breadcrumb links and an account menu;
+  - collapsible sidebar with saved preference and tooltips;
+  - accessible phone drawer;
+  - phone bottom bar with "More".
+- **Screens:**
+  - sign-in layout;
+  - dashboard links and greeting;
+  - charts (zero months, values, period switch, keyboard tooltips, text
+    summary);
+  - table filter reset, skeletons and copy buttons;
+  - claim "Next step" box;
+  - warranty card coverage strip and A4 print;
+  - QR viewfinder and camera choice;
+  - settings grouped into four sections.
+- **Dates:** fixed English and Somali month names, with no reliance on browser
+  locale data.
+
+### Problems found and fixed during testing
+
+1. Product catalog labels were stringified DOM nodes (the reported bug).
+2. Customer linking was offered in the UI for roleless accounts, but the API
+   refuses it. The UI now follows the role rules.
+3. `modules.js` overwrote the new breadcrumb link with plain text.
+4. The phone drawer returned focus to `<body>` when the menu button was not
+   focused on click (as in Safari).
+5. The customer phone bar crammed 9 overlapping labels into 360-412 px.
+6. English dates showed "Sept" (newer en-GB locale data).
+7. The coverage meter on the warranty card collapsed to its minimum width.
+8. Test bugs:
+   - the E2E customer group permanently changed the synthetic password, so it
+     could not run twice; it now restores the password;
+   - one check assumed a fresh database;
+   - one integration check mishandled a null value.
+
+### Verification (run by the assistant, disposable `test` database)
+
+Fresh sequential run, with the development server stopped first:
+
+| Suite | Result |
+|---|---|
+| `php -l` | 36 files, 0 errors |
+| `tests/run.php` | 88 passed, 0 failed, 0 skipped |
+| `tests/api_integration.php` | 226 passed, 0 failed (was 197) |
+| `tests/postman_replay.php` | 113 tests: 112 passed, 1 skipped, 0 failed, 0 errors |
+| `tests/frontend.html` (headless Edge) | 161 passed, 0 failed (was 105) |
+| `tests/e2e_replay.php` (8 groups, new `shell` group) | 905 passed, 0 failed (was 653); 0 server PHP warnings |
+
+- **Protected database:** a read-only SELECT on `dammaanad_db` (counts only)
+  found 0 customer-link records needing review. Nothing was written to
+  `dammaanad_db` or `dammaanad_test`.
+- **Screenshots:** 40 images (20 screens, light and dark) in
+  `%USERPROFILE%\Downloads\Dammaanad-Phase4-Review`, plus a ZIP. They
+  are outside Git and contain synthetic data only.
+
+### Remaining human verification
+
+- Physical phone camera scanning over HTTPS. Not performed; headless browsers
+  have no camera.
+- A4 printing on a real printer, and VoiceOver/TalkBack checks.
+- Safari and Firefox. Automated runs used Microsoft Edge (Chromium) only.
+
+## Lab 06 — Phase 5A: design audit and UI refinement (2026-12-23)
+
+### Trigger
+
+The user requested Phase 5A:
+- a professional UI/UX refinement and a design audit against the Stitch
+  references;
+- dedicated passes on charts, the registration wizard, repairs, replacements,
+  users, products, reports and printing;
+- localisation and accessibility checks;
+- cross-browser testing where possible;
+- regression tests and a screenshot package.
+
+No commit, push or merge was requested.
+
+### Changes (AI-generated, applied at the user's request)
+
+Frontend only: `charts.js`, `module-ui.js`, `service.js`, `warranties.js`,
+`reports.js`, `format.js`, `dashboard.js`, `app.css`, plus tests and docs. No
+API or schema change.
+
+### Problems found and fixed
+
+1. **Chart scaling:** charts scaled their text with the card width (about 16 px
+   labels at 1920 px) and sat left-aligned in wide cards. They are now drawn at
+   pixel width.
+2. **Axis ticks:** uneven values (0, 6, 13, 19, 25). Ticks are now whole
+   numbers.
+3. **Phone tables:** columns were squeezed so names and emails broke letter by
+   letter. Rows are now stacked into labelled cards.
+4. **Serial numbers:** on phones, long serial numbers and IMEIs ran outside the
+   product box. They now wrap.
+5. **Plurals:** English counts read "1 replacements", "1 more end" and
+   "1 days".
+6. **Print isolation:** printing one element (the warranty card) left blank
+   pages, because hidden content kept its height.
+7. **Print theme:** printing from dark mode had no light-colour override.
+8. **Test-only changes:**
+   - one manager check followed the old wording;
+   - a name selector was wrong;
+   - labelled radio buttons are now measured by their label.
+
+### Reported, not changed (needs the owner's decision)
+
+Finalizing a replacement resolves the claim without checking for open repairs
+(see docs/API_TESTS.md, "Known workflow gap"). The UI now warns staff.
+
+### Verification
+
+| Suite | Result |
+|---|---|
+| `php -l` | 36 files, 0 errors |
+| `tests/run.php` | 88 passed, 0 failed, 0 skipped |
+| `tests/api_integration.php` | 226 passed, 0 failed |
+| `tests/postman_replay.php` | 112 passed, 1 skipped, 0 failed |
+| `tests/frontend.html` | 185 passed, 0 failed |
+| `tests/e2e_replay.php` | 994 passed, 0 failed |
+
+- **Browser:** headless Microsoft Edge only. Firefox is not installed and was
+  not tested.
+- **Screenshots:** 48 images and an A4 print-preview PDF in
+  `%USERPROFILE%\Downloads\Dammaanad-Phase5A-Review`, plus a ZIP.
+
+### Remaining human verification
+
+- Firefox and Safari.
+- Real printers and multi-page report printing.
+- Screen readers.
+- Somali wording by a native speaker.
+- Physical phone camera scanning.
+
+## Lab 06 — Phase 5B: business rules, data integrity and final QA (2026-12-24)
+
+### Trigger
+
+The user requested Phase 5B and explicitly authorised correcting the
+open-repair rule found in Phase 5A. The other parts of the request:
+- a data integrity audit;
+- true A4 printing;
+- a Somali language review;
+- accessibility, cross-browser and test-independence work;
+- a full regression run and a review package.
+
+No commit, push or merge was requested.
+
+### Changes (AI-generated, applied at the user's request)
+
+- **API:**
+  - `business_rules.php` (`assertNoOpenRepairBeforeFinalization`);
+  - `ReplacementController::finalize`;
+  - `config/database.php`: UTC session time zone.
+- **Web:**
+  - `service.js`, `module-ui.js`, `api.js`, `ui.js`, `format.js`, `app.js`,
+    `reports.js`, `dashboard.js`, `warranties.js`, `records.js`, `i18n.js`,
+    `app.css`;
+  - `index.php`, `partials/login.php`.
+- **Tests:**
+  - new: `cdp.php`, `print_check.php`, `keyboard_check.php`, `data_audit.php`,
+    `fixtures/seed_corrections.sql`;
+  - extended: `api_integration.php`, `frontend.html`, `e2e_runner.html`,
+    `e2e_replay.php`, `support.php`, `postman_replay.php`.
+- **Database:** `database/integrity_audit.sql` (new, read-only).
+- **Schema:** no change.
+- **Docs:** `docs/DATA_INTEGRITY.md` (new), API and permission docs, READMEs.
+
+### Problems found and fixed
+
+1. **Open repairs (application logic, authorised):** finalizing a replacement
+   resolved the claim while a repair was still open. The API now refuses with
+   409 `OPEN_REPAIR_EXISTS` inside the locked transaction, and the UI shows a
+   blocked state that links to the repair. Concurrency was tested with two
+   real database sessions.
+2. **Mixed clocks (application logic):** event times were written in UTC, but
+   creation times used the database's local zone, which is UTC+3 here. Every
+   record created through the API could show its own decision or repair
+   3 hours before it existed. The full-suite integrity audit found this. The
+   connection is now UTC, and the web app reads API date-times as UTC.
+3. **Seed data:** 27 audit findings in `seed.sql`, including the reported
+   RPL-000002 dates. Cause: no `created_at` values, missing status steps, a
+   replacement on a rejected claim, a finalized replacement without its
+   warranty, and leap-year durations. Corrected only in the disposable test
+   copy; `seed.sql` is unchanged pending the owner's approval.
+4. **Printing:**
+   - the Phase 5A PDF was US Letter because it was printed from an iframe;
+   - the report printed only the 25 rows on screen, split words mid-word and
+     overflowed;
+   - the card border was clipped by 1 px;
+   - Firefox added an empty page after the card.
+5. **Accessibility:**
+   - no skip link;
+   - server field errors were not tied to their fields;
+   - dialogs did not return focus;
+   - two badge colours were below AA contrast;
+   - text links were 16–18 px tall on phones;
+   - dark mode flashed light on load.
+6. **Sign-in form:** had no `method`. A submit before the script loaded would
+   have been a GET with the password in the URL. It is now POST.
+7. **English plural:** "1 days of coverage left".
+8. **Somali:** counted noun forms, *Ka noqo* for Cancel, and other wording.
+9. **Tests:**
+   - **Order dependence:** E2E groups depended on records that other groups
+     created; each group now builds its own.
+   - **Firefox timing:**
+     - the runner could act before the sign-in form was ready;
+     - checks could read a screen while its reload was still in flight.
+   - **Harness fixes:**
+     - `waitFor` treated DOM nodes as false in Chromium;
+     - the PDF reader cut compressed streams that ended in a newline byte.
+     - `postman_replay.php` left its temporary Edge profile in the temp folder
+       after every run; it now removes it.
+   - **Sign-in redirect checks:** these waited for the window `load` event,
+     which the single-threaded PHP test server sometimes held back for many
+     seconds. The page was already usable. They now wait for a working sign-in
+     page instead. These were 2 intermittent Edge failures, reproduced and then
+     clean in 8 of 8 repeat runs.
+10. **Audit checks:** two checks compared UTC moments with local calendar days.
+    A claim filed just after local midnight was reported as filed before its
+    coverage began. They now allow one day either side, documented in
+    `docs/DATA_INTEGRITY.md`.
+11. **Replacement summary after completion (web):** after a successful
+    completion, the summary card kept the old state ("Approved", next step
+    "Issue the unit", no new warranty) while the badge said Finalized. It is
+    now refreshed from the API without reloading the page, so the one-time QR
+    code stays visible. The success message also said "is active" when the
+    new coverage had already ended; that case now shows a warning. A new E2E
+    check fails without the fix and passes with it.
+
+### Reported, not changed (needs the owner's decision)
+
+- **Seed data:** apply `tests/fixtures/seed_corrections.sql` to
+  `database/seed.sql`.
+- **Real databases:** creation times written before the UTC fix are in server
+  local time. They can be checked with `database/integrity_audit.sql` on a
+  copy.
+- **Business time zone:** none is defined. Calendar dates come from the browser;
+  the API decides "today" in `APP_TIMEZONE` (default UTC). They disagree by one
+  day for up to 3 hours around local midnight (`docs/DATA_INTEGRITY.md`).
+- **Late completion:** a replacement approved before the original warranty
+  expired can be completed after it. This creates a one-day warranty dated on
+  the original expiry, which has already ended (`transferredCoverage`). The
+  audit reports it as `WARRANTY_REGISTERED_AFTER_EXPIRY`. The owner must choose
+  to refuse, extend or keep it (`docs/DATA_INTEGRITY.md`).
+- **IMEI:** the API accepts any 15 digits. A Luhn check-digit rule would be a
+  new business rule.
+
+### Verification
+
+Final run on the final code, disposable `test` database only:
+
+| Check | Result |
+|---|---|
+| `php -l` (40 PHP files outside `app/`, `stitch-reference/`, vendor) | 0 errors |
+| `tests/run.php` (business rules) | 88 passed, 0 failed |
+| `tests/api_integration.php` | 261 passed, 0 failed |
+| `tests/postman_replay.php` | 113 tests: 112 passed, 1 skipped (HttpOnly cookie not readable in a browser), 0 failed |
+| `tests/data_audit.php` | 7 passed, 0 failed (27 seed findings, 0 on the corrected copy) |
+| `tests/frontend.html` unit tests | 199 passed in Edge, 199 passed in Firefox |
+| `tests/print_check.php`, Edge | 28 passed. Card 1 page and Somali card 1 page, report 6 pages; all 594.96 × 841.92 pt |
+| `tests/print_check.php`, Firefox | 21 passed. Card 1 page and Somali card 1 page, report 6 pages; all 596 × 842 pt |
+| `tests/keyboard_check.php` (Edge) | 78 passed, 0 failed |
+| `tests/e2e_replay.php`, Edge, all groups | 1023 passed, 0 failed, 0 integrity findings |
+| Same, Firefox 162 | 1023 passed, 0 failed, 0 integrity findings |
+| Same, Edge, groups in reverse order and shuffled | 1023 passed each, 0 failed |
+
+E2E groups: public 14, roles 266, shell 114, staff 64, manager 44,
+replacement 27, admin 43, customer 51, responsive 400. Each group also passed
+when run alone, in an earlier run on the same code before the summary
+refresh. Every run reported 0 PHP errors or warnings in the server log.
+
+Browsers: Microsoft Edge 159 (headless, DevTools protocol) and Firefox 162
+(headless, WebDriver BiDi), both already installed. Chrome and Safari are not
+installed and were not tested. Nothing was installed and no system setting was
+changed.
+
+### Remaining human verification
+
+- Screen readers (NVDA, JAWS, Narrator, VoiceOver): the structure was checked
+  automatically, not by listening.
+- Real printers. The PDFs were measured, and paper output may differ.
+- Safari and Chrome: not installed. Edge and Firefox were tested.
+- Somali wording by a native speaker (list in web/README.md).
+- Physical phone camera scanning.
+
+## Lab 06 — Phase 5C: account recovery, email, notifications and data integrity (2026-12-24)
+
+### Trigger
+
+The user requested Phase 5C:
+
+- the Phase 5B data-integrity carry-overs (business time zone, replacement
+  coverage, seed corrections, IMEI check digits, a historical audit);
+- self-service password recovery;
+- email infrastructure with local capture and SMTP;
+- an in-app notification centre with role-based notices and preferences;
+- expiry reminders with a safe command-line job;
+- migrations, tests, documentation and a review package.
+
+The brief settled the two Phase 5B owner decisions: the business time zone is
+Africa/Mogadishu, and replacements keep the coverage left at approval. No
+commit, push or merge was requested. No external email was to be sent.
+
+### Changes (AI-generated, applied at the user's request)
+
+- **Database:**
+  - migrations `004_replacement_coverage_audit_details.sql`,
+    `005_password_recovery.sql` and `006_notifications.sql`, folded into
+    `database.sql`;
+  - `seed.sql` rewritten with the reviewed corrections; the original is kept as
+    `tests/fixtures/seed_phase5b_original.sql`;
+  - `integrity_audit.sql` checks 26–28.
+- **API:**
+  - new helpers `clock.php`, `mailer.php`, `email_templates.php`,
+    `notifications.php` and `workflow_notifications.php`;
+  - new controllers `PasswordRecoveryController` and `NotificationController`;
+  - notification hooks in the claim, repair, replacement, warranty, user and
+    profile controllers;
+  - the replacement coverage snapshot and its finalization rule;
+  - IMEI Luhn validation;
+  - business-date handling in validation, statistics and the dashboard;
+  - new routes in `index.php` and new settings in `config.php`.
+- **Command line:** `cli/bootstrap.php`, `cli/notifications.php`
+  (reminders, outbox, run, status), `cli/maintenance.php`,
+  `cli/mail_preview.php` and `cli/.htaccess` (web access denied).
+- **Dependency:** PHPMailer 7 through Composer (`composer.json`,
+  `composer.lock`; `vendor/` is git-ignored). It is needed only for SMTP.
+- **Web:**
+  - new `recovery.js`, `notifications.js`, `partials/recovery.php` and
+    `partials/login-showcase.php`;
+  - changes to `app.js`, `modules.js`, `profile.js`, `records.js`,
+    `service.js`, `format.js`, `i18n.js` (40 new EN/SO keys), `index.php`,
+    `partials/header.php`, `partials/login.php`, `icons.svg` and `app.css`.
+- **Tests:**
+  - new `phase5c_integration.php` (included by `api_integration.php`) and
+    `tls_sink.php`;
+  - extended `run.php`, `support.php`, `data_audit.php`, `frontend.html`,
+    `e2e_runner.html` (recovery and notifications groups),
+    `e2e_replay.php`, `keyboard_check.php`, `postman_replay.php`,
+    `print_check.php`, `api_router.php` (a test-only mail endpoint) and
+    `cdp.php`.
+- **Postman:** the folder "PasswordRecoveryAndNotifications", with 18 requests
+  and no secrets (a deliberately fake token only).
+- **Docs:** README, web/README, API_DESIGN, API_TESTS, DATA_INTEGRITY,
+  ROLE_PERMISSIONS, DATABASE_DESIGN, ARCHITECTURE and the migrations README.
+
+### Problems found and fixed
+
+1. **Replacement decision response (API):** `GET /replacements/{id}` did not
+   return the new snapshot fields, so the page could not show the coverage left
+   at approval. `find()` now selects them.
+2. **Login keyboard order (web):** the first placement of "Forgot password?"
+   (beside the password label) put it between the email and password fields in
+   the tab order. The keyboard suite caught it. The link now sits under the
+   password field: email, password, show password, link, Sign in.
+3. **Notification dropdown (web):** ArrowDown from the bell focused "Mark all
+   read" instead of the first notice. Arrow keys now move between the notices
+   and "View all"; Tab reaches the button.
+4. **IMEI field (web):** after a check-digit error, the field stayed marked
+   invalid while it was being corrected. Editing now clears the mark.
+5. **Bell polling under Edge's virtual time (test environment):** in headless
+   Edge with a virtual-time budget, the 60-second refresh timer fired back to
+   back and flooded the single-threaded test server, so pages and charts
+   settled late. The interval is now a setting (`NOTIFICATION_POLL_SECONDS`,
+   default 60, 0 = no timer), and the E2E server sets 0. The keyboard check
+   confirms the default of 60 on a normal server.
+6. **Late `load` events under virtual time (test harness):** after an in-frame
+   navigation, the window `load` event could trail DOMContentLoaded by 15–45
+   virtual seconds. No image, font or frame was pending, and the page was
+   usable. In-frame navigation waits now accept a parsed app page; every caller
+   already waits for the content it checks. The new failure diagnostics
+   (`loadDiagnosis`) showed this. This was 1 intermittent failure per full
+   Edge run, then clean in repeat runs.
+7. **Chart width check (test harness):** "chart fills its card" failed now
+   and then in Edge (640 px chart in a 985 px card), then every time with the
+   group order `notifications,recovery,responsive`.
+   - First change: the check waits for the resize redraw and then asserts the
+     same condition. That was not enough on its own.
+   - The frame under test is now pinned to the runner's top-left corner, so a
+     growing log can never push it out of view. Still failing.
+   - Added diagnostics. At the moment of failure the frame's
+     `requestAnimationFrame` and a fresh `ResizeObserver` did not fire within
+     2 s, although the frame was visible and had no errors. After 10 more
+     virtual seconds the chart had redrawn at full width. So in headless Edge
+     with a virtual-time budget the frame stops rendering for several virtual
+     seconds after a navigation. The app's resize code was not at fault, and I
+     reverted a speculative change I had tried in `charts.js`.
+   - Fix: the wait for the redraw now allows up to 20 s, with the same
+     condition, and the failure message records whether the frame was
+     rendering. The reproducing order then passed 2 runs out of 2, and the
+     full runs are in Verification.
+8. **CDP key presses (test harness):** Home and End sent as `rawKeyDown` never
+   reached the page in headless Edge; `keyDown` delivers them. A key recorder in
+   the keyboard check proved it.
+9. **Test hygiene:** the Postman replay, keyboard and print checks now give
+   the API a private mail capture folder in the temp directory and remove it
+   afterwards, so no captured email is left behind.
+10. **Firefox start-up race (test harness):** in one full Firefox run the
+    staff group never started ("no such frame Browsing Context with id ''").
+    Right after `session.new`, Firefox can report no open tab yet. My first fix
+    (wait 10 s, then open a tab) still failed once: no tab came, and Firefox
+    refused the new tab because the context was discarded. The session now
+    retries for up to 30 s. It asks for a new window after 5 s, and accepts a
+    context only once the viewport can be set on it. If none works it stops
+    Firefox and reports the last error. Ten start-ups in a row then succeeded
+    (6–8 s each), and every Firefox suite was rerun on this code.
+11. **Initial blank document (test harness):** the same run had one failure,
+    "1366px light claims: theme applied — stored light, shown undefined". In
+    Firefox a newly attached frame can fire `load` for its initial
+    `about:blank`, so the check read that blank document, which has no theme.
+    The runner now sets the frame's address before attaching it and accepts
+    only the load of the requested page.
+12. **Unbounded page load wait (test harness):** in one Edge run the
+    replacement group reported no result: Edge's 600-second virtual-time budget
+    ran out while the runner was still waiting. The only wait without a limit
+    was the frame's `load` event in `open()`. `open()` now uses the arrival rule
+    already used for in-frame navigation (the `load` event, or a parsed app
+    page), waits at most 60 s, and records a frame error if the page has still
+    not arrived, so a stall becomes a reported failure instead of a missing
+    group. The affected groups then passed (replacement, manager, staff,
+    responsive: 535 checks).
+13. **My own process errors:**
+    - Once I started a repeat run while the background Firefox E2E run was
+      using the same disposable database. I stopped that run, discarded its
+      result and reran everything sequentially.
+    - Later I edited the runner page while the final browser set was still
+      going, and then did it a second time. Each group loads that page fresh,
+      so those runs could have mixed old and new harness code. Each time I
+      stopped the run, discarded its logs and later reran the whole set. Only
+      the last, untouched run is reported in Verification.
+    - No protected database was involved in either case.
+
+### Reported, not changed (needs the owner's decision or outside access)
+
+- **Real databases:** not audited. The procedure and remediation plan are in
+  `docs/DATA_INTEGRITY.md`. IMEIs that fail the check digit and replacements
+  approved without a snapshot are reported by the audit, never changed
+  automatically.
+- **Production email:** needs an SMTP provider account, SPF, DKIM and DMARC,
+  an https `APP_PUBLIC_URL` and `APP_ENV=production`. Nothing external was
+  configured, and no real email was sent.
+- **Scheduling:** `schtasks` examples are documented. No task was registered.
+- **Staff assignment:** there is no assignment of claims to individual staff,
+  so staff and manager notices go to everyone in the role.
+
+### Verification
+
+Final run on the final code, disposable `test` database only, one suite at a
+time. Email went to private temp capture folders, removed afterwards.
+
+| Check | Result | Phase 5B |
+|---|---|---|
+| `php -l` (55 PHP files outside `app/`, `stitch-reference/`, vendor) | 0 errors | 40 files |
+| `tests/run.php` (business rules) | 115 passed, 0 failed | 88 |
+| `tests/api_integration.php` | 414 passed, 0 failed (153 new Phase 5C checks) | 261 |
+| `tests/postman_replay.php` | 127 requests, 131 tests: 130 passed, 1 skipped (HttpOnly), 0 failed | 113 tests |
+| `tests/data_audit.php` | 11 passed, 0 failed | 7 |
+| `tests/frontend.html` unit tests | 233 passed in Edge, 233 passed in Firefox | 199 each |
+| `tests/print_check.php`, Edge | 28 passed | 28 |
+| `tests/print_check.php`, Firefox | 21 passed. Card 1 page and Somali card 1 page, report 6 pages; all 596 × 842 pt | 21 |
+| `tests/keyboard_check.php` (Edge) | 92 passed, 0 failed | 78 |
+| `tests/e2e_replay.php`, Edge, all groups | 1114 passed, 0 failed, 0 integrity findings | 1023 |
+| Same, Firefox 162 | 1114 passed, 0 failed, 0 integrity findings | 1023 |
+| Same, Edge, reverse order | 1114 passed, 0 failed, 0 integrity findings | 1023 |
+| Same, Firefox, shuffled | 1114 passed, 0 failed, 0 integrity findings | 1023 |
+
+New E2E groups: recovery 44 and notifications 47. Every earlier group kept its
+count. No assertion was removed or loosened. The chart wait was lengthened
+(same condition, up to 20 s), and the reason is in item 7. The review
+screenshots and email previews are in the review package, outside Git.
+
+### Remaining human verification
+
+- **Real email:** delivery through a real SMTP provider, with SPF, DKIM and
+  DMARC, and how the emails look in real mail clients (Gmail, Outlook, phone
+  apps). Here they were checked only as captured files and browser renders.
+- **Production settings:** `APP_ENV=production` with an https
+  `APP_PUBLIC_URL`. The configuration checks were tested; a deployment was not.
+- **Scheduler:** registering and watching the daily reminder task (`schtasks`
+  examples in the README).
+- **Somali by a native speaker:** the new screen texts (list in
+  web/README.md) and the 8 email templates.
+- **Screen readers** (NVDA, JAWS, Narrator, VoiceOver): the bell's spoken
+  unread count, the dropdown and the password checklist were checked
+  automatically, not by listening.
+- **Safari and Chrome:** not installed. Edge and Firefox were tested.
+- **Physical phones:** touch use of the bell and the recovery screens. These
+  were tested only as narrow browser windows.
+- **Real databases:** run the read-only audit on a copy and decide on the
+  remediation plan in `docs/DATA_INTEGRITY.md`.
+
+## Lab 06 — Phase 5D: HTTPS readiness, QR verification, CSV export and final refinement (2026-12-24)
+
+### Trigger
+
+The user asked for Phase 5D:
+
+- HTTPS and local-device readiness, without changing Apache, certificates,
+  Windows trust or the firewall;
+- a QR and camera audit;
+- a server-side CSV export of every matching row, measured at 0 to 50,000
+  rows;
+- six confirmed Somali corrections;
+- refinement of the notification centre and the email templates;
+- removing the duplicate reset-success link;
+- a global UI, responsive and accessibility review;
+- evidence-based performance fixes, full regression, documentation and a
+  review package.
+
+Strict rules: only the disposable `test` database; no commits; no external
+email; no scheduled tasks; no system changes.
+
+### Changes (AI-generated, applied at the user's request)
+
+- **HTTPS readiness.**
+  - Settings: `SESSION_COOKIE_SECURE`, `TRUSTED_PROXIES` and `HSTS_MAX_AGE`.
+  - `api/helpers/deployment.php`: proxy-aware https detection and client
+    address, plus configuration validation on every request.
+  - `cli/check_config.php`.
+  - Security headers on the API and the web pages.
+  - The production CORS default is empty.
+  - `docs/HTTPS_SETUP.md` and `deploy/apache/dammaanad-ssl.conf.example`
+    (not executed).
+- **QR.** Status explanations; reissued-code wording; privacy note; preparing
+  step; 30 s camera wait; an https link on insecure pages; the code removed
+  from public links; result layout fixes.
+- **CSV.** `GET /reports/warranties/export` (streamed, snapshot transaction,
+  keyset chunks, formula protection, EN/SO headings). In the web app:
+  `apiDownload()`, progress and Cancel.
+- **Notifications.**
+  - The centre groups notices by day, with times.
+  - The UTC date off-by-one was fixed.
+  - Replacement decisions go to the requesting staff member, falling back to
+    all staff.
+- **Emails.** All 8 templates: preheader, Outlook-safe table and button,
+  mobile rules, aligned header, support line, Somali corrections.
+- **Somali.** Six confirmed corrections; the open questions are in
+  `docs/SOMALI_REVIEW.md`.
+- **Tests.**
+  - `tests/phase5d_integration.php` (63 checks) and
+    `tests/export_performance.php`;
+  - 24 unit checks; the `phase5d` E2E group (28 checks) plus 3 checks in
+    existing groups;
+  - 6 Postman requests.
+- **Docs.**
+  - New: HTTPS_SETUP, QR_PHYSICAL_TESTING, CSV_EXPORT, DEPLOYMENT,
+    MANUAL_VERIFICATION, SOMALI_REVIEW.
+  - Updated: README, web/README, API_DESIGN, API_TESTS, DATA_INTEGRITY,
+    ROLE_PERMISSIONS, ARCHITECTURE.
+
+### Problems found and fixed
+
+1. **The CSV's purchase date and category were always empty.** The report
+   API did not select them.
+2. **Claim-related report pages were unstable.** They were ordered by
+   warranty only, although there is one row per claim.
+3. **`X-Forwarded-Proto` was trusted from any client.** It is now accepted
+   only from `TRUSTED_PROXIES`.
+4. **The audit log took `REMOTE_ADDR` directly.** The rate limits already used
+   the client address; the audit log now uses it too.
+5. **The export was quadratic.** The first streaming version needed 25 s for
+   50,000 rows. EXPLAIN showed the optimiser choosing the `revoked_at` index,
+   then a temporary table and a filesort for every chunk. Index hints were not
+   reliable with stale statistics. The fix: ids from the primary key, then
+   details for that id range. It now takes 1.4 s, with flat memory.
+6. **The interrupted export was killed by PHP mid-write.** With
+   `ignore_user_abort(true)`, it now stops at a chunk boundary. My
+   measurement script also briefly read the previous run's log line; it now
+   accepts only a new line.
+7. **The production CORS default listed http origins.** On Windows an empty
+   environment variable is dropped, so production could not start without
+   setting it.
+8. **The client's incomplete-marker check inspected too few bytes**, so it
+   never matched the server's marker line. Found by a new unit test.
+9. **`.sr-only` was overridden** by `.table-scroll { width: 100% }`: the
+   charts' data tables made the reports page 2,440 px wide. Found by a new E2E
+   check at 1536 px.
+10. **The QR result title** was centred between the icon and the badge, and a
+    transferred result repeated its badge in a grid of its own.
+11. **The duplicate "Back to sign in"** on the reset success screen was
+    removed.
+12. **Notification dates older than a week** used the UTC date.
+13. **Test harness:**
+    - `startServer()` ignored overrides of `APP_ENV` and `APP_PUBLIC_URL`, so
+      production cases could not be tested; a test may now override them.
+    - My first expired-QR E2E fixture registered an already-expired warranty.
+      The integrity audit correctly flagged it, so that one rendering check
+      now uses a stubbed answer instead.
+    - A probe script printed the disposable serve-mode accounts file (this
+      run's generated passwords for test accounts) into my tool output. The
+      file was deleted, and the database is dropped by every suite. Nothing
+      was written to the repository or the review package.
+    - In `tests/export_performance.php`, the measurement result overwrote the
+      variable holding the PHP server process, so the cleanup step could not
+      stop the server. Eight test servers were left running after the runs.
+      They were stopped, the variable was renamed, and a short rerun (0, 1 and
+      5,001 rows plus the interrupted case) passed with no server left behind.
+
+### Reported, not changed
+
+- **Claim notices stay role-wide.** Claims have no assigned employee, and no
+  assignment was invented.
+- **Text-only browser scaling is limited**, because many sizes are in pixels.
+  Zoom-equivalent widths (360–1920 px) were tested.
+- **Printing** still uses the on-screen report (up to 500 rows).
+
+### Verification
+
+All suites ran sequentially on the final code, against `test` only:
+
+| Suite | Result | Phase 5C |
+|---|---|---|
+| `php -l` | 59 files, 0 errors | 55 |
+| `tests/run.php` | 115 passed | 115 |
+| `tests/api_integration.php` | 477 passed, 0 failed | 414 |
+| `tests/postman_replay.php` | 136 passed, 1 skipped, 0 failed (133 requests) | 130 + 1 skipped |
+| `tests/data_audit.php` | 11 passed | 11 |
+| `tests/frontend.html`, Edge and Firefox | 257 passed each | 233 |
+| `tests/print_check.php` | Edge 28, Firefox 21 | 28 / 21 |
+| `tests/keyboard_check.php` | 92 passed | 92 |
+| `tests/e2e_replay.php`: Edge, Firefox, Edge reversed, Firefox shuffled | 1145 passed each, 0 integrity findings | 1114 |
+| `tests/export_performance.php` | all sizes pass; 50,000 rows in 1.40 s and 1.42 s; 4.0 MB peak | (new) |
+
+No assertion was removed or loosened.
+
+### Remaining human verification
+
+- **Phones.** QR scanning on real Android and iPhone devices, over real
+  HTTPS (`docs/QR_PHYSICAL_TESTING.md`).
+- **HTTPS deployment.** The certificate, Apache virtual host and firewall
+  steps are documented, not executed.
+- **Real email.** SMTP delivery and rendering in Gmail and Outlook.
+- **Assistive technology and browsers.** Screen readers (NVDA, Narrator,
+  VoiceOver); Chrome and Safari.
+- **Somali.** A native-speaker review of `docs/SOMALI_REVIEW.md`.
+- **Spreadsheets.** Opening exports in Excel, LibreOffice and Google Sheets.

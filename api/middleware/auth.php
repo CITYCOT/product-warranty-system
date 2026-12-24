@@ -4,12 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../helpers/response.php';
 require_once __DIR__ . '/../helpers/security.php';
-
-function requestIsHttps(): bool
-{
-    return (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
-        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
-}
+require_once __DIR__ . '/../helpers/deployment.php';
 
 function startApiSession(): void
 {
@@ -26,7 +21,7 @@ function startApiSession(): void
         'lifetime' => 0,
         'path' => API_BASE_PATH,
         'domain' => '',
-        'secure' => requestIsHttps(),
+        'secure' => sessionCookieSecure(),
         'httponly' => true,
         'samesite' => 'Strict',
     ]);
@@ -69,8 +64,12 @@ function requireAuth(PDO $pdo): array
         apiError(401, 'UNAUTHENTICATED', 'Authentication is required or has expired.');
     }
 
+    // Migration 002 adds password_change_required; older schemas read it as 0.
+    $flagColumn = function_exists('passwordChangeFlagEnabled') && passwordChangeFlagEnabled($pdo)
+        ? 'u.password_change_required' : '0';
     $statement = $pdo->prepare(
-        'SELECT u.id, u.role_id, u.full_name, u.email, u.is_active, u.password_hash, r.name AS role
+        'SELECT u.id, u.role_id, u.full_name, u.email, u.is_active, u.password_hash, r.name AS role,
+                ' . $flagColumn . ' AS password_change_required
          FROM users u LEFT JOIN roles r ON r.id = u.role_id
          WHERE u.id = :id LIMIT 1'
     );
@@ -87,6 +86,7 @@ function requireAuth(PDO $pdo): array
         apiError(401, 'SESSION_REVOKED', 'Your session has ended because your account changed. Sign in again.');
     }
     unset($user['password_hash']);
+    $user['password_change_required'] = (int) $user['password_change_required'] === 1;
 
     $_SESSION['last_activity_at'] = $now;
     $GLOBALS['api_current_user'] = $user;
@@ -108,5 +108,25 @@ function requireCsrfToken(): void
     if (!is_string($expected) || !is_string($provided) || $provided === '' ||
         !hash_equals($expected, $provided)) {
         apiError(403, 'CSRF_TOKEN_REQUIRED', 'A valid X-CSRF-Token header is required.');
+    }
+}
+
+/**
+ * Requests a signed-in account may still make while it must change its
+ * password (after an administrator reset): read its own session, change the
+ * password, and sign out. Public routes are handled before authentication.
+ */
+function passwordChangeAllowsRoute(string $method, string $path): bool
+{
+    return ($method === 'GET' && $path === '/me')
+        || ($method === 'POST' && $path === '/me/password')
+        || ($method === 'DELETE' && $path === '/auth/session');
+}
+
+/** Central gate: every other authenticated request is refused until the password is changed. */
+function enforcePasswordChange(array $user, string $method, string $path): void
+{
+    if (($user['password_change_required'] ?? false) === true && !passwordChangeAllowsRoute($method, $path)) {
+        apiError(403, 'PASSWORD_CHANGE_REQUIRED', 'Change your temporary password before continuing.');
     }
 }

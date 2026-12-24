@@ -2,6 +2,7 @@ import { renderCustomerModule, renderProductModule } from "./records.js";
 import { renderWarrantyModule, renderQrVerification } from "./warranties.js";
 import { renderClaimModule, renderRepairModule, renderReplacementModule } from "./service.js";
 import { renderAdminModule } from "./admin.js";
+import { renderNotificationCentre } from "./notifications.js";
 import { errorMessage } from "./api.js";
 import { t } from "./i18n.js";
 import { localText, node } from "./module-ui.js";
@@ -16,16 +17,17 @@ const moduleTitles = {
     "warranty-registration": ["Register a warranty", "Diiwaangeli dammaanad"],
     "warranty-lookup": ["Warranty lookup", "Raadi dammaanad"],
     "qr-verification": ["Verify a warranty", "Hubi dammaanad"],
-    claims: ["Claims and service", "Codsiyada iyo adeegga"],
-    "repairs": ["Repair updates", "Cusboonaysiinta dayactirka"],
+    claims: ["Claims", "Codsiyada"],
+    repairs: ["Repairs", "Dayactirka"],
     replacements: ["Replacement requests", "Codsiyada beddelka"],
-    reports: ["Warranty reports", "Warbixinnada dammaanadda"],
+    reports: ["Reports", "Warbixinno"],
     "users-and-roles": ["Users and roles", "Isticmaalayaasha iyo doorarka"],
     settings: ["Settings", "Dejinta"],
     "my-warranties": ["My warranties", "Dammaanadahayga"],
     "submit-claim": ["Submit a claim", "Gudbi codsi"],
     "claim-tracking": ["Claim tracking", "La socodka codsiga"],
-    profile: ["My profile", "Xogtayda"]
+    profile: ["My profile", "Xogtayda"],
+    notifications: ["Notifications", "Ogeysiisyada"]
 };
 
 function captureFormState(root) {
@@ -69,8 +71,9 @@ export async function renderModule(module, user, options = {}) {
             cleanup = await renderClaimModule(root, module, id, user);
         } else if (module === "repairs") cleanup = await renderRepairModule(root, id, user);
         else if (module === "replacements") cleanup = await renderReplacementModule(root, id, user);
+        else if (module === "notifications") cleanup = await renderNotificationCentre(root, user);
         else if (["reports", "users-and-roles", "settings", "profile"].includes(module)) {
-            cleanup = await renderAdminModule(root, module, user);
+            cleanup = await renderAdminModule(root, module, user, id);
         } else {
             root.replaceChildren(node("p", "inline-error", localText(
                 "This module is unavailable.", "Qaybtan lama heli karo."
@@ -97,7 +100,27 @@ export async function renderModule(module, user, options = {}) {
         root.append(panel);
     }
     const currentLabel = document.getElementById("currentPageLabel");
-    if (currentLabel && moduleTitles[module]) currentLabel.textContent = localText(...moduleTitles[module]);
+    if (currentLabel && moduleTitles[module]) {
+        const title = localText(...moduleTitles[module]);
+        // On detail screens the module crumb is a link back to the list; keep the link.
+        const target = currentLabel.querySelector(".breadcrumb-link") ?? currentLabel;
+        target.textContent = title;
+        const child = document.querySelector(".breadcrumb .breadcrumb-extra .breadcrumb-current")?.textContent;
+        document.title = `${title}${child ? ` · ${child}` : ""} | Dammaanad`;
+    }
+    focusHashTarget(root);
+}
+
+/** After an asynchronous render, honour links such as #change-password or #unitLookupForm. */
+function focusHashTarget(root) {
+    const id = decodeURIComponent(window.location.hash.slice(1));
+    if (!id || !/^[A-Za-z][\w-]*$/.test(id)) return;
+    const target = document.getElementById(id);
+    if (!target || !root.contains(target)) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    const field = target.matches("input, select, textarea") ? target : target.querySelector("input:not([type=hidden]), select, textarea");
+    field?.focus({ preventScroll: true });
 }
 
 export async function renderPublicVerification(tokenToPreserve) {

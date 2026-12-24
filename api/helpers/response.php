@@ -67,24 +67,34 @@ function requestId(): string
     return $GLOBALS['api_request_id'];
 }
 
-function writeAudit(PDO $pdo, ?int $actorId, string $action, string $entityType, ?int $entityId): void
+/**
+ * Appends an audit row. $details (migration 004) is a small object of facts
+ * about the event, such as dates and day counts. Callers never pass
+ * passwords, tokens, links or other secrets.
+ */
+function writeAudit(PDO $pdo, ?int $actorId, string $action, string $entityType, ?int $entityId, ?array $details = null): void
 {
-    $ip = $_SERVER['REMOTE_ADDR'] ?? null;
-    if ($ip !== null && filter_var($ip, FILTER_VALIDATE_IP) === false) {
-        $ip = null;
-    }
+    // Phase 5D: the same address the rate limits use (behind a trusted proxy,
+    // the client from X-Forwarded-For; otherwise the connection's address).
+    require_once __DIR__ . '/deployment.php';
+    $ip = forwardedClientIp();
+    $withDetails = $details !== null && function_exists('auditDetailsEnabled') && auditDetailsEnabled($pdo);
 
     $statement = $pdo->prepare(
-        'INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, ip_address)
-         VALUES (:actor, :action, :entity_type, :entity_id, :ip)'
+        'INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, ip_address' . ($withDetails ? ', details' : '') . ')
+         VALUES (:actor, :action, :entity_type, :entity_id, :ip' . ($withDetails ? ', :details' : '') . ')'
     );
-    $statement->execute([
+    $params = [
         'actor' => $actorId,
         'action' => $action,
         'entity_type' => $entityType,
         'entity_id' => $entityId,
         'ip' => $ip,
-    ]);
+    ];
+    if ($withDetails) {
+        $params['details'] = json_encode($details, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    }
+    $statement->execute($params);
 }
 
 function runTransaction(PDO $pdo, callable $operation): mixed

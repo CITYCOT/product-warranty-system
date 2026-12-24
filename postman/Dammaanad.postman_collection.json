@@ -3255,6 +3255,34 @@
                     ]
                 },
                 {
+                    "name": "Staff forbidden from CSV export",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "text/csv"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/reports/warranties/export?category=active",
+                        "description": "Run while authenticated as staff."
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('staff cannot download report exports', function () {",
+                                    "  pm.response.to.have.status(403);",
+                                    "  pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
                     "name": "Staff dashboard",
                     "request": {
                         "method": "GET",
@@ -3441,6 +3469,125 @@
                                     "  pm.expect(data.monthlyRegistrations.length).to.eql(12);",
                                     "  pm.expect(data.warranties.total).to.be.a('number');",
                                     "  pm.expect(data.warranties.total).to.be.at.least(1);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Export active warranties as CSV",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "text/csv"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/reports/warranties/export?category=active",
+                        "description": "Streams every matching row (no 5,000-row limit). Manager or administrator only."
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('manager downloads every active warranty as a UTF-8 CSV attachment', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  pm.expect(pm.response.headers.get('Content-Type')).to.eql('text/csv; charset=utf-8');",
+                                    "  pm.expect(pm.response.headers.get('Content-Disposition')).to.match(/^attachment; filename=\"dammaanad-active-warranties_all-dates_\\d{8}-\\d{6}Z\\.csv\"$/);",
+                                    "  // fetch-based runners drop the byte-order mark when decoding; Postman keeps it.",
+                                    "  const lines = pm.response.text().replace(/^\\uFEFF/, '').split('\\r\\n').filter(line => line !== '');",
+                                    "  pm.expect(lines[0]).to.eql('\"Warranty\",\"Customer\",\"SKU\",\"Brand\",\"Model\",\"Category\",\"Serial number\",\"IMEI\",\"Purchase date\",\"Coverage start\",\"Expires\",\"Status\"');",
+                                    "  pm.expect(Number(pm.response.headers.get('X-Export-Row-Count'))).to.eql(lines.length - 1);",
+                                    "  pm.expect(lines.length - 1).to.be.at.least(1);",
+                                    "  lines.slice(1).forEach(line => pm.expect(line).to.match(/^\"W-\\d{6}\",.*,\"Active\"$/));",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Export claim-related warranties in Somali",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "text/csv"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/reports/warranties/export?category=claim-related&lang=so"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Somali export uses Somali headings and adds the claim columns', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const header = pm.response.text().replace(/^\\uFEFF/, '').split('\\r\\n')[0];",
+                                    "  pm.expect(header.startsWith('\"Dammaanad\",\"Macmiil\"')).to.eql(true);",
+                                    "  pm.expect(header.split(',').length).to.eql(14);",
+                                    "  pm.expect(pm.response.headers.get('Content-Disposition')).to.include('dammaanad-claim-related-warranties_');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Export rejects an unknown language",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "text/csv"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/reports/warranties/export?category=active&lang=fr"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('only en and so are accepted', function () {",
+                                    "  pm.response.to.have.status(422);",
+                                    "  pm.expect(pm.response.json().error.details[0].field).to.eql('lang');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Export rejects a reversed date range",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "text/csv"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/reports/warranties/export?category=active&from=2026-05-01&to=2026-01-01"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('from after to is refused before any download starts', function () {",
+                                    "  pm.response.to.have.status(422);",
+                                    "  pm.expect(pm.response.json().error.details[0].field).to.eql('dateRange');",
                                     "});"
                                 ]
                             }
@@ -3989,6 +4136,674 @@
                                 "type": "text/javascript",
                                 "exec": [
                                     "pm.test('rejected sign-in creates no session', function () {",
+                                    "  pm.response.to.have.status(401);",
+                                    "  pm.expect(pm.response.json().error.code).to.eql('UNAUTHENTICATED');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "name": "PasswordRecoveryAndNotifications",
+            "description": "Phase 5C: self-service password recovery (public endpoints, generic answers, fake token only) and the in-app notification centre and preferences. No reset link or token is ever stored in the collection.",
+            "item": [
+                {
+                    "name": "Password recovery - unknown address gets the generic answer",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/auth/password-recovery",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"email\":\"postman.nobody@example.test\",\"language\":\"en\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('recovery request answers 202 with the same message for any address (no account enumeration)', function () {",
+                                    "  pm.response.to.have.status(202);",
+                                    "  const data = pm.response.json().data;",
+                                    "  pm.expect(data.message).to.be.a('string');",
+                                    "  pm.expect(Number(data.expiresInMinutes)).to.be.above(0);",
+                                    "  pm.expect(data).to.not.have.property('token');",
+                                    "  pm.expect(data).to.not.have.property('exists');",
+                                    "  pm.expect(pm.response.text()).to.not.include('#token=');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Password recovery - form posts are refused",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/x-www-form-urlencoded"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/auth/password-recovery",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "email=postman.nobody%40example.test",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('recovery accepts JSON only, so a cross-site form cannot trigger it', function () {",
+                                    "  pm.response.to.have.status(415);",
+                                    "  pm.expect(pm.response.json().error.code).to.eql('UNSUPPORTED_MEDIA_TYPE');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Password recovery - invalid email",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/auth/password-recovery",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"email\":\"not-an-email\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('an invalid address is a validation error', function () {",
+                                    "  pm.response.to.have.status(422);",
+                                    "  const body = pm.response.json();",
+                                    "  pm.expect(body.error.code).to.eql('VALIDATION_FAILED');",
+                                    "  pm.expect(body.error.details.map((d) => d.field)).to.include('email');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Password reset - verify an unknown link",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/auth/password-reset/verify",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"token\":\"postman-fake-token-never-issued-by-the-api0\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('an unknown reset token is refused without saying why', function () {",
+                                    "  pm.response.to.have.status(410);",
+                                    "  pm.expect(pm.response.json().error.code).to.eql('RESET_LINK_INVALID');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Password reset - unknown link cannot set a password",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/auth/password-reset",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"token\":\"postman-fake-token-never-issued-by-the-api0\",\"newPassword\":\"Postman-Unused-Value-7\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('a reset with an unknown token changes nothing', function () {",
+                                    "  pm.response.to.have.status(410);",
+                                    "  pm.expect(pm.response.json().error.code).to.eql('RESET_LINK_INVALID');",
+                                    "  pm.expect(pm.response.json()).to.not.have.property('data');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Notifications - sign in as customer",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/auth/session",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"email\":\"{{customerEmail}}\",\"password\":\"{{customerPassword}}\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('customer signs in for the notification requests', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const data = pm.response.json().data;",
+                                    "  pm.expect(data.user.role).to.eql('customer');",
+                                    "  pm.collectionVariables.set('csrfToken', data.csrfToken);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Notifications - list own notices",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": "{{baseUrl}}/notifications?limit=5"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('the customer sees only their own notices, paginated, with an unread count', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const body = pm.response.json();",
+                                    "  pm.expect(body.data).to.be.an('array');",
+                                    "  pm.expect(body.meta.limit).to.eql(5);",
+                                    "  pm.expect(body.meta.pages).to.eql(Math.ceil(body.meta.total / 5));",
+                                    "  pm.expect(body.meta.unread).to.be.a('number');",
+                                    "  body.data.forEach((n) => {",
+                                    "    pm.expect(n).to.have.all.keys('id', 'category', 'type', 'entityType', 'entityId', 'params', 'createdAt', 'readAt', 'read');",
+                                    "    pm.expect(['warranty', 'reminder', 'claim', 'repair', 'replacement', 'security']).to.include(n.category);",
+                                    "  });",
+                                    "  pm.expect(pm.response.text()).to.not.match(/user_id|event_key|audience_role/);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Notifications - unread count",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": "{{baseUrl}}/notifications/unread-count"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('unread count is a number', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  pm.expect(pm.response.json().data.unread).to.be.a('number');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Notifications - invalid filter",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": "{{baseUrl}}/notifications?filter=everything"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('an unknown filter is a validation error', function () {",
+                                    "  pm.response.to.have.status(422);",
+                                    "  pm.expect(pm.response.json().error.code).to.eql('VALIDATION_FAILED');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Notifications - mark a notice that is not yours",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/notifications/999999999/read",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('another person\\'s or a missing notice is not found', function () {",
+                                    "  pm.response.to.have.status(404);",
+                                    "  pm.expect(pm.response.json().error.code).to.eql('NOT_FOUND');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Notifications - mark all read without CSRF token",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/notifications/read-all",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('state-changing notification requests need the CSRF token', function () {",
+                                    "  pm.response.to.have.status(403);",
+                                    "  pm.expect(pm.response.json().error.code).to.eql('CSRF_TOKEN_REQUIRED');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Notifications - mark all read",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/notifications/read-all",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('mark all read leaves nothing unread', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const data = pm.response.json().data;",
+                                    "  pm.expect(data.unread).to.eql(0);",
+                                    "  pm.expect(data.updated).to.be.a('number');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Notification preferences - read",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": "{{baseUrl}}/me/notification-preferences"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('preferences list the customer categories and the locked security alerts', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const data = pm.response.json().data;",
+                                    "  pm.expect(['en', 'so']).to.include(data.language);",
+                                    "  const categories = data.categories.map((c) => c.category);",
+                                    "  ['warranty', 'reminder', 'claim', 'repair', 'replacement'].forEach((c) => pm.expect(categories).to.include(c));",
+                                    "  pm.expect(categories).to.not.include('security');",
+                                    "  pm.expect(categories).to.not.include('account');",
+                                    "  pm.expect(data.mandatory[0]).to.eql({ category: 'security', inApp: true, email: true, locked: true });",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Notification preferences - security alerts cannot be turned off",
+                    "request": {
+                        "method": "PUT",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/me/notification-preferences",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"preferences\":[{\"category\":\"security\",\"email\":false}]}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('turning off security alerts is refused', function () {",
+                                    "  pm.response.to.have.status(422);",
+                                    "  const body = pm.response.json();",
+                                    "  pm.expect(body.error.details.map((d) => d.code)).to.include('MANDATORY_NOTIFICATION');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Notification preferences - update",
+                    "request": {
+                        "method": "PUT",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/me/notification-preferences",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"language\":\"so\",\"preferences\":[{\"category\":\"reminder\",\"inApp\":true,\"email\":false}]}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('reminder emails off and Somali emails are saved', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const data = pm.response.json().data;",
+                                    "  pm.expect(data.language).to.eql('so');",
+                                    "  const reminder = data.categories.find((c) => c.category === 'reminder');",
+                                    "  pm.expect(reminder.email).to.eql(false);",
+                                    "  pm.expect(reminder.inApp).to.eql(true);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Notification preferences - restore defaults",
+                    "request": {
+                        "method": "PUT",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/me/notification-preferences",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"language\":\"en\",\"preferences\":[{\"category\":\"reminder\",\"inApp\":true,\"email\":true}]}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('preferences restored', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const data = pm.response.json().data;",
+                                    "  pm.expect(data.language).to.eql('en');",
+                                    "  pm.expect(data.categories.find((c) => c.category === 'reminder').email).to.eql(true);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Notifications - sign out",
+                    "request": {
+                        "method": "DELETE",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/auth/session",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('signed out', function () {",
+                                    "  pm.response.to.have.status(204);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Notifications - require a session",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": "{{baseUrl}}/notifications"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('notifications need a signed-in account', function () {",
+                                    "  pm.response.to.have.status(401);",
+                                    "  pm.expect(pm.response.json().error.code).to.eql('UNAUTHENTICATED');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "CSV export requires a session",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "text/csv"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/reports/warranties/export?category=active"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('exports need a signed-in manager or administrator', function () {",
                                     "  pm.response.to.have.status(401);",
                                     "  pm.expect(pm.response.json().error.code).to.eql('UNAUTHENTICATED');",
                                     "});"

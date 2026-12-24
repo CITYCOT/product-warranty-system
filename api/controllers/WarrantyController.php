@@ -6,6 +6,7 @@ require_once __DIR__ . '/../helpers/validation.php';
 require_once __DIR__ . '/../helpers/business_rules.php';
 require_once __DIR__ . '/../helpers/security.php';
 require_once __DIR__ . '/../middleware/roles.php';
+require_once __DIR__ . '/../helpers/workflow_notifications.php';
 
 final class WarrantyController
 {
@@ -78,6 +79,7 @@ final class WarrantyController
             ]);
             $id = (int) $this->pdo->lastInsertId();
             writeAudit($this->pdo, (int) $actor['id'], 'warranty.registered', 'warranty', $id);
+            notifyWarrantyRegistered($this->pdo, $id, (int) $actor['id']);
             return $id;
         });
 
@@ -314,6 +316,7 @@ final class WarrantyController
             $update = $this->pdo->prepare('UPDATE warranties SET revoked_at = UTC_TIMESTAMP() WHERE id = :id');
             $update->execute(['id' => $warrantyId]);
             writeAudit($this->pdo, (int) $actor['id'], 'warranty.revoked', 'warranty', $warrantyId);
+            notifyWarrantyRevoked($this->pdo, $warrantyId, (int) $actor['id']);
         });
         sendSuccess(200, ['id' => $warrantyId, 'status' => 'revoked']);
     }

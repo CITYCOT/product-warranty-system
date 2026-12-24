@@ -1,0 +1,77 @@
+# Dammaanad - example Apache HTTPS virtual host for XAMPP on Windows (Phase 5D).
+#
+# EXAMPLE ONLY. Nothing in the project reads this file. To use it, follow
+# docs/HTTPS_SETUP.md: back up your Apache configuration first, copy the parts
+# you need into C:\xampp\apache\conf\extra\httpd-vhosts.conf (or Include this
+# file from there), adjust every value marked CHANGE, test with
+#   C:\xampp\apache\bin\httpd.exe -t
+# and restart Apache from the XAMPP Control Panel.
+#
+# Certificates and private keys never go inside the project or the web root.
+# Keep them under C:\xampp\apache\conf\ssl.crt and ssl.key (or another folder
+# only administrators can read). Never commit them.
+#
+# Requirements already present in a default XAMPP 8.2 install (checked, not
+# changed): mod_ssl, mod_headers and mod_rewrite are loaded, and
+# conf\extra\httpd-ssl.conf already contains "Listen 443".
+
+# ---------------------------------------------------------------------------
+# HTTPS site for the phone / LAN address.
+# ---------------------------------------------------------------------------
+<VirtualHost *:443>
+    # CHANGE: the name or IP address the phone will use, e.g. 192.168.1.50 or
+    # dammaanad.local. It must be listed in the certificate's subjectAltName.
+    ServerName 192.168.1.50
+
+    DocumentRoot "C:/xampp/htdocs"
+    <Directory "C:/xampp/htdocs/lab3">
+        AllowOverride All
+        Require all granted
+    </Directory>
+
+    SSLEngine on
+    # CHANGE: your certificate and key (see docs/HTTPS_SETUP.md, step 2).
+    SSLCertificateFile "conf/ssl.crt/dammaanad-lan.crt"
+    SSLCertificateKeyFile "conf/ssl.key/dammaanad-lan.key"
+    SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1
+
+    # Dammaanad configuration for this site. PHP (mod_php) reads these with
+    # getenv(). APP_PUBLIC_URL is the trusted address used in QR links and
+    # password-reset emails: never derived from the request's Host header.
+    # CHANGE: same host as ServerName.
+    SetEnv APP_PUBLIC_URL "https://192.168.1.50/lab3"
+    # Cookies are Secure on this site regardless of how the request arrived.
+    SetEnv SESSION_COOKIE_SECURE "always"
+    # Leave HSTS off (0) while testing on a LAN with a private certificate. A
+    # public production site may set e.g. 31536000 once https works everywhere.
+    SetEnv HSTS_MAX_AGE "0"
+    # Only when a reverse proxy or load balancer sits in front of Apache: its
+    # address, so X-Forwarded-Proto/For are trusted from it and from nobody else.
+    # SetEnv TRUSTED_PROXIES "10.0.0.5"
+
+    # Production only (do not set on a development PC):
+    # SetEnv APP_ENV "production"
+    # SetEnv MAIL_TRANSPORT "smtp"
+    # ...plus the SMTP_* and DB_* variables, see docs/DEPLOYMENT.md.
+
+    ErrorLog "logs/dammaanad-ssl-error.log"
+    CustomLog "logs/dammaanad-ssl-access.log" combined
+</VirtualHost>
+
+# ---------------------------------------------------------------------------
+# OPTIONAL: send http://<LAN address>/ to https. Only for the LAN name above;
+# http://localhost/lab3 keeps working for development. Apache answers this
+# redirect itself, so the application never redirects and no loop can occur.
+# Enable only after the https site works.
+# ---------------------------------------------------------------------------
+# <VirtualHost *:80>
+#     ServerName 192.168.1.50
+#     Redirect permanent / https://192.168.1.50/
+# </VirtualHost>
+#
+# If you enable the block above, also make sure the default site still
+# answers for localhost (XAMPP's httpd-vhosts.conf normally has none; add):
+# <VirtualHost *:80>
+#     ServerName localhost
+#     DocumentRoot "C:/xampp/htdocs"
+# </VirtualHost>

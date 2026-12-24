@@ -6,6 +6,8 @@ require_once __DIR__ . '/../helpers/validation.php';
 require_once __DIR__ . '/../helpers/security.php';
 require_once __DIR__ . '/../middleware/auth.php';
 require_once __DIR__ . '/AuthController.php';
+require_once __DIR__ . '/../helpers/workflow_notifications.php';
+require_once __DIR__ . '/PasswordRecoveryController.php';
 
 /*
  * Self-service profile (finding B8).
@@ -77,6 +79,8 @@ final class ProfileController
             writeAudit($this->pdo, $userId, 'profile.updated', 'user', $userId);
             if ($emailChanges) {
                 writeAudit($this->pdo, $userId, 'profile.sign_in_email_changed', 'user', $userId);
+                notifyAccountEvent($this->pdo, 'sign_in_email_changed', $userId, $userId, true);
+                invalidateRecoveryTokens($this->pdo, $userId);
             }
         });
 
@@ -113,6 +117,8 @@ final class ProfileController
             $update = $this->pdo->prepare('UPDATE users SET password_hash = :hash' . $flag . ' WHERE id = :id');
             $update->execute(['hash' => $hash, 'id' => $userId]);
             writeAudit($this->pdo, $userId, 'auth.password_changed', 'user', $userId);
+            invalidateRecoveryTokens($this->pdo, $userId);
+            notifyPasswordChanged($this->pdo, $userId, 'profile', '', '');
             $find = $this->pdo->prepare('SELECT password_hash, role_id, is_active FROM users WHERE id = :id');
             $find->execute(['id' => $userId]);
             return $find->fetch();

@@ -23,6 +23,11 @@ function getPDO(): PDO
         PDO::ATTR_EMULATE_PREPARES => false,
         PDO::ATTR_STRINGIFY_FETCHES => false,
     ]);
+    // One clock (Phase 5B): the API stores every time in UTC (UTC_TIMESTAMP(),
+    // gmdate()). Make DEFAULT CURRENT_TIMESTAMP and NOW() use UTC as well, so
+    // a record's created_at is never hours after its own later events on a
+    // server whose local time zone is not UTC.
+    $pdo->exec("SET time_zone = '+00:00'");
 
     return $pdo;
 }

@@ -19,7 +19,7 @@ function statisticsRange(): array
 {
     $from = isset($_GET['from']) && $_GET['from'] !== '' ? validDate($_GET['from'], 'from') : null;
     $to = isset($_GET['to']) && $_GET['to'] !== '' ? validDate($_GET['to'], 'to') : null;
-    $today = new DateTimeImmutable(gmdate('Y-m-d'));
+    $today = new DateTimeImmutable(businessToday());
     $toDate = $to !== null ? new DateTimeImmutable($to) : $today;
     $fromDate = $from !== null ? new DateTimeImmutable($from) : $toDate->modify('first day of this month')->modify('-11 months');
     if ($fromDate > $toDate) {
@@ -35,6 +35,9 @@ function statisticsRange(): array
         'to' => $toDate->format('Y-m-d'),
         // Exclusive upper bound for DATETIME comparisons.
         'toExclusive' => $toDate->modify('+1 day')->format('Y-m-d'),
+        // Stored times are UTC: a business day starts at 00:00 in BUSINESS_TIMEZONE.
+        'fromUtc' => businessDayStartUtc($fromDate->format('Y-m-d')),
+        'toExclusiveUtc' => businessDayStartUtc($toDate->modify('+1 day')->format('Y-m-d')),
         'filtered' => $from !== null || $to !== null,
     ];
 }
@@ -57,8 +60,8 @@ function statisticsDateCondition(string $column, ?array $range, array &$params, 
     if ($range === null) {
         return '';
     }
-    $params[$prefix . '_from'] = $range['from'];
-    $params[$prefix . '_to'] = $range['toExclusive'];
+    $params[$prefix . '_from'] = $range['fromUtc'] ?? $range['from'];
+    $params[$prefix . '_to'] = $range['toExclusiveUtc'] ?? $range['toExclusive'];
     return ' AND ' . $column . ' >= :' . $prefix . '_from AND ' . $column . ' < :' . $prefix . '_to';
 }
 
@@ -119,7 +122,7 @@ function replacementStatusCounts(PDO $pdo, ?int $customerId = null, ?array $rang
 function expiringWarranties(PDO $pdo, int $days, ?int $customerId = null, int $limit = 0): array
 {
     $params = ['days' => $days];
-    $where = ' WHERE ' . warrantyActiveSql('w') . ' AND w.expires_on <= (UTC_DATE() + INTERVAL :days DAY)'
+    $where = ' WHERE ' . warrantyActiveSql('w') . ' AND w.expires_on <= (' . sqlBusinessToday() . ' + INTERVAL :days DAY)'
         . statisticsCustomerCondition($customerId, $params);
     $count = $pdo->prepare('SELECT COUNT(*) FROM warranties w' . $where);
     bindAll($count, $params);
@@ -155,14 +158,14 @@ function monthlyRegistrations(PDO $pdo, array $range, ?int $customerId = null): 
 {
     $series = $customerId === null
         ? [
-            'customers' => 'SELECT DATE_FORMAT(x.created_at, \'%Y-%m\') AS month, COUNT(*) AS total FROM customers x WHERE 1 = 1',
-            'productItems' => 'SELECT DATE_FORMAT(x.created_at, \'%Y-%m\') AS month, COUNT(*) AS total FROM product_items x WHERE 1 = 1',
-            'warranties' => 'SELECT DATE_FORMAT(x.created_at, \'%Y-%m\') AS month, COUNT(*) AS total FROM warranties x WHERE 1 = 1',
-            'claims' => 'SELECT DATE_FORMAT(x.created_at, \'%Y-%m\') AS month, COUNT(*) AS total FROM claims x WHERE 1 = 1',
+            'customers' => 'SELECT DATE_FORMAT(DATE_ADD(x.created_at, INTERVAL :tz_offset SECOND), \'%Y-%m\') AS month, COUNT(*) AS total FROM customers x WHERE 1 = 1',
+            'productItems' => 'SELECT DATE_FORMAT(DATE_ADD(x.created_at, INTERVAL :tz_offset SECOND), \'%Y-%m\') AS month, COUNT(*) AS total FROM product_items x WHERE 1 = 1',
+            'warranties' => 'SELECT DATE_FORMAT(DATE_ADD(x.created_at, INTERVAL :tz_offset SECOND), \'%Y-%m\') AS month, COUNT(*) AS total FROM warranties x WHERE 1 = 1',
+            'claims' => 'SELECT DATE_FORMAT(DATE_ADD(x.created_at, INTERVAL :tz_offset SECOND), \'%Y-%m\') AS month, COUNT(*) AS total FROM claims x WHERE 1 = 1',
         ]
         : [
-            'warranties' => 'SELECT DATE_FORMAT(x.created_at, \'%Y-%m\') AS month, COUNT(*) AS total FROM warranties x WHERE x.customer_id = :stat_customer_id',
-            'claims' => 'SELECT DATE_FORMAT(x.created_at, \'%Y-%m\') AS month, COUNT(*) AS total FROM claims x
+            'warranties' => 'SELECT DATE_FORMAT(DATE_ADD(x.created_at, INTERVAL :tz_offset SECOND), \'%Y-%m\') AS month, COUNT(*) AS total FROM warranties x WHERE x.customer_id = :stat_customer_id',
+            'claims' => 'SELECT DATE_FORMAT(DATE_ADD(x.created_at, INTERVAL :tz_offset SECOND), \'%Y-%m\') AS month, COUNT(*) AS total FROM claims x
                          JOIN warranties w ON w.id = x.warranty_id WHERE w.customer_id = :stat_customer_id',
         ];
     $months = [];
@@ -173,7 +176,9 @@ function monthlyRegistrations(PDO $pdo, array $range, ?int $customerId = null): 
         $cursor = $cursor->modify('+1 month');
     }
     foreach ($series as $name => $sql) {
-        $params = ['m_from' => $range['from'], 'm_to' => $range['toExclusive']];
+        // Months are business months: shift the UTC time by the zone's current
+        // offset (exact for zones without daylight saving, such as Africa/Mogadishu).
+        $params = ['m_from' => $range['fromUtc'], 'm_to' => $range['toExclusiveUtc'], 'tz_offset' => businessTimezone()->getOffset(appNowUtc())];
         if ($customerId !== null) {
             $params['stat_customer_id'] = $customerId;
         }

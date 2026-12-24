@@ -42,9 +42,9 @@ customers' records, so the response does not reveal that the record exists.
 | Repairs: list, view | Own (no internal notes) | All | All | All (read-only) |
 | Replacements: request | No | Yes | No | No |
 | Replacements: approve / reject | No | No | Yes | No |
-| Replacements: finalize an approved request (transfers coverage) | No | Yes | No | No |
+| Replacements: finalize an approved request (transfers coverage; refused while a repair on the claim is open) | No | Yes | No | No |
 | Replacements: list, view | Own (no staff identities) | All | All | All (read-only) |
-| Reports (`/reports/warranties`, `/reports/summary`) | No | No | Yes | Yes |
+| Reports (`/reports/warranties`, `/reports/summary`, `/reports/warranties/export`) | No | No | Yes | Yes |
 
 \* Changing the sign-in email or the password requires the current password
 (`currentPassword`). After five wrong current passwords in 15 minutes the
@@ -104,6 +104,27 @@ Accounts without a role cannot sign in at all (`403 ACCOUNT_ROLE_REQUIRED`).
   the password over in person.
 - Customer accounts must be linked to one customer record. A record already
   linked to another account is refused (`409 CUSTOMER_ALREADY_LINKED`).
+- Phase 4, enforced by the API (`PUT /users/{id}/role`, `PATCH /users/{id}`):
+  - Giving an unlinked account the customer role needs `customerId` in the same
+    request (`422 VALIDATION_FAILED`, field `customerId`, code
+    `CUSTOMER_LINK_REQUIRED`). The link and the role are saved together.
+  - An account already linked to a different customer record cannot be given
+    the customer role with another `customerId` (`409 CUSTOMER_LINK_CONFLICT`).
+  - A linked account cannot be moved to a non-customer role while the link
+    exists (`409 CUSTOMER_LINK_CONFLICT`); `customerId` with a non-customer role
+    is refused (`422`, code `NOT_APPLICABLE`).
+  - A customer-role account cannot be unlinked (`customerId: null`) while it
+    keeps the role (`422`, code `CUSTOMER_LINK_REQUIRED`).
+  - Existing data is not rewritten. A read-only check of `dammaanad_db` on
+    23 December 2026 found 0 customer-role accounts without a link and 0 linked
+    accounts with another role or none. The SQL for repeating the check is in
+    docs/API_TESTS.md ("Customer link review").
+- Phase 4, mandatory password change: while `passwordChangeRequired` is true
+  (after an administrator reset), the API refuses every request except
+  `GET /me`, `POST /me/password` and `DELETE /auth/session` with
+  `403 PASSWORD_CHANGE_REQUIRED`. CSRF is still checked first. The web app
+  sends the person to the password form; the restriction no longer depends on
+  the browser.
 - Password hashes are never returned by any endpoint.
 
 ## Business rules enforced with these permissions
@@ -141,3 +162,109 @@ Accounts without a role cannot sign in at all (`403 ACCOUNT_ROLE_REQUIRED`).
 | Staff | Reports | Loses: reports. Gains: operational dashboard |
 | Customer | Own warranties and claims | Adds: profile, password change, own repairs and replacements, personal dashboard, QR reissue |
 | Roleless account | Could sign in and was denied every endpoint | Sign-in refused |
+
+## Changes in Phase 4
+
+| Area | Before | Phase 4 |
+|---|---|---|
+| Temporary passwords | The web app kept the person on the profile page | The API refuses other requests with `403 PASSWORD_CHANGE_REQUIRED` until the password is changed |
+| Customer role | Role and link could be set separately, leaving a customer account with no record | Role and link are checked together on the server (`CUSTOMER_LINK_REQUIRED`, `CUSTOMER_LINK_CONFLICT`, `NOT_APPLICABLE`) |
+| Permissions matrix | — | Unchanged |
+
+## Changes in Phase 5C: password recovery and notifications
+
+The permissions matrix is unchanged. Phase 5C adds no capability; it only
+tells people about events they are already allowed to see.
+
+### Password recovery
+
+| Capability | Customer | Staff | Manager | Administrator |
+|---|---|---|---|---|
+| Request a reset link (`POST /auth/password-recovery`, public) | Yes | Yes | Yes | Yes |
+| Reset with the emailed link (`POST /auth/password-reset`, public) | Yes | Yes | Yes | Yes |
+
+- **Generic answer.** The request always returns the same answer, so it never
+  reveals whether an account exists.
+- **Accounts that cannot reset.** Inactive and roleless accounts receive no
+  link. Their reset is refused as an invalid link.
+- **After a reset:** every session of the account ends and the
+  temporary-password flag is cleared. The person must sign in again.
+- **Old links stop working.** An administrator's assisted reset, a sign-in
+  email change, or a password change from the profile invalidates every
+  outstanding link.
+
+### Who receives which notice
+
+Each notice goes only to people whose role can already open the record. Every
+notice is linked to a screen the recipient can use.
+
+| Event | Customer (own records) | Staff | Manager | Administrator |
+|---|---|---|---|---|
+| Warranty registered or revoked | Yes (in app; email by preference) | — | — | — |
+| Expiry reminder (30, 7, 1 days before and on the last day) | Yes (in app; email by preference) | — | — | — |
+| Claim submitted | When staff submit it for them | Yes | Yes | — |
+| Claim status changed (approved, rejected, in repair, resolved, closed) | Yes | — | — | — |
+| Claim approved (needs a repair or a replacement) | — | Yes | — | — |
+| Repair completed or cancelled | Yes | — | — | — |
+| Replacement requested (needs a decision) | — | — | Yes | — |
+| Replacement approved or rejected | Yes | The staff member who requested it (Phase 5D); every active staff member only if that person is no longer active staff. Marked "needs review" when no coverage was left at approval | — | — |
+| Replacement completed (new warranty) | Yes | — | — | — |
+| Account created, deactivated, reactivated, role changed or revoked, sign-in email changed, password reset or recovered | — | — | — | Yes (other administrators; never the person who did it) |
+| Email delivery failed permanently | — | — | — | Yes |
+| Security alert (own password changed, sign-in email changed, role changed) | Yes | Yes | Yes | Yes |
+
+Rules:
+
+- **No self-notification.** The person who caused an event is never notified
+  about it.
+- **Role notices follow the role.** Staff, manager and administrator notices
+  carry the role they were written for, and are listed only while the account
+  still has that role. After a role change, the old role's notices disappear.
+- **Privacy.** Staff and manager notices name the claim reference and the
+  product, never the customer's phone number or email address. Customer
+  notices concern only their own records.
+- **Ownership.** `GET /notifications`, `POST /notifications/{id}/read` and
+  `POST /notifications/read-all` act on the signed-in account's own notices
+  only. Another person's notice returns `404 NOT_FOUND`.
+- **Preferences.** People choose per category, under `GET` and
+  `PUT /me/notification-preferences`. Customers choose in-app and email.
+  Staff, managers and administrators choose in-app only; their notices are not
+  emailed.
+- **Security alerts** are mandatory in the app and by email. Turning them off
+  is refused with `422 MANDATORY_NOTIFICATION`. Choosing a channel a role does
+  not have is refused with `422 CHANNEL_NOT_AVAILABLE`.
+- **No assignment model.** Dammaanad has no assignment of claims to individual
+  staff members, so staff and manager notices go to everyone in that role. No
+  assignment relationship was invented for notifications. One exception since
+  Phase 5D: a replacement decision goes to the staff member who requested it
+  (recorded in `replacements.requested_by`); see "Changes in Phase 5D".
+
+## Changes in Phase 5D
+
+### CSV export
+
+`GET /reports/warranties/export` streams every row of a warranty report as
+CSV. It has the same roles as the report itself (manager and administrator):
+staff and customers get `403 FORBIDDEN`, and anyone without a session gets
+`401 UNAUTHENTICATED`. Each row holds the columns the on-screen report already
+shows (reference, customer name, product, serial number, IMEI, dates, status;
+claim reference and status for the claim-related report). It has no phone
+numbers, email addresses, QR codes or internal ids.
+
+### Replacement decision notices go to the requester
+
+Business decision, recorded here: a replacement request already records the
+staff member who made it (`replacements.requested_by`). That person is
+responsible for completing the replacement, so the "replacement approved or
+rejected" notice now goes to them alone, instead of to every staff member.
+
+- If the requester is no longer an active staff member (deactivated, or given
+  another role), the notice goes to every active staff member, so it is never
+  lost.
+- The manager who decided is never notified (no self-notification, as before).
+- Claim notices ("claim submitted", "claim approved") still go to every staff
+  member or manager. Claims record who submitted them, not who handles them,
+  and no assignment relationship was invented.
+
+No notice type was removed. Tests: `tests/phase5d_integration.php` ("Replacement
+decisions go to the staff member who asked").

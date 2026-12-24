@@ -30,9 +30,69 @@ define('QR_VERIFY_MAX_IP_FAILURES', max(5, (int) apiEnv('QR_VERIFY_MAX_IP_FAILUR
 define('QR_REISSUE_MAX_PER_WARRANTY_DAY', max(1, (int) apiEnv('QR_REISSUE_MAX_PER_WARRANTY_DAY', '3')));
 define('QR_REISSUE_MAX_PER_ACTOR_HOUR', max(1, (int) apiEnv('QR_REISSUE_MAX_PER_ACTOR_HOUR', '10')));
 
-$allowedOrigins = apiEnv('CORS_ALLOWED_ORIGINS', 'http://localhost,http://127.0.0.1');
+// HTTPS readiness (Phase 5D, see docs/HTTPS_SETUP.md). SESSION_COOKIE_SECURE:
+// auto (default: Secure on https requests, so http://localhost still works) or
+// always; production always sets it. TRUSTED_PROXIES: comma-separated IP
+// addresses of reverse proxies whose X-Forwarded-Proto / X-Forwarded-For are
+// believed (empty: forwarded headers are ignored).
+define('SESSION_COOKIE_SECURE', strtolower((string) apiEnv('SESSION_COOKIE_SECURE', 'auto')));
+define('TRUSTED_PROXIES', (string) apiEnv('TRUSTED_PROXIES', ''));
+
+// The web app is served from the API's own origin, so production needs no
+// cross-origin list unless one is set explicitly (Phase 5D).
+$allowedOrigins = apiEnv('CORS_ALLOWED_ORIGINS', APP_ENV === 'production' ? '' : 'http://localhost,http://127.0.0.1');
 define('CORS_ALLOWED_ORIGINS', array_values(array_filter(array_map('trim', explode(',', $allowedOrigins)))));
 
-date_default_timezone_set(apiEnv('APP_TIMEZONE', 'UTC'));
+/*
+ * Time (Phase 5C). Every stored time is UTC (PHP and the database session both
+ * use UTC). Business dates - "today", warranty status, expiry reminders,
+ * replacement coverage - are calendar dates in BUSINESS_TIMEZONE. Warranty
+ * dates (purchase, coverage start, expiry) are stored as plain dates and are
+ * never shifted. APP_TIMEZONE is no longer read: it used to change the PHP
+ * zone, which made stored times depend on server settings.
+ */
+define('BUSINESS_TIMEZONE', apiEnv('BUSINESS_TIMEZONE', 'Africa/Mogadishu'));
+
+// Self-service password recovery (Phase 5C).
+define('PASSWORD_RESET_TTL_MINUTES', min(120, max(5, (int) apiEnv('PASSWORD_RESET_TTL_MINUTES', '30'))));
+define('RECOVERY_WINDOW_MINUTES', max(5, (int) apiEnv('RECOVERY_WINDOW_MINUTES', '60')));
+define('RECOVERY_MAX_PER_ACCOUNT', max(1, (int) apiEnv('RECOVERY_MAX_PER_ACCOUNT', '3')));
+define('RECOVERY_MAX_PER_IP', max(3, (int) apiEnv('RECOVERY_MAX_PER_IP', '10')));
+define('RESET_MAX_IP_FAILURES', max(5, (int) apiEnv('RESET_MAX_IP_FAILURES', '20')));
+
+/*
+ * Email (Phase 5C). MAIL_TRANSPORT:
+ *   capture  - local development and tests: each message is written as an .eml
+ *              file (and an .html preview) to MAIL_CAPTURE_DIR, outside the web
+ *              root. Nothing leaves the computer. Refused in production.
+ *   smtp     - SMTP through PHPMailer (vendor/, installed by Composer), with TLS
+ *              certificate verification always on.
+ *   disabled - no email is sent; messages stay queued. Refused in production.
+ * Production has no default: an unset or non-SMTP transport is a configuration
+ * error, never a silent fallback to capture.
+ */
+define('MAIL_TRANSPORT', strtolower((string) apiEnv('MAIL_TRANSPORT', APP_ENV === 'production' ? '' : 'capture')));
+define('MAIL_CAPTURE_DIR', apiEnv('MAIL_CAPTURE_DIR', sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dammaanad-mail'));
+define('MAIL_FROM_ADDRESS', apiEnv('MAIL_FROM_ADDRESS', 'no-reply@dammaanad.example'));
+define('MAIL_FROM_NAME', apiEnv('MAIL_FROM_NAME', 'Dammaanad'));
+define('MAIL_MAX_ATTEMPTS', min(10, max(1, (int) apiEnv('MAIL_MAX_ATTEMPTS', '5'))));
+define('SMTP_HOST', apiEnv('SMTP_HOST', ''));
+define('SMTP_PORT', max(1, (int) apiEnv('SMTP_PORT', '587')));
+// starttls (port 587), smtps (implicit TLS, port 465) or none (local test servers only; refused in production).
+define('SMTP_ENCRYPTION', strtolower((string) apiEnv('SMTP_ENCRYPTION', 'starttls')));
+define('SMTP_USERNAME', apiEnv('SMTP_USERNAME', ''));
+define('SMTP_PASSWORD', apiEnv('SMTP_PASSWORD', ''));
+define('SMTP_TIMEOUT', min(60, max(5, (int) apiEnv('SMTP_TIMEOUT', '15'))));
+// Optional extra certificate authority file (for a private mail server). Peer
+// verification stays on; self-signed certificates are never accepted blindly.
+define('SMTP_CA_FILE', apiEnv('SMTP_CA_FILE', ''));
+
+// Notifications and reminders (Phase 5C).
+define('REMINDER_OFFSETS', apiEnv('REMINDER_OFFSETS', '30,7,1,0'));
+define('NOTIFICATION_RETENTION_DAYS', max(30, (int) apiEnv('NOTIFICATION_RETENTION_DAYS', '180')));
+define('OUTBOX_RETENTION_DAYS', max(7, (int) apiEnv('OUTBOX_RETENTION_DAYS', '90')));
+define('PASSWORD_RESET_RETENTION_DAYS', max(1, (int) apiEnv('PASSWORD_RESET_RETENTION_DAYS', '30')));
+
+date_default_timezone_set('UTC');
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');

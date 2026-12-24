@@ -103,8 +103,9 @@ final class DashboardController
             'replacementsAwaitingManager' => $count("SELECT COUNT(*) FROM replacements WHERE status = 'pending'"),
             'replacementsReadyToFinalize' => $count("SELECT COUNT(*) FROM replacements WHERE status = 'approved'"),
             'registeredByMe' => [
-                'warrantiesToday' => $count('SELECT COUNT(*) FROM warranties WHERE registered_by = :id AND created_at >= CURDATE()', ['id' => $userId]),
-                'warrantiesLast30Days' => $count('SELECT COUNT(*) FROM warranties WHERE registered_by = :id AND created_at >= (CURDATE() - INTERVAL 30 DAY)', ['id' => $userId]),
+                // created_at is UTC; "today" is the business day (BUSINESS_TIMEZONE).
+                'warrantiesToday' => $count('SELECT COUNT(*) FROM warranties WHERE registered_by = :id AND created_at >= :since', ['id' => $userId, 'since' => businessDayStartUtc(businessToday())]),
+                'warrantiesLast30Days' => $count('SELECT COUNT(*) FROM warranties WHERE registered_by = :id AND created_at >= :since', ['id' => $userId, 'since' => businessDayStartUtc(addCalendarDays(businessToday(), -30))]),
                 'claimsSubmitted' => $count('SELECT COUNT(*) FROM claims WHERE submitted_by = :id', ['id' => $userId]),
                 'repairsOpened' => $count('SELECT COUNT(*) FROM repairs WHERE created_by = :id', ['id' => $userId]),
             ],

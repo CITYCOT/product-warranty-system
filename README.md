@@ -200,7 +200,7 @@ and restarting Apache; do not put real passwords in source control.
 | `DB_NAME` | `dammaanad_db` |
 | `DB_USER` | `root` (local only) |
 | `DB_PASSWORD` | empty (local XAMPP default only) |
-| `APP_TIMEZONE` | `UTC` |
+| `BUSINESS_TIMEZONE` | `Africa/Mogadishu` (Phase 5C; replaces `APP_TIMEZONE`, which is no longer read). Stored times are always UTC |
 | `SESSION_IDLE_TIMEOUT` | `1800` seconds |
 | `SESSION_ABSOLUTE_TIMEOUT` | `28800` seconds |
 | `SESSION_NAME` | `DAMMAANADSESSID` |
@@ -279,6 +279,370 @@ least one on every request. `tests/postman_replay.php` runs it automatically
 against a disposable `test` database (112 passed, 1 skipped in a browser,
 0 failed on 2026-12-23). Re-import steps are in
 [API Tests](docs/API_TESTS.md#postman-import-and-safe-execution).
+
+## Lab 06 Phase 3 — web frontend workflows
+
+The web client at `http://localhost/lab3/web/` now covers every workflow for
+the four roles: customer and product records with unit lookup, a guided
+warranty registration wizard, warranty cards with local QR generation,
+scanning and reissue, the full claim → repair/replacement → transfer
+lifecycle, administrator user management, profile and password security,
+and reports with CSV export. English/Somali and light/dark themes are
+supported at widths from 360px to 1920px.
+
+Start: run Apache and MariaDB in XAMPP, open `http://localhost/lab3/web/`,
+and sign in with an account created by an administrator. Details, the role
+matrix, automated test results (653 browser end-to-end checks, 105 frontend
+unit tests) and known limitations are in [web/README.md](web/README.md) and
+[API Tests](docs/API_TESTS.md).
+
+## Lab 06 Phase 4 — UI/UX refinement and server-side account rules
+
+- **Product catalog:** names and images show correctly. Before, they appeared
+  as "[object HTMLSpanElement]".
+- **Navigation:**
+  - WORKSPACE links to the dashboard;
+  - collapsible sidebar;
+  - account menu;
+  - accessible phone drawer and bottom bar.
+- **Dashboards, charts, tables, claims and QR scanner:** refined. Real data
+  only.
+- **Server-side rules:**
+  - temporary passwords must be changed before anything else
+    (`403 PASSWORD_CHANGE_REQUIRED`);
+  - the customer role and the customer record link are checked together.
+- **Details:**
+  - [web/README.md](web/README.md) ("Phase 4 changes");
+  - [docs/API_DESIGN.md](docs/API_DESIGN.md) ("Phase 4 contract changes");
+  - [docs/ROLE_PERMISSIONS.md](docs/ROLE_PERMISSIONS.md);
+  - [docs/API_TESTS.md](docs/API_TESTS.md) ("Phase 4 verification").
+- **Testing:** all tests run only against the disposable `test` database.
+
+## Lab 06 Phase 5A — design audit and UI refinement
+
+- **Compared with Stitch:** screen-by-screen review against the Stitch
+  references.
+- **Charts:** fixed text size on wide screens.
+- **Phone tables:** labelled rows.
+- **Registration wizard:** a live summary.
+- **Repairs and replacements:**
+  - totals by status;
+  - progress lines;
+  - "Next step" boxes;
+  - side-by-side units.
+- **Reports:** quick periods.
+- **Printing:** clean A4 print, correct English plurals.
+- **Details:** [web/README.md](web/README.md) ("Phase 5A changes") and
+  [docs/API_TESTS.md](docs/API_TESTS.md) ("Phase 5A verification").
+
+## Lab 06 Phase 5B — business rules, data integrity and final QA
+
+- **Business rule:** a replacement cannot be finalized while a repair on the
+  same claim is open.
+  - The API returns 409 `OPEN_REPAIR_EXISTS` and names the repair.
+  - Staff see the blocked state, with a link to the repair.
+  - Repairs are never closed automatically.
+- **One clock:** every stored time is now UTC, and the web app shows it in
+  local time. Before this, creation times followed the server's local zone, so
+  on a UTC+3 machine a record's own events appeared 3 hours before it was
+  created.
+- **Data integrity:**
+  - [database/integrity_audit.sql](database/integrity_audit.sql) is a
+    read-only audit with 25 checks.
+  - The shipped seed has 27 findings, explained in
+    [docs/DATA_INTEGRITY.md](docs/DATA_INTEGRITY.md).
+  - The disposable test copy is corrected; `seed.sql` is unchanged and awaits
+    the owner's decision.
+- **Printing:** true A4 (210 × 297 mm), verified from the PDF files in Edge and
+  Firefox. The warranty card fits one page; reports print every matching row,
+  with headings on each page.
+- **Accessibility:**
+  - a skip link;
+  - server validation errors are tied to their fields;
+  - dialogs return focus to the control that opened them;
+  - AA contrast for the badges that fell short;
+  - 24 px touch targets.
+- **Firefox:** every suite now also runs in Firefox 162 (Microsoft Store
+  install) over WebDriver BiDi.
+- **Details:** [web/README.md](web/README.md) ("Phase 5B changes") and
+  [docs/API_TESTS.md](docs/API_TESTS.md) ("Phase 5B verification").
+
+## Lab 06 Phase 5C — account recovery, email, notifications and data integrity
+
+What changed:
+
+- **Forgot password.** A "Forgot password?" link sits under the password field
+  on the sign-in page. The reset email carries a single-use link that expires
+  after 30 minutes.
+  - The answer is the same whether or not the address has an account.
+  - Requests are rate-limited per account and per IP address.
+  - The link is built from `APP_PUBLIC_URL`, never from the request's Host
+    header. The token travels in the URL fragment and the page removes it at
+    once. Only its SHA-256 hash is stored.
+  - After a reset, every session of the account ends, a temporary-password flag
+    is cleared, and a security notice and email are sent. The person is not
+    signed in automatically.
+- **Email.**
+  - Local development writes each message to a private capture folder outside
+    the project (`MAIL_TRANSPORT=capture`).
+  - Real delivery uses SMTP through PHPMailer with verified TLS
+    (`MAIL_TRANSPORT=smtp`).
+  - Production refuses to start recovery without SMTP over TLS and an https
+    `APP_PUBLIC_URL`; it never falls back to capture.
+  - There are 8 templates, each in English and Somali and in HTML and plain
+    text.
+- **Notifications.**
+  - A bell in the header shows an unread badge, a dropdown of the newest six
+    notices and full keyboard support.
+  - A notification centre (`?page=module&module=notifications`) has All/Unread
+    filters, paging, mark read and mark all read.
+  - Read state is stored in the database.
+  - Each role receives only notices its existing permissions already allow
+    (see [docs/ROLE_PERMISSIONS.md](docs/ROLE_PERMISSIONS.md)).
+- **Preferences.** Each user chooses in-app and email notices per category
+  under **Settings**, plus an email language. Security alerts are mandatory and
+  shown locked.
+- **Expiry reminders.** Customers are reminded 30, 7 and 1 day before a
+  warranty ends, and on its last day, using the business date in
+  `BUSINESS_TIMEZONE`. Each reminder is sent once. Reminders are created by a
+  command-line job, not by page visits.
+- **Data integrity.**
+  - **Business time zone:** `Africa/Mogadishu` by default; stored times are
+    still UTC.
+  - **Replacement coverage:** the remaining coverage is recorded when a
+    manager approves a replacement, and the new unit receives that coverage
+    from its issue day. A delay before issue no longer costs coverage, and an
+    already-expired warranty is never created.
+  - **IMEI:** 15 digits with a valid Luhn check digit, checked by both the API
+    and the forms. Existing records are not changed.
+  - **Seed:** the seed now contains its reviewed corrections.
+  - **Read-only audit:** grew from 25 to 28 checks.
+  - Details: [docs/DATA_INTEGRITY.md](docs/DATA_INTEGRITY.md).
+- **Migrations** 004–006 are additive and listed in
+  [database/migrations/README.md](database/migrations/README.md).
+
+### Email configuration
+
+Set these as environment variables of the Apache process (or of the scheduled
+task), never in source control. A Gmail or other personal mailbox password is
+not needed for development: the capture transport sends nothing.
+
+| Variable | Default / purpose |
+|---|---|
+| `APP_PUBLIC_URL` | `http://localhost/lab3`. Trusted base of links in emails; must be `https://…` in production |
+| `BUSINESS_TIMEZONE` | `Africa/Mogadishu`. Business dates (today, reminders, coverage); an invalid zone stops the API with 500 `CONFIGURATION_ERROR` |
+| `MAIL_TRANSPORT` | `capture` outside production, required `smtp` in production; `disabled` turns email off (development only) |
+| `MAIL_CAPTURE_DIR` | `%TEMP%\dammaanad-mail`. Must be outside the project and the web root; refused otherwise |
+| `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | `no-reply@dammaanad.example`, `Dammaanad` |
+| `SMTP_HOST`, `SMTP_PORT` | none, `587` |
+| `SMTP_ENCRYPTION` | `starttls` (or `smtps`; `none` only outside production) |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | Provider credentials (never logged or stored in the outbox) |
+| `SMTP_CA_FILE` | Optional CA bundle; the certificate and host name are always verified |
+| `SMTP_TIMEOUT`, `MAIL_MAX_ATTEMPTS` | `15` seconds, `5` attempts with growing back-off |
+| `PASSWORD_RESET_TTL_MINUTES` | `30` (5–120) |
+| `RECOVERY_MAX_PER_ACCOUNT`, `RECOVERY_MAX_PER_IP`, `RECOVERY_WINDOW_MINUTES` | `3`, `10`, `60` |
+| `RESET_MAX_IP_FAILURES` | `20` invalid reset attempts per IP within `LOGIN_THROTTLE_WINDOW_MINUTES` (15) |
+| `REMINDER_OFFSETS` | `30,7,1,0` days before expiry |
+| `NOTIFICATION_POLL_SECONDS` | `60` (15–3600). How often an open page refreshes the bell's unread count; `0` refreshes only on page load, when the tab becomes visible and when the bell is opened (used by the headless browser tests) |
+| `NOTIFICATION_RETENTION_DAYS`, `OUTBOX_RETENTION_DAYS`, `PASSWORD_RESET_RETENTION_DAYS` | `180`, `90`, `30` |
+
+SMTP needs the PHPMailer dependency: run `composer install` in the project
+folder (it creates the git-ignored `vendor/`). Capture mode does not need it.
+Each captured message is an `.eml` file, which Outlook or Thunderbird opens,
+plus an `.html` preview. Because the folder can contain reset links, never
+place it inside the web root.
+
+To preview every template without sending anything:
+`C:\xampp\php\php.exe cli\mail_preview.php C:\Temp\dammaanad-previews`. This
+writes 16 files with synthetic values and a dummy link.
+
+### Reminders and email processing
+
+`cli/notifications.php` creates the expiry reminders and delivers queued
+emails. It runs only from the command line: `cli/.htaccess` denies web access,
+and the scripts answer 404 to any web request.
+
+```text
+C:\xampp\php\php.exe cli\notifications.php status
+C:\xampp\php\php.exe cli\notifications.php reminders --dry-run
+C:\xampp\php\php.exe cli\notifications.php run            (reminders, then outbox)
+C:\xampp\php\php.exe cli\notifications.php reminders --test-date=2027-01-23 --dry-run
+C:\xampp\php\php.exe cli\maintenance.php --dry-run        (retention clean-up)
+```
+
+- `--dry-run` writes and sends nothing.
+- `--test-date` is refused unless `APP_ENV` is `local` or `test`.
+- Exit codes: 0 success, 1 error, 2 usage, 3 another run in progress.
+- The commands use the same `DB_*` variables as the API, so set them for the
+  database you mean. The default is `dammaanad_db`, which first needs
+  migrations 004–006.
+
+Scheduling is a manual step. Nothing registers a task automatically. An
+example for Windows Task Scheduler, to review before running in an
+administrator prompt:
+
+```text
+schtasks /Create /TN "Dammaanad notifications" /SC MINUTE /MO 15 ^
+  /TR "\"C:\xampp\php\php.exe\" \"C:\xampp\htdocs\lab3\cli\notifications.php\" run" /RU SYSTEM
+schtasks /Create /TN "Dammaanad maintenance" /SC DAILY /ST 03:30 ^
+  /TR "\"C:\xampp\php\php.exe\" \"C:\xampp\htdocs\lab3\cli\maintenance.php\"" /RU SYSTEM
+```
+
+The task needs the same environment variables as Apache: set them
+system-wide, or wrap the command in a `.cmd` file kept outside the web root.
+Running `run` several times a day is safe, because each reminder and each email
+is recorded once.
+
+### Upgrading an existing database
+
+1. Back up the database.
+2. Run migrations 004, 005 and 006 in order
+   ([database/migrations/README.md](database/migrations/README.md)).
+3. Run `composer install` if SMTP will be used.
+4. Set the email variables and restart Apache.
+5. Run `cli\notifications.php status` to confirm the configuration.
+6. Schedule the commands.
+
+Rollback: restore the backup, or use the commented rollback section of each
+migration. Without a migration, only its feature answers 503
+`MIGRATION_REQUIRED`; sign-in and the warranty workflows keep working.
+
+### Production requirements (not configured in this phase)
+
+- HTTPS with an `https://` `APP_PUBLIC_URL`.
+- An SMTP provider account with SPF, DKIM and DMARC set up for the sender
+  domain.
+- `APP_ENV=production`.
+- A scheduled task for the notification and maintenance commands.
+- A monitored administrator mailbox for `system.email_failed` alerts.
+
+None of these was set up, and no external email was sent during this phase.
+
+Details: [web/README.md](web/README.md) ("Phase 5C changes"),
+[docs/API_DESIGN.md](docs/API_DESIGN.md), [docs/API_TESTS.md](docs/API_TESTS.md)
+("Phase 5C verification").
+
+## Lab 06 Phase 5D — HTTPS readiness, QR verification, CSV export and final refinement
+
+What changed:
+
+- **HTTPS readiness.** These are prepared and tested locally; HTTPS itself
+  was not deployed.
+  - QR links and reset links come only from `APP_PUBLIC_URL`.
+  - The session cookie is `Secure` on https (`SESSION_COOKIE_SECURE=auto`,
+    or `always`), and always `HttpOnly` and `SameSite=Strict`.
+  - `X-Forwarded-Proto` and `X-Forwarded-For` are believed only from
+    `TRUSTED_PROXIES`. Before, `X-Forwarded-Proto` was trusted from anyone.
+  - Production refuses to run with an http public address, http CORS origins
+    or invalid settings (500 `CONFIGURATION_ERROR`).
+  - Security headers on the API and the web pages; optional HSTS
+    (`HSTS_MAX_AGE`).
+  - `php cli/check_config.php [--db]` checks a configuration and prints no
+    secrets.
+  - The Windows/XAMPP guide for testing on a phone (certificates, Apache
+    virtual host, Android and iPhone trust, camera permissions, rollback) is
+    [docs/HTTPS_SETUP.md](docs/HTTPS_SETUP.md), with an example virtual host
+    in [deploy/apache/](deploy/apache/dammaanad-ssl.conf.example). Nothing in
+    it was executed.
+- **QR verification.**
+  - Results explain what each status means. An expired code shows the end
+    date; a transferred code says the coverage moved to the replacement
+    product, with no empty date row.
+  - An unknown code mentions that a newer code may have replaced it.
+  - The camera card explains the permission and privacy before the browser
+    asks, shows a "preparing the scanner" step, waits 30 s for an answer, and
+    on an http page offers the https address when one is configured (no
+    automatic redirect).
+  - A public verification link removes the code from the address bar once
+    read.
+  - Physical phones were **not** tested: see
+    [docs/QR_PHYSICAL_TESTING.md](docs/QR_PHYSICAL_TESTING.md).
+- **CSV export.** "Download all matching rows" now streams every matching row
+  from the server (`GET /reports/warranties/export`). The 5,000-row limit is
+  gone.
+  - The download has progress, a Cancel button, a meaningful file name,
+    Somali headings, formula-injection protection and a UTF-8 byte-order
+    mark.
+  - Memory stays flat. Measured from 0 to 50,000 synthetic rows:
+    [docs/CSV_EXPORT.md](docs/CSV_EXPORT.md).
+- **Somali.** Six confirmed corrections were applied across the screens and
+  emails. Phrases still needing a native speaker's review are listed in
+  [docs/SOMALI_REVIEW.md](docs/SOMALI_REVIEW.md).
+- **Notifications.**
+  - The centre groups notices by day (Today, Yesterday, Earlier this week,
+    Older) and shows the time with the relative age.
+  - Older notices show the local date, which fixes a UTC off-by-one.
+  - A replacement decision now goes to the staff member who requested it, not
+    to every staff member. If that person is no longer active staff, it goes
+    to all staff. See [docs/ROLE_PERMISSIONS.md](docs/ROLE_PERMISSIONS.md).
+- **Emails.** All 8 templates (English and Somali, HTML and text) have:
+  - a hidden preheader;
+  - Outlook-safe width and button;
+  - a mobile layout;
+  - aligned header text;
+  - a support line.
+- **Password recovery.** The reset success screen has one "Go to sign in"
+  button; the duplicate "Back to sign in" link is hidden.
+- **Fixes found during the review:**
+  - The report and CSV were missing purchase date and category.
+  - Claim-related report pages could repeat or skip rows.
+  - The export grew quadratically (about 25 s at 50,000 rows; about 1.4 s now).
+  - The charts' screen-reader tables made the reports page scroll sideways.
+  - The QR result title was misaligned.
+  - The web app could not recognise the server's "incomplete export" marker.
+  - Audit-log IP addresses ignored trusted proxies.
+
+New documents:
+
+- [docs/HTTPS_SETUP.md](docs/HTTPS_SETUP.md)
+- [docs/QR_PHYSICAL_TESTING.md](docs/QR_PHYSICAL_TESTING.md)
+- [docs/CSV_EXPORT.md](docs/CSV_EXPORT.md)
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): prerequisites, configuration,
+  email, scheduling, migrations, backup and rollback, deployment order
+- [docs/MANUAL_VERIFICATION.md](docs/MANUAL_VERIFICATION.md)
+- [docs/SOMALI_REVIEW.md](docs/SOMALI_REVIEW.md)
+
+Phase 5D adds no database migration.
+
+New configuration (all optional for local development):
+
+| Variable | Default / purpose |
+|---|---|
+| `SESSION_COOKIE_SECURE` | `auto` (Secure on https, always in production) or `always` |
+| `TRUSTED_PROXIES` | empty. Comma-separated proxy IPs allowed to set `X-Forwarded-Proto` / `X-Forwarded-For` |
+| `HSTS_MAX_AGE` | `0` (off). Seconds; sent only on https pages |
+| `CORS_ALLOWED_ORIGINS` | unchanged locally; now **empty by default in production** (the web app is same-origin) |
+
+### Results (final run, 24 December 2026)
+
+Every suite ran sequentially on the final code against the disposable `test`
+database:
+
+| Check | Result |
+|---|---|
+| `php -l` (59 PHP files outside `app/`, `stitch-reference/`, vendor) | 0 errors |
+| `tests/run.php` | 115 passed, 0 failed |
+| `tests/api_integration.php` (includes `tests/phase5d_integration.php`) | 477 passed, 0 failed (414 before Phase 5D) |
+| `tests/postman_replay.php` | 133 requests, 137 tests: 136 passed, 1 skipped (HttpOnly cookie not readable in a browser), 0 failed |
+| `tests/data_audit.php` | 11 passed, 0 failed |
+| `tests/frontend.html` | 257 passed in Edge, 257 in Firefox (233 before) |
+| `tests/print_check.php` | Edge 28 passed, Firefox 21 passed |
+| `tests/keyboard_check.php` | 92 passed |
+| `tests/e2e_replay.php` | 1145 passed, 0 failed, 0 integrity findings, in each of: Edge, Firefox, Edge reverse order, Firefox shuffled order (1114 before) |
+| `tests/export_performance.php` | Every size from 0 to 50,000 rows complete and in order; 50,000 rows in about 1.4 s with 4 MB peak memory; interrupted download handled |
+
+Details: [web/README.md](web/README.md) ("Phase 5D changes"),
+[docs/API_TESTS.md](docs/API_TESTS.md) ("Phase 5D verification").
+
+Not done in this phase:
+
+- HTTPS deployment, certificate installation, firewall changes;
+- physical phone tests and screen-reader tests;
+- real email delivery;
+- Chrome and Safari;
+- a native-speaker Somali review.
+
+The manual steps are in [docs/MANUAL_VERIFICATION.md](docs/MANUAL_VERIFICATION.md).
 
 ## Lab 05 testing report — human-reported, 2026-12-22
 

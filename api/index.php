@@ -7,8 +7,13 @@ require_once __DIR__ . '/helpers/response.php';
 require_once __DIR__ . '/helpers/validation.php';
 require_once __DIR__ . '/helpers/schema.php';
 require_once __DIR__ . '/helpers/security.php';
+require_once __DIR__ . '/helpers/deployment.php';
 require_once __DIR__ . '/helpers/business_rules.php';
 require_once __DIR__ . '/helpers/statistics.php';
+require_once __DIR__ . '/helpers/clock.php';
+require_once __DIR__ . '/helpers/mailer.php';
+require_once __DIR__ . '/helpers/email_templates.php';
+require_once __DIR__ . '/helpers/notifications.php';
 require_once __DIR__ . '/middleware/auth.php';
 require_once __DIR__ . '/middleware/roles.php';
 require_once __DIR__ . '/controllers/AuthController.php';
@@ -23,6 +28,8 @@ require_once __DIR__ . '/controllers/RepairController.php';
 require_once __DIR__ . '/controllers/ReplacementController.php';
 require_once __DIR__ . '/controllers/ReportController.php';
 require_once __DIR__ . '/controllers/DashboardController.php';
+require_once __DIR__ . '/controllers/PasswordRecoveryController.php';
+require_once __DIR__ . '/controllers/NotificationController.php';
 
 function applyCors(): void
 {
@@ -66,6 +73,12 @@ function allowedMethods(string $path): ?array
     $routes = [
         '#^/health$#' => ['GET'],
         '#^/auth/session$#' => ['POST', 'DELETE'],
+        '#^/auth/password-recovery$#' => ['POST'],
+        '#^/auth/password-reset(?:/verify)?$#' => ['POST'],
+        '#^/notifications$#' => ['GET'],
+        '#^/notifications/unread-count$#' => ['GET'],
+        '#^/notifications/(?:\d+/read|read-all)$#' => ['POST'],
+        '#^/me/notification-preferences$#' => ['GET', 'PUT'],
         '#^/verification/qr$#' => ['POST'],
         '#^/me$#' => ['GET', 'PATCH'],
         '#^/me/password$#' => ['POST'],
@@ -90,6 +103,7 @@ function allowedMethods(string $path): ?array
         '#^/replacements(?:/\d+)?$#' => ['GET'],
         '#^/replacements/\d+/(?:decision|finalize)$#' => ['POST'],
         '#^/reports/(?:warranties|summary)$#' => ['GET'],
+        '#^/reports/warranties/export$#' => ['GET'],
         '#^/dashboard$#' => ['GET'],
     ];
     foreach ($routes as $pattern => $methods) {
@@ -119,11 +133,22 @@ function routeRequest(PDO $pdo, string $method, string $path): void
     if ($path === '/verification/qr' && $method === 'POST') {
         (new WarrantyController($pdo))->verifyQr();
     }
+    // Account recovery is public: the person cannot sign in.
+    if ($path === '/auth/password-recovery' && $method === 'POST') {
+        (new PasswordRecoveryController($pdo))->request();
+    }
+    if ($path === '/auth/password-reset/verify' && $method === 'POST') {
+        (new PasswordRecoveryController($pdo))->verify();
+    }
+    if ($path === '/auth/password-reset' && $method === 'POST') {
+        (new PasswordRecoveryController($pdo))->reset();
+    }
 
     $user = requireAuth($pdo);
     if (in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
         requireCsrfToken();
     }
+    enforcePasswordChange($user, $method, $path);
 
     if ($path === '/auth/session' && $method === 'DELETE') {
         $auth->deleteSession();
@@ -136,6 +161,26 @@ function routeRequest(PDO $pdo, string $method, string $path): void
     }
     if ($path === '/me/password' && $method === 'POST') {
         (new ProfileController($pdo))->changePassword();
+    }
+    if ($path === '/me/notification-preferences') {
+        if ($method === 'GET') {
+            (new NotificationController($pdo))->preferences();
+        }
+        if ($method === 'PUT') {
+            (new NotificationController($pdo))->updatePreferences();
+        }
+    }
+    if ($path === '/notifications' && $method === 'GET') {
+        (new NotificationController($pdo))->index();
+    }
+    if ($path === '/notifications/unread-count' && $method === 'GET') {
+        (new NotificationController($pdo))->unreadCount();
+    }
+    if ($path === '/notifications/read-all' && $method === 'POST') {
+        (new NotificationController($pdo))->markAllRead();
+    }
+    if (preg_match('#^/notifications/(\d+)/read$#', $path, $matches) && $method === 'POST') {
+        (new NotificationController($pdo))->markRead((int) $matches[1]);
     }
     if ($path === '/users') {
         $controller = new UserController($pdo);
@@ -290,6 +335,9 @@ function routeRequest(PDO $pdo, string $method, string $path): void
     if ($path === '/reports/warranties' && $method === 'GET') {
         (new ReportController($pdo))->warranties();
     }
+    if ($path === '/reports/warranties/export' && $method === 'GET') {
+        (new ReportController($pdo))->exportWarranties();
+    }
     if ($path === '/reports/summary' && $method === 'GET') {
         (new ReportController($pdo))->summary();
     }
@@ -306,6 +354,10 @@ function routeRequest(PDO $pdo, string $method, string $path): void
 }
 
 applyCors();
+// Phase 5D: baseline security headers on every API answer (JSON and CSV).
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: no-referrer');
+header('X-Frame-Options: DENY');
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 if ($method === 'OPTIONS') {
     http_response_code(204);
@@ -315,6 +367,23 @@ if ($method === 'OPTIONS') {
 $requestId = requestId();
 if (!in_array(WARRANTY_DATE_BOUNDARY, ['inclusive', 'exclusive'], true)) {
     error_log('[Dammaanad API ' . $requestId . '] Invalid WARRANTY_DATE_BOUNDARY configuration.');
+    sendApiError(
+        new ApiException(500, 'CONFIGURATION_ERROR', 'The API is not configured correctly.'),
+        $requestId
+    );
+}
+if (!businessTimezoneValid()) {
+    error_log('[Dammaanad API ' . $requestId . '] Invalid BUSINESS_TIMEZONE configuration.');
+    sendApiError(
+        new ApiException(500, 'CONFIGURATION_ERROR', 'The API is not configured correctly.'),
+        $requestId
+    );
+}
+$configurationErrors = deploymentConfigurationErrors();
+if ($configurationErrors !== []) {
+    // Phase 5D: an unsafe deployment (for example production over http) stops
+    // here instead of issuing insecure cookies or QR links. Details go to the log only.
+    error_log('[Dammaanad API ' . $requestId . '] Configuration: ' . implode(' ', $configurationErrors));
     sendApiError(
         new ApiException(500, 'CONFIGURATION_ERROR', 'The API is not configured correctly.'),
         $requestId

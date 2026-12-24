@@ -89,7 +89,8 @@ check('contained range overlaps', coverageRangesOverlap('2026-01-01', '2026-12-3
 [$placeholders, $params] = sqlPlaceholders('s_', ['a', 'b']);
 check('placeholders generated', $placeholders === ':s_0, :s_1' && $params === ['s_0' => 'a', 's_1' => 'b']);
 
-$today = new DateTimeImmutable('today');
+// Phase 5C: "today" is the business date (BUSINESS_TIMEZONE, default Africa/Mogadishu).
+$today = new DateTimeImmutable(businessToday());
 check('expiry today is active (inclusive)', warrantyStatus($today->format('Y-m-d'), null) === 'active');
 check('expiry yesterday is expired', warrantyStatus($today->modify('-1 day')->format('Y-m-d'), null) === 'expired');
 check('revoked wins over dates', warrantyStatus($today->modify('+30 days')->format('Y-m-d'), '2026-01-01 00:00:00') === 'revoked');
@@ -121,16 +122,87 @@ check('claim transition matrix (36 combinations)', $matrixOk);
 check('unknown claim status has no transitions', !claimTransitionAllowed('unknown', 'closed'));
 check('unfinished replacement statuses', unfinishedReplacementStatuses() === ['pending', 'approved']);
 
-check('transfer keeps original expiry; coverage starts on transfer date', transferredCoverage('2027-06-30', '2026-12-23') === ['2026-12-23', 190]);
-check('transfer on the expiry date keeps one day', transferredCoverage('2026-12-23', '2026-12-23') === ['2026-12-23', 1]);
-check('transfer after expiry starts on the expiry date', transferredCoverage('2026-01-01', '2026-12-23') === ['2026-01-01', 1]);
-$coverageConsistent = true;
+// Phase 5C: replacement coverage is the coverage left on the approval day,
+// counted from the day the new unit is issued (inclusive dates).
+check('coverage days remaining counts the expiry day (inclusive)', coverageDaysRemaining('2026-12-23', '2026-12-23') === 1 && coverageDaysRemaining('2026-12-23', '2027-06-30') === 190);
+check('coverage days remaining is 0 after expiry', coverageDaysRemaining('2026-12-24', '2026-12-23') === 0);
+check('coverage expiry: start + days - 1', coverageExpiry('2026-12-23', 190) === '2027-06-30' && coverageExpiry('2028-02-28', 2) === '2028-02-29');
+$same = replacementCoverage('2026-12-23', 190, '2027-06-30', '2026-12-23');
+check('completed on the approval day keeps the original expiry', $same['expiresOn'] === '2027-06-30' && $same['durationDays'] === 190 && $same['extensionDays'] === 0 && $same['basis'] === 'approval_snapshot');
+$delayed = replacementCoverage('2026-12-23', 190, '2027-06-30', '2027-01-02');
+check('completed 10 days later keeps the 190 days left (10-day extension)', $delayed['expiresOn'] === '2027-07-10' && $delayed['durationDays'] === 190 && $delayed['extensionDays'] === 10 && $delayed['coverageStart'] === '2027-01-02');
+$lastDay = replacementCoverage('2026-12-23', 1, '2026-12-23', '2027-01-05');
+check('approved on the last day, issued later: one day of coverage, never already expired', $lastDay['expiresOn'] === '2027-01-05' && $lastDay['durationDays'] === 1);
+expectCode('no coverage left at approval needs review', 'COVERAGE_REVIEW_REQUIRED', fn () => replacementCoverage('2026-12-24', 0, '2026-12-23', '2026-12-24'));
+$early = replacementCoverage('2026-12-23', 190, '2027-06-30', '2026-12-20');
+check('issued before the approval day (clock change) never shortens coverage', $early['expiresOn'] === '2027-06-30');
+$legacy = replacementCoverage(null, null, '2027-06-30', '2026-12-23');
+check('approval without snapshot, original active: original expiry', $legacy['expiresOn'] === '2027-06-30' && $legacy['basis'] === 'issue_date' && $legacy['durationDays'] === 190);
+expectCode('approval without snapshot, original expired: needs review', 'COVERAGE_REVIEW_REQUIRED', fn () => replacementCoverage(null, null, '2026-12-22', '2026-12-23'));
+$leapConsistent = true;
 foreach (['2026-12-24', '2027-02-28', '2028-02-29', '2029-12-31'] as $expiry) {
-    [$start, $duration] = transferredCoverage($expiry, '2026-12-23');
-    $computed = (new DateTimeImmutable($start))->modify('+' . ($duration - 1) . ' days')->format('Y-m-d');
-    $coverageConsistent = $coverageConsistent && $computed === $expiry;
+    $result = replacementCoverage('2026-12-23', coverageDaysRemaining('2026-12-23', $expiry), $expiry, '2026-12-23');
+    $computed = (new DateTimeImmutable($result['coverageStart']))->modify('+' . ($result['durationDays'] - 1) . ' days')->format('Y-m-d');
+    $leapConsistent = $leapConsistent && $computed === $expiry && $result['expiresOn'] === $expiry;
 }
-check('transferred start + duration - 1 equals expiry (inclusive rule)', $coverageConsistent);
+check('replacement start + duration - 1 equals expiry across leap years (inclusive rule)', $leapConsistent);
+
+// Phase 5C: IMEI check digit (Luhn).
+check('valid IMEI check digits accepted', imeiChecksumValid('490154203237518') && imeiChecksumValid('356789012340004') && imeiChecksumValid('012345678901237'));
+check('wrong IMEI check digits refused', !imeiChecksumValid('490154203237517') && !imeiChecksumValid('356789012340001'));
+check('IMEI must be exactly 15 digits', !imeiChecksumValid('49015420323751') && !imeiChecksumValid('4901542032375180') && !imeiChecksumValid('49015420323751X'));
+expectCode('IMEI with a wrong check digit is a validation error', 'VALIDATION_FAILED', fn () => assertValidImei('490154203237517'));
+expectCode('valid IMEI passes', null, fn () => assertValidImei('490154203237518'));
+
+// Phase 5C: business clock (Africa/Mogadishu, UTC+3, no daylight saving).
+$utc = new DateTimeZone('UTC');
+check('20:59:59 UTC is still the same business day in Mogadishu', businessToday(new DateTimeImmutable('2026-06-15 20:59:59', $utc)) === '2026-06-15');
+check('21:00:00 UTC is the next business day in Mogadishu', businessToday(new DateTimeImmutable('2026-06-15 21:00:00', $utc)) === '2026-06-16');
+check('a business day starts at 21:00 UTC the evening before', businessDayStartUtc('2026-06-16') === '2026-06-15 21:00:00');
+check('a stored UTC time maps to its business date', businessDateOfUtc('2026-12-31 22:30:00') === '2027-01-01');
+check('calendar days between dates (leap year)', calendarDaysBetween('2028-02-28', '2028-03-01') === 2 && calendarDaysBetween('2027-01-01', '2026-12-31') === -1);
+check('add calendar days', addCalendarDays('2028-02-28', 1) === '2028-02-29' && addCalendarDays('2027-01-01', -1) === '2026-12-31');
+check('business date as an SQL literal', sqlBusinessToday() === "'" . businessToday() . "'");
+
+// Phase 5C: reminders and email templates (separate process: they load config.php).
+$probe = <<<'PHP'
+require 'api/config/config.php';
+require 'api/helpers/notifications.php';
+$o = reminderOffsets();
+$xss = renderEmail('claim_status_update', 'en', ['name' => '<b>Amina</b>', 'claimId' => 7, 'product' => '<script>alert(1)</script>', 'status' => 'approved', 'reason' => '"quoted" & <i>tag</i>']);
+$so = renderEmail('warranty_expiry_reminder', 'so', ['name' => 'Amina', 'warrantyId' => 3, 'product' => 'Phone', 'expiresOn' => '2027-01-23', 'daysLeft' => 7]);
+$rec = renderEmail('password_recovery', 'en', ['name' => 'Amina', 'link' => 'https://example.invalid/web/?page=reset-password#token=EXAMPLE', 'minutes' => 30]);
+$all = [];
+foreach (EMAIL_TEMPLATES as $t) { foreach (['en', 'so'] as $l) { $all[] = $t . '.' . $l . ':' . (renderEmail($t, $l, ['name' => 'A', 'link' => 'https://example.invalid/x', 'minutes' => 30, 'method' => 'profile', 'changedAt' => '2026-12-24 10:00:00', 'warrantyId' => 1, 'claimId' => 1, 'repairId' => 1, 'replacementId' => 1, 'product' => 'P', 'expiresOn' => '2027-01-01', 'coverageStart' => '2026-01-02', 'daysLeft' => 0, 'status' => 'resolved', 'decision' => 'rejected'])['subject'] !== '' ? 'ok' : 'empty'); } }
+echo json_encode([
+  'offsets' => $o,
+  'f' => [reminderOffsetFor(31, $o), reminderOffsetFor(30, $o), reminderOffsetFor(20, $o), reminderOffsetFor(7, $o), reminderOffsetFor(2, $o), reminderOffsetFor(1, $o), reminderOffsetFor(0, $o), reminderOffsetFor(-1, $o)],
+  'xssEscaped' => !str_contains($xss['html'], '<script>') && str_contains($xss['html'], '&lt;script&gt;') && !str_contains($xss['html'], '<b>Amina'),
+  'textPlain' => str_contains($xss['text'], '<script>alert(1)</script>') === true,
+  'somali' => $so['subject'],
+  'recoveryLink' => str_contains($rec['html'], 'href="https://example.invalid/web/?page=reset-password#token=EXAMPLE"') && str_contains($rec['text'], 'https://example.invalid/web/?page=reset-password#token=EXAMPLE') && str_contains($rec['text'], '30'),
+  'noExternal' => !preg_match('/<(img|link|script)\b|src="https?:|url\(/i', $xss['html'] . $so['html'] . $rec['html']),
+  'templates' => $all,
+]);
+PHP;
+$env = getenv() + [];
+$env['REMINDER_OFFSETS'] = '30, 7,1,0,abc,999';
+$env['APP_ENV'] = 'test';
+$process = proc_open([PHP_BINARY, '-r', $probe], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__), $env);
+$probeOut = json_decode((string) stream_get_contents($pipes[1]), true) ?? [];
+$probeErr = (string) stream_get_contents($pipes[2]);
+fclose($pipes[1]);
+fclose($pipes[2]);
+proc_close($process);
+check('reminder offsets parsed from configuration (invalid values ignored, largest first)', ($probeOut['offsets'] ?? null) === [30, 7, 1, 0], json_encode($probeOut['offsets'] ?? $probeErr));
+check('reminder due: smallest offset at or above the days left (31 none, 20 uses 30, -1 none)', ($probeOut['f'] ?? null) === [null, 30, 30, 7, 7, 1, 0, null], json_encode($probeOut['f'] ?? null));
+check('email HTML escapes names, products and reasons', ($probeOut['xssEscaped'] ?? false) === true);
+check('email text part keeps the plain text', ($probeOut['textPlain'] ?? false) === true);
+check('Somali reminder subject uses the counted plural (7 maalmood)', str_contains((string) ($probeOut['somali'] ?? ''), '7 maalmood'), (string) ($probeOut['somali'] ?? ''));
+check('recovery email carries the link in the button and the text part', ($probeOut['recoveryLink'] ?? false) === true);
+check('emails load no external resources (images, styles, scripts)', ($probeOut['noExternal'] ?? false) === true);
+$templateResults = $probeOut['templates'] ?? [];
+check('all 8 templates render in English and Somali', count($templateResults) === 16 && array_filter($templateResults, static fn (string $r): bool => !str_ends_with($r, ':ok')) === [], json_encode($templateResults));
 
 require_once __DIR__ . '/../api/helpers/security.php';
 $policyCode = static fn (mixed $password, string $email = ''): ?string => passwordPolicyErrors($password, $email)[0]['code'] ?? null;

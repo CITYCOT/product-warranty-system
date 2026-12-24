@@ -9,14 +9,14 @@ function e(string $value): string
 $pageInput = $_GET['page'] ?? 'dashboard';
 $page = is_string($pageInput) && in_array(
     $pageInput,
-    ['login', 'dashboard', 'module', 'verify', 'forbidden', 'not-found'],
+    ['login', 'forgot-password', 'reset-password', 'dashboard', 'module', 'verify', 'forbidden', 'not-found'],
     true
 ) ? $pageInput : 'not-found';
 $supportedModules = [
     'customers', 'products', 'warranty-registration', 'warranty-lookup',
     'qr-verification', 'claims', 'repairs', 'replacements', 'reports',
     'users-and-roles', 'settings', 'my-warranties', 'submit-claim',
-    'claim-tracking', 'profile',
+    'claim-tracking', 'profile', 'notifications',
 ];
 $moduleInput = $_GET['module'] ?? '';
 $module = is_string($moduleInput) && in_array($moduleInput, $supportedModules, true)
@@ -33,6 +33,33 @@ $scriptDirectory = str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/l
 $projectBase = dirname($scriptDirectory);
 $projectBase = $projectBase === '/' || $projectBase === '.' ? '' : rtrim($projectBase, '/');
 $apiBase = $projectBase . '/api/v1';
+// Phase 5C: how often the notification bell refreshes its unread count, in
+// seconds (default 60; 0 = only on page load, when the tab becomes visible and
+// when the bell is opened). The browser test server sets 0, because headless
+// Edge's virtual time would otherwise fire the timer continuously.
+$pollSetting = getenv('NOTIFICATION_POLL_SECONDS');
+$notificationPollSeconds = $pollSetting === false || $pollSetting === '' ? 60 : (int) $pollSetting;
+$notificationPollSeconds = $notificationPollSeconds <= 0 ? 0 : min(3600, max(15, $notificationPollSeconds));
+// Phase 5D: the configured public address (same setting as the API). The QR
+// scanner offers it when the page was opened over plain http, where browsers
+// block the camera. Only an absolute http(s) address is passed on.
+$publicUrlSetting = getenv('APP_PUBLIC_URL');
+$publicUrl = is_string($publicUrlSetting) && preg_match('#^https?://[^\s"\'<>]+$#i', $publicUrlSetting) === 1
+    ? rtrim($publicUrlSetting, '/') : '';
+
+// Phase 5D security headers. No automatic http -> https redirect here: that is
+// the web server's job (see docs/HTTPS_SETUP.md) and avoids redirect loops
+// behind proxies. HSTS is sent only when explicitly enabled and the request
+// itself arrived over https.
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: strict-origin-when-cross-origin');
+header('X-Frame-Options: SAMEORIGIN');
+header('Permissions-Policy: camera=(self), microphone=(), geolocation=()');
+$hstsSeconds = (int) (getenv('HSTS_MAX_AGE') ?: 0);
+$servedOverHttps = !empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off';
+if ($hstsSeconds > 0 && $servedOverHttps) {
+    header('Strict-Transport-Security: max-age=' . min($hstsSeconds, 63072000));
+}
 ?>
 <!doctype html>
 <html lang="en" data-theme="light">
@@ -41,12 +68,30 @@ $apiBase = $projectBase . '/api/v1';
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b1f3a">
     <meta name="description" content="Dammaanad digital product warranty management">
+<?php if ($page === 'forgot-password' || $page === 'reset-password'): ?>
+    <!-- Recovery pages: never send this address (or a reset link) as a Referer. -->
+    <meta name="referrer" content="no-referrer">
+    <meta name="robots" content="noindex">
+<?php endif; ?>
     <title>Dammaanad | Product Warranty Management</title>
     <link rel="icon" href="assets/images/brand-mark.svg" type="image/svg+xml">
+    <script>
+        // Apply the saved theme before the first paint, so dark mode never
+        // flashes light while the modules load (same rule as initializePreferences).
+        try {
+            const savedTheme = localStorage.getItem("dammaanad-theme");
+            const darkTheme = savedTheme === "dark" || (savedTheme !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+            document.documentElement.dataset.theme = darkTheme ? "dark" : "light";
+        } catch (error) {
+            // Storage unavailable: keep the light theme.
+        }
+    </script>
     <link rel="stylesheet" href="assets/css/app.css">
     <script>
         window.DAMMAANAD_CONFIG = Object.freeze({
-            apiBaseUrl: <?= json_encode($apiBase, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>
+            apiBaseUrl: <?= json_encode($apiBase, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
+            notificationPollSeconds: <?= (int) $notificationPollSeconds ?>,
+            publicUrl: <?= json_encode($publicUrl, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES) ?>
         });
     </script>
     <script type="module" src="assets/js/app.js"></script>
@@ -60,8 +105,11 @@ $apiBase = $projectBase . '/api/v1';
 
 <?php if ($page === 'login'): ?>
     <?php require __DIR__ . '/partials/login.php'; ?>
+<?php elseif ($page === 'forgot-password' || $page === 'reset-password'): ?>
+    <?php require __DIR__ . '/partials/recovery.php'; ?>
 <?php elseif ($page === 'dashboard' || $page === 'module'): ?>
     <div class="app-shell" id="appShell">
+        <a class="skip-link" href="#mainContent" data-i18n="common.skipToContent">Skip to main content</a>
         <div class="sidebar-scrim" id="sidebarScrim" hidden></div>
         <?php require __DIR__ . '/partials/sidebar.php'; ?>
         <section class="workspace">

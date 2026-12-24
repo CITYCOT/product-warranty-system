@@ -5,6 +5,7 @@ require_once __DIR__ . '/../helpers/response.php';
 require_once __DIR__ . '/../helpers/validation.php';
 require_once __DIR__ . '/../helpers/business_rules.php';
 require_once __DIR__ . '/../middleware/roles.php';
+require_once __DIR__ . '/../helpers/workflow_notifications.php';
 
 final class RepairController
 {
@@ -45,6 +46,9 @@ final class RepairController
                 changeClaimStatus($this->pdo, $claimId, 'approved', 'in_repair', (int) $actor['id'], 'Repair opened.');
             }
             writeAudit($this->pdo, (int) $actor['id'], 'repair.created', 'repair', $id);
+            if ($status === 'completed' || $status === 'cancelled') {
+                notifyRepairChanged($this->pdo, $id, 'requested', (string) $status, (int) $actor['id']);
+            }
             return $id;
         });
         $this->respondWithRecord($id, 201);
@@ -102,6 +106,7 @@ final class RepairController
                 'id' => $repairId,
             ]);
             writeAudit($this->pdo, (int) $actor['id'], 'repair.updated', 'repair', $repairId);
+            notifyRepairChanged($this->pdo, $repairId, (string) $repair['status'], (string) $nextStatus, (int) $actor['id']);
         });
         $this->respondWithRecord($repairId);
     }

@@ -27,6 +27,78 @@ if (is_string($replayEnv) && $replayEnv !== '') {
         exit;
     }
 }
+// Browser tests (tests/e2e_replay.php) also need the web frontend and the
+// end-to-end runner page. Only enabled when E2E_WEB=1.
+if (getenv('E2E_WEB') === '1' && !str_starts_with($path, '/lab3/api/v1')) {
+    $types = [
+        'css' => 'text/css; charset=utf-8', 'js' => 'text/javascript; charset=utf-8',
+        'svg' => 'image/svg+xml', 'jpg' => 'image/jpeg', 'png' => 'image/png',
+        'html' => 'text/html; charset=utf-8', 'txt' => 'text/plain; charset=utf-8',
+    ];
+    if ($path === '/lab3/web/' || $path === '/lab3/web/index.php') {
+        $_SERVER['SCRIPT_NAME'] = '/lab3/web/index.php';
+        require dirname(__DIR__) . '/web/index.php';
+        exit;
+    }
+    $allowed = str_starts_with($path, '/lab3/web/assets/') || $path === '/lab3/tests/e2e_runner.html'
+        || $path === '/lab3/tests/frontend.html';
+    $file = realpath(dirname(__DIR__) . substr($path, strlen('/lab3')));
+    $base = realpath(dirname(__DIR__));
+    $extension = strtolower(pathinfo((string) $file, PATHINFO_EXTENSION));
+    if ($allowed && $file !== false && str_starts_with($file, $base) && is_file($file) && isset($types[$extension])) {
+        header('Content-Type: ' . $types[$extension]);
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+        readfile($file);
+        exit;
+    }
+    if ($path === '/__e2e_env') {
+        header('Content-Type: application/json');
+        header('Cache-Control: no-store');
+        $envFile = (string) getenv('E2E_ENV_FILE');
+        echo is_file($envFile) ? (string) file_get_contents($envFile) : '{}';
+        exit;
+    }
+    if ($path === '/__e2e_mail') {
+        // Phase 5C: the browser runner reads the reset link from the local mail
+        // capture, as a person would open their inbox. Only on this test server
+        // (APP_ENV=test, capture transport, a dmdmail-* folder in the temp dir),
+        // and only the newest link sent to the e2e.*@example.test address asked for.
+        header('Content-Type: application/json');
+        header('Cache-Control: no-store');
+        $folder = (string) getenv('MAIL_CAPTURE_DIR');
+        $to = (string) ($_GET['to'] ?? '');
+        $usable = getenv('APP_ENV') === 'test' && getenv('MAIL_TRANSPORT') === 'capture'
+            && str_starts_with(basename($folder), 'dmdmail-') && dirname($folder) === sys_get_temp_dir() && is_dir($folder)
+            && preg_match('/^e2e\.[a-z0-9.]+@example\.test$/', $to) === 1;
+        if (!$usable) {
+            http_response_code(404);
+            echo '{}';
+            exit;
+        }
+        $files = glob($folder . DIRECTORY_SEPARATOR . '*.eml') ?: [];
+        sort($files);
+        $messages = 0;
+        $link = null;
+        $subject = null;
+        foreach ($files as $file) {
+            [$head] = explode("\r\n\r\n", (string) file_get_contents($file), 2);
+            if (preg_match('/^To: .*<' . preg_quote($to, '/') . '>\r?$/mi', $head) !== 1) {
+                continue;
+            }
+            $messages++;
+            $html = (string) @file_get_contents(substr($file, 0, -4) . '.html');
+            if (preg_match('#href="([^"]*\?page=reset-password\#token=[A-Za-z0-9_-]{43})"#', $html, $m) === 1) {
+                $link = html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5);
+                $subject = preg_match('/^Subject: (.*)$/mi', $head, $s) === 1 ? trim($s[1]) : null;
+            }
+        }
+        echo json_encode(['messages' => $messages, 'resetLink' => $link, 'subject' => $subject]);
+        exit;
+    }
+    http_response_code(404);
+    exit;
+}
 if (!str_starts_with($path, '/lab3/api/v1')) {
     http_response_code(404);
     exit;

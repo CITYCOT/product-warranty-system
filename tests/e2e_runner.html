@@ -1,0 +1,1979 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dammaanad browser end-to-end tests</title>
+<style>
+    body { font: 13px/1.5 Consolas, monospace; margin: 16px; }
+    iframe { display: block; border: 1px solid #94a3b8; margin-top: 12px; background: #fff; }
+</style>
+</head>
+<body>
+<h1>Dammaanad browser end-to-end tests (Lab 06 Phase 3)</h1>
+<p>Run by <code>tests/e2e_replay.php</code> against a disposable <code>test</code> database. Do not open against real data.</p>
+<pre id="log"></pre>
+<p id="summary">running</p>
+<div id="frames"></div>
+<script type="module">
+/*
+ * Same-origin harness: every scenario loads the real web app in an iframe,
+ * signs in through the login form (or the API for speed), drives the screens
+ * like a person would and checks what is shown. Console errors, uncaught
+ * exceptions and failed module loads inside the iframe fail the page check.
+ * Passwords and verification codes are never written to the log.
+ */
+const logElement = document.getElementById("log");
+const summary = document.getElementById("summary");
+const group = new URLSearchParams(location.search).get("group") ?? "public";
+let passed = 0;
+let failed = 0;
+const lines = [];
+const log = (text) => { lines.push(text); logElement.textContent = lines.join("\n") + "\n"; };
+const check = (name, condition, detail = "") => {
+    if (condition) { passed += 1; log(`PASS ${name}`); }
+    else { failed += 1; log(`FAIL ${name}${detail ? ` — ${detail}` : ""}`); }
+    return Boolean(condition);
+};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function waitFor(fn, timeout = 15000, interval = 100) {
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+        try {
+            const value = fn();
+            if (value) return value;
+        } catch { /* keep waiting */ }
+        await sleep(interval);
+    }
+    return null;
+}
+
+const env = await (await fetch("/__e2e_env")).json();
+// Run-specific identifiers so the scenarios also work on a database reused for debugging.
+const RUN = Array.from({ length: 5 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
+const RUN_NAME = RUN[0].toUpperCase() + RUN.slice(1);
+const RUN_DIGITS = String(Date.now()).slice(-12).padStart(12, "0");
+const CUSTOMER_NAME = `Ilhaan Cali ${RUN_NAME}`;
+const SKU = `PH-E2E-${RUN.toUpperCase()}`;
+const MODEL = `Pixel 8 ${RUN_NAME}`;
+const SERIAL = `SN-E2E-${RUN.toUpperCase()}-001`;
+/** Phase 5C: an IMEI is 14 digits plus a Luhn check digit (the server refuses others). */
+function luhnImei(first14) {
+    let sum = 0;
+    for (let index = 0; index < 14; index += 1) {
+        let digit = Number(first14[index]);
+        if (index % 2 === 1) { digit *= 2; if (digit > 9) digit -= 9; }
+        sum += digit;
+    }
+    return `${first14}${(10 - (sum % 10)) % 10}`;
+}
+const IMEI = luhnImei(`359${RUN_DIGITS.slice(1)}`);
+const REPL_SERIAL = `SN-E2E-${RUN.toUpperCase()}-RPL`;
+const base = env.base;
+const api = `${base}/api/v1`;
+const web = `${base}/web/`;
+const accounts = env.accounts;
+
+/* ------------------------------------------------------------ API helpers */
+async function apiCall(method, path, body, csrf = "") {
+    const headers = { Accept: "application/json" };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (csrf) headers["X-CSRF-Token"] = csrf;
+    const response = await fetch(`${api}${path}`, { method, headers, credentials: "include", body: body === undefined ? undefined : JSON.stringify(body) });
+    const text = await response.text();
+    let json = null;
+    try { json = text ? JSON.parse(text) : null; } catch { json = null; }
+    return { status: response.status, json };
+}
+async function csrfToken() {
+    const me = await apiCall("GET", "/me");
+    return me.json?.data?.csrfToken ?? "";
+}
+async function apiSignIn(account, password = account.password) {
+    await apiSignOut();
+    const result = await apiCall("POST", "/auth/session", { email: account.email, password });
+    return result.status === 200;
+}
+async function apiSignOut() {
+    const token = await csrfToken();
+    if (token) await apiCall("DELETE", "/auth/session", {}, token);
+}
+async function apiAs(method, path, body) {
+    return apiCall(method, path, body, method === "GET" ? "" : await csrfToken());
+}
+
+/* ---------------------------------------------------------- frame helpers */
+const frames = document.getElementById("frames");
+let frame = null;
+let frameErrors = [];
+
+function hookFrame(win) {
+    if (!win || win.__e2eHooked) return;
+    win.__e2eHooked = true;
+    win.addEventListener("error", (event) => {
+        const target = event.target;
+        if (target && target !== win && (target.tagName === "SCRIPT" || target.tagName === "LINK")) frameErrors.push(`failed to load ${target.src || target.href}`);
+        else frameErrors.push(`error: ${event.message}`);
+    }, true);
+    win.addEventListener("unhandledrejection", (event) => frameErrors.push(`unhandled rejection: ${event.reason?.message ?? event.reason}`));
+    const original = win.console.error.bind(win.console);
+    win.console.error = (...args) => { frameErrors.push(`console.error: ${args.map(String).join(" ")}`); original(...args); };
+}
+
+async function open(url, width = 1366, height = 900) {
+    if (frame) frame.remove();
+    frame = document.createElement("iframe");
+    frame.width = String(width);
+    frame.height = String(height);
+    frameErrors = [];
+    // Firefox can fire a load event for a new frame's initial about:blank
+    // document; only the load of the requested page counts.
+    const loaded = new Promise((resolve) => {
+        const onLoad = () => {
+            if (frame.contentWindow?.location.href === "about:blank") return;
+            frame.removeEventListener("load", onLoad);
+            resolve();
+        };
+        frame.addEventListener("load", onLoad);
+    });
+    // Keep the frame under test on screen: Chromium throttles rendering (and so
+    // ResizeObserver callbacks) in frames that are out of view, and the log
+    // grows with every check. Pinned to the top-left corner of the runner.
+    Object.assign(frame.style, { position: "fixed", top: "0", left: "0", zIndex: "10", marginTop: "0" });
+    frame.src = url;
+    frames.append(frame);
+    // Same arrival rule as waitForNavigation: the load event, or a parsed app
+    // page (under Edge's virtual time the load event can trail by many virtual
+    // seconds). Bounded, so a page that never arrives is reported as an error
+    // instead of silently using up the group's virtual-time budget.
+    const arrived = () => {
+        try {
+            if (frame.contentWindow.location.href === "about:blank") return false;
+            const state = frame.contentDocument.readyState;
+            return state === "complete" || (state === "interactive" && Boolean(frame.contentDocument.body?.dataset.page));
+        } catch { return false; }
+    };
+    await Promise.race([loaded, waitFor(arrived, 60000)]);
+    const arrivedOk = arrived();
+    hookFrame(frame.contentWindow);
+    if (!arrivedOk) frameErrors.push(`page did not load within 60 s: ${url}`);
+    // Follow client-side redirects (location.replace) until the page settles.
+    await sleep(150);
+    return frame.contentDocument;
+}
+const doc = () => frame.contentDocument;
+const win = () => frame.contentWindow;
+const $ = (selector) => doc().querySelector(selector);
+const $$ = (selector) => Array.from(doc().querySelectorAll(selector));
+const text = (selector) => $(selector)?.textContent?.trim() ?? "";
+const pageText = () => doc().body?.innerText ?? "";
+
+/** Waits for a frame navigation started by the app (form submit or redirect). */
+/**
+ * Waits until the frame shows a working sign-in page: the URL is the sign-in
+ * page and its script has taken over the form (data-ready). Deliberately not
+ * the window load event: the PHP built-in test server serves one connection
+ * at a time and can hold back a last resource for many seconds, which a real
+ * server does not, and which the person signing in never waits for.
+ */
+async function waitForSignInPage(timeout = 15000) {
+    const ok = await waitFor(() => {
+        try {
+            if (!frame.contentWindow.location.href.includes("page=login")) return false;
+            hookFrame(frame.contentWindow);
+            return frame.contentDocument.querySelector("#loginForm")?.dataset.ready === "true";
+        } catch { return false; }
+    }, timeout);
+    await sleep(200);
+    return ok;
+}
+/** Where the test frame is, for failure messages. */
+/** Diagnostic for a page that has not finished loading: slowest resources and whether it finishes later. */
+async function loadDiagnosis(extraMs = 30000) {
+    try {
+        const entries = frame.contentWindow.performance.getEntriesByType("resource")
+            .map((entry) => `${entry.name.split("/").pop().split("?")[0]} ${Math.round(entry.duration)}ms`)
+            .slice(-6).join(", ");
+        const d = frame.contentDocument;
+        const pendingImages = [...d.images].filter((image) => !image.complete).map((image) => `${image.src.split("/").pop()}${image.loading === "lazy" ? " (lazy)" : ""}`);
+        const navigation = frame.contentWindow.performance.getEntriesByType("navigation")[0];
+        const timing = navigation ? `dcl ${Math.round(navigation.domContentLoadedEventEnd)}ms, now ${Math.round(frame.contentWindow.performance.now())}ms` : "no navigation entry";
+        const extra = `images pending ${pendingImages.length}${pendingImages.length ? ` [${pendingImages.slice(0, 4).join(", ")}]` : ""}; fonts ${d.fonts?.status}; ${timing}; iframes ${d.querySelectorAll("iframe").length}`;
+        const before = `${d.readyState}; ${extra}`;
+        const finished = await waitFor(() => frame.contentDocument.readyState === "complete", extraMs);
+        return `readyState ${before}; last resources: ${entries}; complete after ${extraMs / 1000}s more: ${Boolean(finished)}`;
+    } catch (error) { return `diagnosis failed: ${error.message}`; }
+}
+function frameState() {
+    try {
+        const d = frame.contentDocument;
+        const loaded = new Set(frame.contentWindow.performance.getEntriesByType("resource").map((entry) => entry.name));
+        const pending = [...d.querySelectorAll("img[src], script[src], link[rel=stylesheet][href]")].map((el) => el.src || el.href).filter((url) => !loaded.has(url) && !(d.querySelector(`img[src="${url}"]`)?.complete));
+        const appReady = d.querySelector("#loginForm")?.dataset.ready === "true" ? "app script ran" : "app script not run yet";
+        return `at ${frame.contentWindow.location.search || frame.contentWindow.location.href} (${d.readyState}; ${appReady}; ${loaded.size} resources finished${pending.length ? `; not finished: ${pending.map((u) => u.split("/").pop()).join(", ")}` : ""})`;
+    }
+    catch (error) { return `frame not readable: ${error.message}`; }
+}
+async function waitForNavigation(predicate, timeout = 15000) {
+    const ok = await waitFor(() => {
+        try {
+            const href = frame.contentWindow.location.href;
+            // Phase 5C: a parsed app page (DOMContentLoaded done, server-rendered
+            // data-page present) counts as arrived. Under Edge's virtual time the
+            // load event of a page can trail by 15-45 virtual seconds while an
+            // untracked sub-resource is outstanding; callers wait for the content
+            // they check (moduleReady, metric cards, forms) afterwards anyway.
+            const state = frame.contentDocument.readyState;
+            if (state === "loading" || (state !== "complete" && !frame.contentDocument.body?.dataset.page)) return false;
+            hookFrame(frame.contentWindow);
+            return predicate(href);
+        } catch { return false; }
+    }, timeout);
+    await sleep(200);
+    return ok;
+}
+
+function setValue(element, value) {
+    if (!element) throw new Error("missing field");
+    const proto = element.tagName === "SELECT" ? win().HTMLSelectElement.prototype : element.tagName === "TEXTAREA" ? win().HTMLTextAreaElement.prototype : win().HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(element, value);
+    element.dispatchEvent(new (win().Event)("input", { bubbles: true }));
+    element.dispatchEvent(new (win().Event)("change", { bubbles: true }));
+}
+function click(element) {
+    if (!element) throw new Error("missing element");
+    element.click();
+}
+function buttonByText(label, root = doc()) {
+    return Array.from(root.querySelectorAll("button, a, summary")).find((element) => element.textContent.trim().toLowerCase().includes(label.toLowerCase()) && !element.disabled);
+}
+async function clickButton(label, root) {
+    const element = await waitFor(() => buttonByText(label, root ?? doc()), 10000);
+    if (!element) throw new Error(`button "${label}" not found`);
+    element.click();
+    return element;
+}
+async function confirmDialog() {
+    const dialog = await waitFor(() => $("dialog.confirm-dialog[open]"), 5000);
+    if (!dialog) throw new Error("confirmation dialog did not open");
+    const title = dialog.querySelector("h2")?.textContent ?? "";
+    dialog.querySelector(".confirm-dialog-actions button:last-child").click();
+    await sleep(100);
+    return title;
+}
+async function waitForText(fragment, timeout = 15000) {
+    return waitFor(() => pageText().includes(fragment), timeout);
+}
+async function waitForToast(fragment, timeout = 15000) {
+    return waitFor(() => Array.from(doc().querySelectorAll(".toast")).some((toast) => toast.textContent.includes(fragment)), timeout);
+}
+/** Types into a record picker and chooses the first enabled option whose text contains `match`. */
+async function pick(pickerIndexOrElement, term, match = term) {
+    const fieldset = typeof pickerIndexOrElement === "number" ? await waitFor(() => $$("fieldset.record-picker")[pickerIndexOrElement]) : pickerIndexOrElement;
+    if (!fieldset) throw new Error("picker not found");
+    const input = fieldset.querySelector(".record-picker-search input");
+    setValue(input, term);
+    input.dispatchEvent(new (win().KeyboardEvent)("keydown", { key: "Enter", bubbles: true }));
+    const option = await waitFor(() => Array.from(fieldset.querySelectorAll(".record-picker-option:not(.is-disabled)")).find((element) => element.textContent.includes(match)), 10000);
+    if (!option) throw new Error(`no picker option containing "${match}"`);
+    option.querySelector("input").click();
+    await waitFor(() => !fieldset.querySelector(".record-picker-summary").hidden, 3000);
+}
+function noErrors(name) {
+    const visible = $$(".module-error, .empty-state.is-error").filter((element) => element.offsetParent !== null);
+    const messages = visible.map((element) => element.textContent.trim().slice(0, 120));
+    check(`${name}: no error panels`, visible.length === 0, messages.join(" | "));
+    check(`${name}: no console or script errors`, frameErrors.length === 0, frameErrors.slice(0, 3).join(" | "));
+    frameErrors = [];
+}
+const RAW_PATTERN = /\b1 (?:days|claims|replacements|repairs|warranties|customers)\b|\{"|"error"|\bundefined\b|\bnull\b|\[object [A-Za-z]*\]|\bNaN\b|VALIDATION_FAILED|INVALID_STATE|FORBIDDEN|\b(?:customerId|productItemId|warrantyId|createdAt|updatedAt|fullName)\b/;
+function noRawData(name) {
+    const body = pageText();
+    check(`${name}: no raw JSON or internal codes`, !RAW_PATTERN.test(body), body.match(RAW_PATTERN)?.[0] ?? "");
+}
+/** API requests the page still has in flight (api.js publishes the count on <html>). */
+const pendingRequests = () => Number(doc()?.documentElement?.dataset.pendingRequests ?? 0);
+async function moduleReady(timeout = 20000) {
+    // Phase 5B: also wait until the page has no API request in flight on two
+    // polls in a row. Without this a check could read the old screen while a
+    // reload was still on its way: invisible under Edge's virtual time,
+    // visible in Firefox, which runs these tests in real time.
+    let idlePolls = 0;
+    return waitFor(() => {
+        const view = $("#moduleView");
+        const rendered = view && !view.querySelector(".module-loading") && view.querySelector(".module-content, .module-error") && !pageText().includes("Loading…") && !$$(".table-region p.muted").some((p) => /Loading/.test(p.textContent));
+        idlePolls = rendered && pendingRequests() === 0 ? idlePolls + 1 : 0;
+        return idlePolls >= 2 && view;
+    }, timeout);
+}
+async function openModule(module, extra = "", width) {
+    await open(`${web}?page=module&module=${module}${extra}`, width);
+    await waitForNavigation((href) => true);
+    await moduleReady();
+    await sleep(250);
+}
+async function formSignIn(account, password = account.password) {
+    await apiSignOut();
+    await open(`${web}?page=login`);
+    await waitFor(() => $("#loginForm")?.dataset.ready === "true");
+    setValue($("#email"), account.email);
+    setValue($("#password"), password);
+    click($("#loginSubmit"));
+    return waitForNavigation((href) => !href.includes("page=login"), 15000);
+}
+const tokenFromPanel = (panel) => (panel?.querySelector(".verification-code-value")?.textContent ?? "").replace(/\s+/g, "");
+async function verifyToken(token) {
+    const result = await apiCall("POST", "/verification/qr", { opaqueToken: token });
+    return result;
+}
+function contrast(foreground, background) {
+    const parse = (value) => (value.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+    const luminance = (rgb) => {
+        const [r, g, b] = rgb.map((channel) => {
+            const c = channel / 255;
+            return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const a = luminance(parse(foreground));
+    const b = luminance(parse(background));
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+function effectiveBackground(element) {
+    let current = element;
+    while (current) {
+        const color = win().getComputedStyle(current).backgroundColor;
+        const parts = (color.match(/[\d.]+/g) ?? []).map(Number);
+        if (parts.length >= 3 && (parts.length === 3 || parts[3] > 0.5)) return color;
+        current = current.parentElement;
+    }
+    return "rgb(255, 255, 255)";
+}
+
+const navExpectations = {
+    admin: ["customers", "products", "warranty-lookup", "claims", "repairs", "replacements", "reports", "qr-verification", "users-and-roles", "settings", "profile"],
+    manager: ["customers", "products", "warranty-registration", "warranty-lookup", "qr-verification", "claims", "repairs", "replacements", "reports", "settings", "profile"],
+    staff: ["customers", "products", "warranty-registration", "warranty-lookup", "qr-verification", "claims", "repairs", "replacements", "settings", "profile"],
+    customer: ["my-warranties", "submit-claim", "claim-tracking", "repairs", "replacements", "qr-verification", "settings", "profile"]
+};
+const forbiddenModules = {
+    admin: ["warranty-registration", "my-warranties", "submit-claim"],
+    manager: ["users-and-roles", "my-warranties"],
+    staff: ["reports", "users-and-roles", "my-warranties"],
+    customer: ["customers", "products", "claims", "reports", "users-and-roles", "warranty-registration", "warranty-lookup"]
+};
+
+/* -------------------------------------------------------------- fixtures */
+// Phase 5B: each group creates the records it needs through the API, with
+// run-unique names, so no group depends on another group or on run order.
+// The baseline seed (database/seed.sql) and the per-run accounts are loaded by
+// tests/e2e_replay.php for every run. Claims, repairs and replacements cannot
+// be deleted through the API (they keep audit history), so fixtures stay
+// isolated by name and are removed when e2e_replay.php drops the tables.
+async function asRole(key) {
+    if (!await apiSignIn(accounts[key])) throw new Error(`fixture sign-in failed for ${key}`);
+}
+let fixtureSequence = 0;
+/** A phone number unique to this run, so fixtures never look like duplicate customers. */
+const fixturePhone = () => `+25261${String((Date.now() + fixtureSequence++) % 1e7).padStart(7, "0")}`;
+async function fixtureCall(method, path, body, expected) {
+    const result = await apiAs(method, path, body);
+    if (result.status !== expected) throw new Error(`fixture ${method} ${path} returned HTTP ${result.status} ${result.json?.error?.code ?? ""}`);
+    return result.json?.data;
+}
+/** As staff: a customer, a product model and `unitCount` in-stock units of it. */
+async function serviceFixture(tag, unitCount) {
+    await asRole("staff");
+    const label = `${RUN.toUpperCase()}-${tag.toUpperCase()}`;
+    const customer = await fixtureCall("POST", "/customers", { fullName: `Hibo Warsame ${RUN_NAME} ${tag}`, phone: fixturePhone() }, 201);
+    const product = await fixtureCall("POST", "/products", { sku: `PH-FX-${label}`, brand: "Google", model: `Pixel 8 ${RUN_NAME} ${tag}`, category: "Smartphone" }, 201);
+    const units = [];
+    for (let index = 1; index <= unitCount; index += 1) {
+        const serialNumber = `SN-FX-${label}-${index}`;
+        const unit = await fixtureCall("POST", `/products/${product.id}/items`, { serialNumber }, 201);
+        units.push({ id: unit.id, serialNumber });
+    }
+    return { customer, product, units };
+}
+async function fixtureWarranty(customerId, itemId) {
+    const today = new Date().toISOString().slice(0, 10);
+    return fixtureCall("POST", "/warranties", { customerId, productItemId: itemId, purchaseDate: today, coverageStart: today, coverageDurationDays: 365 }, 201);
+}
+async function fixtureApprovedClaim(warrantyId, description) {
+    const claim = await fixtureCall("POST", `/warranties/${warrantyId}/claims`, { description }, 201);
+    await fixtureCall("POST", `/claims/${claim.id}/decision`, { decision: "approved", reason: "Approved for the E2E fixture." }, 200);
+    return claim;
+}
+const repairReference = (id) => `RPR-${String(id).padStart(6, "0")}`;
+
+/* --------------------------------------------------------------- groups */
+const groups = {
+    async public() {
+        await apiSignOut();
+        await open(`${web}?page=login`);
+        await waitFor(() => $("#loginForm")?.dataset.ready === "true");
+        check("login page renders", Boolean($("#loginForm") && $("#email") && $("#password")));
+        // Icon overlap: the email text must start after its icon.
+        const icon = $(".input-with-icon .icon, .input-with-icon svg");
+        const email = $("#email");
+        if (icon && email) {
+            const iconBox = icon.getBoundingClientRect();
+            const padding = parseFloat(win().getComputedStyle(email).paddingLeft);
+            const textStart = email.getBoundingClientRect().left + padding;
+            check("login: email text starts after its icon", textStart >= iconBox.right - 1, `text ${textStart.toFixed(1)} icon ${iconBox.right.toFixed(1)}`);
+        }
+        setValue($("#email"), accounts.staff.email);
+        setValue($("#password"), "not-the-password-123");
+        click($("#loginSubmit"));
+        const error = await waitFor(() => !$("#loginError").hidden && text("#loginError"));
+        check("login: wrong password shows a friendly message", Boolean(error) && !/INVALID|401|credentials_invalid/i.test(error), error);
+        noErrors("login");
+
+        await open(`${web}?page=module&module=customers`);
+        const redirected = await waitForSignInPage();
+        check("signed-out direct module link returns to sign-in", Boolean(redirected), frameState());
+
+        await open(`${web}?page=verify`);
+        await waitFor(() => $("#qrVerificationForm"));
+        check("public verification page renders", Boolean($("#qrVerificationForm")));
+        check("public verification offers image upload", Boolean($("#qrImageInput")));
+        check("public page explains camera limits on http", /secure pages|https|camera/i.test(text(".camera-message")), text(".camera-message"));
+        setValue($('[name="opaqueToken"]'), "abc");
+        click($("#qrVerificationForm button[type=submit]"));
+        const invalid = await waitFor(() => text("#qrVerificationForm .inline-error"));
+        check("public verification rejects a malformed code", Boolean(invalid));
+        setValue($('[name="opaqueToken"]'), "a".repeat(64));
+        click($("#qrVerificationForm button[type=submit]"));
+        const notFound = await waitFor(() => text("#qrVerificationForm .form-error-slot"));
+        check("public verification explains an unknown code", Boolean(notFound) && !/NOT_FOUND|404/.test(notFound), notFound);
+        noErrors("public verify");
+        noRawData("public verify");
+    },
+
+    async roles() {
+        for (const key of ["admin", "manager", "staff", "customer"]) {
+            const account = accounts[key];
+            const signedIn = await formSignIn(account);
+            check(`${key}: signs in through the form`, Boolean(signedIn), signedIn ? "" : `${frameState()}; login: ${text("#loginError")}; ${await loadDiagnosis()}`);
+            await waitFor(() => $$(".metric-card:not(.metric-skeleton)").length > 0 || $(".empty-state"), 20000);
+            await sleep(600);
+            check(`${key}: dashboard shows metrics`, $$(".metric-card:not(.metric-skeleton)").length >= 3, `${$$(".metric-card:not(.metric-skeleton)").length} cards`);
+            check(`${key}: dashboard greets by name`, pageText().includes(account.name.split(" ")[0]));
+            const nav = $$("#sidebarNav a, #customerTopNav a").map((anchor) => new URL(anchor.href).searchParams.get("module")).filter(Boolean);
+            const expected = navExpectations[key];
+            check(`${key}: navigation matches the role policy`, expected.every((module) => nav.includes(module)) && nav.every((module) => expected.includes(module)), nav.join(","));
+            noErrors(`${key} dashboard`);
+            noRawData(`${key} dashboard`);
+            for (const module of expected) {
+                await openModule(module);
+                check(`${key}: ${module} opens`, Boolean($("#moduleView .module-content")) && !pageText().includes("This module is unavailable"));
+                noErrors(`${key} ${module}`);
+                noRawData(`${key} ${module}`);
+            }
+            // WORKSPACE breadcrumb: a real link to the dashboard, from any screen.
+            await openModule(expected[0]);
+            const home = $("#breadcrumbHome");
+            check(`${key}: WORKSPACE is a link to the dashboard`, Boolean(home) && home.tagName === "A" && home.getAttribute("href") === "?page=dashboard" && home.offsetParent !== null, home?.outerHTML?.slice(0, 120));
+            check(`${key}: WORKSPACE link has an accessible name`, /workspace/i.test(home?.textContent ?? "") && Boolean(home?.querySelector("svg[aria-hidden='true']")));
+            const current = $(".breadcrumb [aria-current='page']");
+            check(`${key}: current breadcrumb is marked aria-current`, Boolean(current) && current.textContent.trim().length > 0 && current.tagName !== "A", current?.textContent);
+            check(`${key}: breadcrumb is a labelled navigation landmark`, $("nav.breadcrumb")?.hasAttribute("aria-label") === true);
+            check(`${key}: WORKSPACE link shows a pointer`, win().getComputedStyle(home).cursor === "pointer");
+            click(home);
+            const backHome = await waitForNavigation((href) => href.includes("page=dashboard"));
+            await waitFor(() => $$(".metric-card:not(.metric-skeleton)").length > 0 || $(".empty-state"), 20000);
+            check(`${key}: WORKSPACE returns to the dashboard`, Boolean(backHome), backHome ? "" : `${frameState()}; ${await loadDiagnosis()}`);
+            if (key !== "customer") {
+                // Product catalog: names and images, never "[object HTMLSpanElement]".
+                await openModule("products");
+                await waitFor(() => $$("#moduleView .data-table tbody tr").length > 0 || $(".empty-state"), 20000);
+                const names = $$(".product-table-name").map((element) => element.textContent.trim());
+                check(`${key}: product catalog shows product names`, names.length > 0 && names.every((name) => name.length > 1), names.slice(0, 3).join(" | "));
+                check(`${key}: product catalog never shows [object …]`, !/\[object [A-Za-z]*\]/.test(pageText()));
+                check(`${key}: product catalog shows product images`, $$("#moduleView .data-table tbody tr").every((row) => row.querySelector("img")));
+                const firstRow = $("#moduleView .data-table tbody tr");
+                const sku = firstRow?.querySelector(".copyable-value")?.textContent ?? "";
+                check(`${key}: catalog row shows the SKU once`, sku.length > 0 && firstRow.textContent.split(sku).length - 1 === 1, sku);
+                check(`${key}: product name links to the product`, /module=products&id=\d+/.test(firstRow?.querySelector("a.product-link")?.getAttribute("href") ?? ""));
+                noErrors(`${key} product catalog`);
+            }
+            for (const module of forbiddenModules[key]) {
+                await open(`${web}?page=module&module=${module}`);
+                const blocked = await waitForNavigation((href) => href.includes("page=forbidden"));
+                const explained = await waitFor(() => /Your role does not include this screen/.test(pageText()) && $("a.button[href='?page=dashboard']"));
+                check(`${key}: ${module} is blocked with a way back`, Boolean(blocked) && Boolean(explained));
+            }
+            // Somali and dark mode on the dashboard.
+            await open(`${web}?page=dashboard`);
+            await waitFor(() => $$(".metric-card:not(.metric-skeleton)").length > 0 || $(".empty-state"), 20000);
+            click($(".language-toggle"));
+            await waitFor(() => doc().documentElement.lang === "so");
+            await sleep(800);
+            check(`${key}: switches to Somali`, doc().documentElement.lang === "so" && /Dammaanad|Codsi|Macmiil|Dashboard-ka|Soo dhawoow|Ku soo/i.test(pageText()));
+            click($(".theme-toggle"));
+            await sleep(200);
+            check(`${key}: switches to dark mode`, doc().documentElement.dataset.theme === "dark");
+            noErrors(`${key} somali dark`);
+            click($(".language-toggle"));
+            click($(".theme-toggle"));
+            await sleep(300);
+        }
+        await apiSignOut();
+        await open(`${web}?page=login`);
+        await waitFor(() => $("#loginForm")?.dataset.ready === "true");
+        setValue($("#email"), accounts.roleless.email);
+        setValue($("#password"), accounts.roleless.password);
+        click($("#loginSubmit"));
+        const rolelessMessage = await waitFor(() => !$("#loginError").hidden && text("#loginError"));
+        check("roleless account is refused with a clear message", Boolean(rolelessMessage) && /role/i.test(rolelessMessage) && !/ACCOUNT_ROLE_REQUIRED/.test(rolelessMessage), rolelessMessage);
+        check("roleless account stays on the sign-in page", win().location.href.includes("page=login"));
+        await apiSignOut();
+    },
+
+    async staff() {
+        await formSignIn(accounts.staff);
+        // Customer registration from the dashboard shortcut.
+        await openModule("customers", "&new=1");
+        check("customers&new=1 opens the registration form", $("#customerCreate")?.open === true);
+        setValue($('#customerCreateForm [name="fullName"]'), CUSTOMER_NAME);
+        setValue($('#customerCreateForm [name="phone"]'), "+252615550101");
+        click($('#customerCreateForm button[type="submit"]'));
+        await waitForNavigation((href) => /module=customers&id=\d+/.test(href));
+        await moduleReady();
+        check("new customer opens on its record page", pageText().includes(CUSTOMER_NAME) && pageText().includes("Warranties") && pageText().includes("Claims history"));
+        const customerId = new URL(win().location.href).searchParams.get("id");
+        noErrors("customer record");
+
+        // Product registration and a unit.
+        await openModule("products", "&new=1");
+        setValue($('#productCreateForm [name="sku"]'), SKU);
+        setValue($('#productCreateForm [name="brand"]'), "Google");
+        setValue($('#productCreateForm [name="model"]'), MODEL);
+        setValue($('#productCreateForm [name="category"]'), "Smartphone");
+        click($('#productCreateForm button[type="submit"]'));
+        await waitForNavigation((href) => /module=products&id=\d+/.test(href));
+        await moduleReady();
+        check("new product opens with units section", Boolean($("#productUnits")) && Boolean($("#productItemCreateForm")));
+        setValue($('#productItemCreateForm [name="serialNumber"]'), SERIAL);
+        setValue($('#productItemCreateForm [name="imei"]'), IMEI);
+        click($('#productItemCreateForm button[type="submit"]'));
+        const unitOk = await waitForText("registered and in stock");
+        check("unit registered without manual IDs", Boolean(unitOk));
+        await waitFor(() => $$("#productUnits tbody tr").some((row) => row.textContent.includes(SERIAL)));
+        check("unit appears in the product's unit list as in stock", $$("#productUnits tbody tr").some((row) => row.textContent.includes(SERIAL) && row.textContent.includes("In stock")));
+        noErrors("product units");
+
+        // Guided warranty registration from the customer record.
+        await openModule("warranty-registration", `&customer=${customerId}`);
+        check("wizard starts at the product step for a chosen customer", $(".wizard-step.is-current")?.textContent.includes("Product"));
+        check("wizard shows a live summary with the chosen customer", text(".wizard-summary").includes(CUSTOMER_NAME) && /Not registered yet/.test(text(".wizard-summary")));
+        check("wizard says which step this is", text(".wizard-step-count") === "Step 2 of 5");
+        click($(".wizard-step-button"));
+        await waitFor(() => $(".wizard-step.is-current")?.textContent.includes("Customer"));
+        check("completed wizard steps can be reopened", $(".wizard-step.is-current")?.textContent.includes("Customer") && /Choose|Continue/.test(pageText()));
+        await clickButton("Continue");
+        await waitFor(() => $(".wizard-step.is-current")?.textContent.includes("Product"));
+        check("customer is kept when going back and forward", text(".wizard-summary").includes(CUSTOMER_NAME));
+        await pick(0, MODEL);
+        await clickButton("Continue");
+        await waitFor(() => $(".wizard-step.is-current")?.textContent.includes("Unit"));
+        await pick(0, SERIAL);
+        await clickButton("Continue");
+        await waitFor(() => $("#warrantyCoverageForm"));
+        check("coverage step previews the end date", /Coverage will end on/.test(text(".coverage-preview")));
+        check("wizard summary follows the coverage form", text(".wizard-summary").includes(MODEL) && /Coverage ends\s*\d{1,2} [A-Z][a-z]{2} \d{4}/.test(text(".wizard-summary")), text(".wizard-summary"));
+        setValue($('#warrantyCoverageForm [name="receiptReference"]'), "RCPT-E2E-1");
+        await clickButton("Review");
+        await waitFor(() => $(".wizard-review"));
+        check("review step lists customer, product and unit", pageText().includes(CUSTOMER_NAME) && pageText().includes(MODEL) && pageText().includes(SERIAL));
+        const confirm = buttonByText("Confirm and register");
+        confirm.click();
+        confirm.click(); // a second click must not register twice
+        await waitFor(() => $(".registration-result"), 15000);
+        const panel = $(".registration-result .qr-panel");
+        check("registration shows a scannable QR image", Boolean(panel?.querySelector("svg.qr-image path")));
+        const token = tokenFromPanel(panel);
+        check("QR panel shows the verification code", /^[a-f0-9]{64}$/.test(token));
+        check("QR panel offers copy, download and print", ["Copy verification link", "Download QR image", "Print QR code"].every((label) => buttonByText(label, panel)));
+        const verified = await verifyToken(token);
+        check("new QR code verifies as active", verified.status === 200 && verified.json?.data?.warrantyStatus === "active");
+        const duplicates = await apiAs("GET", `/warranties?serialNumber=${encodeURIComponent(SERIAL)}`);
+        check("double click registered exactly one warranty", duplicates.json?.meta?.total === 1, `total ${duplicates.json?.meta?.total}`);
+        const warrantyId = duplicates.json?.data?.[0]?.id;
+        noErrors("warranty registration");
+        noRawData("warranty registration");
+        check("token is not kept in browser storage", !JSON.stringify({ ...win().localStorage }).includes(token) && !JSON.stringify({ ...win().sessionStorage }).includes(token));
+
+        // Duplicate registration is refused with a business message.
+        await openModule("warranty-registration", `&customer=${customerId}`);
+        await pick(0, MODEL);
+        await clickButton("Continue");
+        await waitFor(() => $(".wizard-step.is-current")?.textContent.includes("Unit"));
+        await waitFor(() => /No unit of this product is available|found/.test(text(".record-picker-status")));
+        check("registered unit is no longer offered for a new warranty", !$$(".record-picker-option").some((option) => option.textContent.includes(SERIAL)));
+
+        // Warranty card, QR reissue and print layout.
+        await openModule("warranty-lookup", "", undefined);
+        await open(`${web}?page=module&module=warranty-lookup&id=${warrantyId}`);
+        await moduleReady();
+        check("warranty card shows remaining coverage", /days of coverage remaining/.test(pageText()) && Boolean($(".coverage-meter")));
+        check("warranty card offers print or PDF", Boolean(buttonByText("Print or save as PDF")));
+        await clickButton("Create a new QR code");
+        const warning = await confirmDialog();
+        check("reissue warns before invalidating the old code", /new QR code/i.test(warning));
+        await waitFor(() => $("#warrantyQrSection .qr-panel"), 15000);
+        const newToken = tokenFromPanel($("#warrantyQrSection .qr-panel"));
+        check("reissue shows the new QR immediately", /^[a-f0-9]{64}$/.test(newToken) && newToken !== token);
+        const oldResult = await verifyToken(token);
+        const newResult = await verifyToken(newToken);
+        check("old QR code stops working after reissue", oldResult.status === 404);
+        check("new QR code verifies", newResult.status === 200);
+        noErrors("warranty card");
+
+        // Verification screen with typed link.
+        await openModule("qr-verification");
+        setValue($('[name="opaqueToken"]'), `${base}/web/?page=verify#token=${newToken}`);
+        click($("#qrVerificationForm button[type=submit]"));
+        const valid = await waitFor(() => $(".verification-result.is-valid"));
+        check("verification accepts a pasted link and shows a valid result", Boolean(valid));
+        check("verification shows no customer data", !pageText().includes(CUSTOMER_NAME));
+        noErrors("qr verification");
+
+        // Staff claim submission → decision → repair → resolve → close.
+        await openModule("claims", `&new=1&warranty=${warrantyId}`);
+        await waitFor(() => $$("fieldset.record-picker").length >= 2 && !$$("fieldset.record-picker")[1].querySelector(".record-picker-summary").hidden, 15000);
+        check("claim form preselects the customer and warranty", $$("fieldset.record-picker").length >= 2);
+        setValue($('#claimCreateForm [name="description"]'), "Screen flickers after the latest update (E2E).");
+        click($('#claimCreateForm button[type="submit"]'));
+        await waitForNavigation((href) => /module=claims&id=\d+/.test(href));
+        await moduleReady();
+        const claimId = new URL(win().location.href).searchParams.get("id");
+        check("claim detail shows product and customer names", pageText().includes(MODEL) && pageText().includes(CUSTOMER_NAME));
+        check("claim detail shows the progress steps", $$(".progress-step").length === 5);
+        setValue($('[name="decisionReason"]'), "");
+        await clickButton("Reject claim");
+        await waitFor(() => text(".inline-error"));
+        check("rejecting without a reason is explained", /reason/i.test(text(".inline-error")));
+        await clickButton("Approve claim");
+        await confirmDialog();
+        await waitForText("Open a repair");
+        await moduleReady();
+        check("approved claim offers repair and replacement", Boolean($("#repairCreateForm")) && Boolean(buttonByText("Request replacement")));
+        setValue($('#repairCreateForm [name="repairNotes"]'), "Replace display ribbon.");
+        click($('#repairCreateForm button[type="submit"]'));
+        await waitForToast("opened");
+        await moduleReady();
+        await waitFor(() => $$(".status-list-item").length > 0);
+        const repairLink = $(".status-list-item a[href*='module=repairs']");
+        check("claim lists the new repair", Boolean(repairLink));
+        check("resolve is unavailable while the repair is open, with a reason", /Finish or cancel the open repair/.test(pageText()));
+        await open(repairLink.href);
+        await moduleReady();
+        check("repair page shows customer and product", pageText().includes(CUSTOMER_NAME) && pageText().includes(MODEL));
+        setValue($('#repairUpdateForm [name="repairStatus"]'), "completed");
+        click($('#repairUpdateForm button[type="submit"]'));
+        await confirmDialog();
+        await waitForToast("Repair updated");
+        await moduleReady();
+        check("completed repair can no longer be changed", /finished and can no longer be changed/.test(pageText()));
+        await open(`${web}?page=module&module=claims&id=${claimId}`);
+        await moduleReady();
+        await clickButton("Mark as resolved");
+        await confirmDialog();
+        await waitForToast("resolved");
+        await moduleReady();
+        await clickButton("Close claim");
+        await confirmDialog();
+        await waitForToast("closed");
+        await moduleReady();
+        check("claim closes and explains no further changes", /This claim is closed/.test(pageText()));
+        noErrors("claim workflow");
+        noRawData("claim workflow");
+
+        // Claims list filter and search.
+        await openModule("claims", "&status=closed");
+        check("claims list honours the status link", $('#claimFilterForm [name="status"]').value === "closed" && pageText().includes(`CLM-`));
+        setValue($('#claimFilterForm [name="q"]'), CUSTOMER_NAME);
+        click($('#claimFilterForm button[type="submit"]'));
+        await waitFor(() => !pageText().includes("Loading claims"));
+        await sleep(400);
+        check("claims search by customer name works", $$("#claimFilterForm ~ .table-region tbody tr").length >= 1 && pageText().includes(CUSTOMER_NAME));
+
+        // Replacement request from a freshly approved claim.
+        const freshClaim = await apiAs("POST", `/warranties/${warrantyId}/claims`, { description: "Device will not charge at all (E2E replacement path)." });
+        const candidate = freshClaim.json?.data;
+        if (candidate) await apiAs("POST", `/claims/${candidate.id}/decision`, { decision: "approved", reason: "Unit cannot be repaired." });
+        check("a second claim was approved for the replacement path", Boolean(candidate));
+        if (candidate) {
+            await open(`${web}?page=module&module=claims&id=${candidate.id}`);
+            await moduleReady();
+            await clickButton("Request replacement");
+            await confirmDialog();
+            await waitForToast("sent for approval");
+            await moduleReady();
+            check("replacement request is listed on the claim", $$(".status-list-item").some((item) => item.textContent.includes("RPL-") && item.textContent.includes("Pending")));
+            check("second replacement request is explained as unavailable", /already has a replacement request/.test(pageText()));
+            env.pendingReplacementClaim = candidate.id;
+        }
+        await openModule("replacements", "&status=pending");
+        check("replacement queue filters pending requests", $('#replacementFilterForm [name="status"]').value === "pending" && $$("#replacementFilterForm ~ .table-region tbody tr").length >= 1);
+        await openModule("repairs", "&status=completed");
+        check("repair queue filters by status", $$("#repairFilterForm ~ .table-region tbody tr").length >= 1);
+        noErrors("service queues");
+
+        // Unit lookup by serial number shows history.
+        await openModule("products");
+        setValue($('#unitLookupForm [name="unitValue"]'), SERIAL);
+        click($('#unitLookupForm button[type="submit"]'));
+        await waitFor(() => $(".unit-detail"));
+        check("unit lookup shows warranty history", Boolean($(".unit-detail")) && $(".unit-detail").textContent.includes(CUSTOMER_NAME));
+        noErrors("unit lookup");
+        await apiSignOut();
+    },
+
+    async manager() {
+        // Own fixtures: one request to approve and complete, one that stays
+        // pending, and a warranty to revoke (no seed record is changed).
+        const fx = await serviceFixture("mgr", 3);
+        const fixtureWarranties = [];
+        for (const unit of fx.units) fixtureWarranties.push(await fixtureWarranty(fx.customer.id, unit.id));
+        const claimToApprove = await fixtureApprovedClaim(fixtureWarranties[0].id, "Screen stays black after a drop (E2E manager).");
+        const claimPending = await fixtureApprovedClaim(fixtureWarranties[1].id, "Speaker distorts at any volume (E2E manager).");
+        const toApprove = await fixtureCall("POST", `/claims/${claimToApprove.id}/replacements`, {}, 201);
+        const stillPending = await fixtureCall("POST", `/claims/${claimPending.id}/replacements`, {}, 201);
+        const revokeTarget = fixtureWarranties[2];
+        await formSignIn(accounts.manager);
+        const pending = await apiAs("GET", "/replacements?status=pending&limit=100");
+        const replacement = pending.json?.data?.find((row) => row.id === toApprove.id);
+        check("a pending replacement is waiting for the manager", Boolean(replacement));
+        await open(`${web}?page=dashboard`);
+        await waitFor(() => $$(".metric-card:not(.metric-skeleton)").length > 0, 20000);
+        await sleep(1500);
+        check("manager dashboard lists pending approvals", /Replacements awaiting approval/.test(pageText()) && $$(".data-card a[href*='module=replacements&id=']").length >= 1);
+        check("manager dashboard draws the monthly chart", Boolean($("svg.chart-svg")));
+        noErrors("manager dashboard");
+        if (replacement) {
+            await open(`${web}?page=module&module=replacements&id=${replacement.id}`);
+            await moduleReady();
+            await clickButton("Reject replacement");
+            await waitFor(() => text(".inline-error"));
+            check("manager must give a reason to reject", /reason/i.test(text(".inline-error")));
+            await clickButton("Approve replacement");
+            await confirmDialog();
+            await waitForToast("approved");
+            await moduleReady();
+            check("approved replacement explains staff complete it", /Waiting for staff to issue the replacement unit/.test(text(".next-step")) && Boolean($(".next-step.is-waiting")));
+            check("manager cannot complete a replacement", !$("#replacementFinalizeCard"));
+
+            // Staff complete the replacement the manager just approved.
+            await formSignIn(accounts.staff);
+            await open(`${web}?page=module&module=products&id=${replacement.product.id}`);
+            await moduleReady();
+            setValue($('#productItemCreateForm [name="serialNumber"]'), REPL_SERIAL);
+            click($('#productItemCreateForm button[type="submit"]'));
+            await waitForText("registered and in stock");
+            await open(`${web}?page=module&module=replacements&id=${replacement.id}`);
+            await moduleReady();
+            check("staff see the completion form for an approved replacement", Boolean($("#replacementFinalizeCard")));
+            await pick($("#replacementFinalizeCard fieldset.record-picker"), REPL_SERIAL);
+            await clickButton("Complete replacement", $("#replacementFinalizeCard"));
+            const transferText = await confirmDialog();
+            check("finalization confirms the transfer", /Complete this replacement/.test(transferText));
+            await waitFor(() => $(".registration-result .qr-panel"), 15000);
+            const replacementToken = tokenFromPanel($(".registration-result .qr-panel"));
+            check("finalization shows the new warranty and its QR", /^[a-f0-9]{64}$/.test(replacementToken) && /New warranty W-/.test(pageText()));
+            const verifiedReplacement = await verifyToken(replacementToken);
+            check("replacement QR verifies as active", verifiedReplacement.status === 200 && verifiedReplacement.json?.data?.warrantyStatus === "active", `HTTP ${verifiedReplacement.status} ${verifiedReplacement.json?.error?.code ?? ""}`);
+            const transferred = await apiAs("GET", `/warranties/${replacement.warrantyId}`);
+            check("original warranty is now transferred", transferred.json?.data?.status === "transferred");
+            const newWarrantyId = transferred.json?.data?.transferredToWarrantyId;
+            const newWarranty = await apiAs("GET", `/warranties/${newWarrantyId}`);
+            check("remaining coverage is preserved on the new warranty", newWarranty.json?.data?.expiresOn === transferred.json?.data?.expiresOn);
+            await open(`${web}?page=module&module=warranty-lookup&id=${replacement.warrantyId}`);
+            await moduleReady();
+            check("original warranty card links to the replacement", pageText().includes("Replaced by") && Boolean($(`a[href*="id=${newWarrantyId}"]`)));
+            check("transferred warranty cannot be reissued", !buttonByText("Create a new QR code"));
+            await open(`${web}?page=module&module=warranty-lookup&id=${newWarrantyId}`);
+            await moduleReady();
+            check("new warranty card shows where it came from", pageText().includes("Replaces"));
+            noErrors("replacement finalization");
+            await formSignIn(accounts.manager);
+        }
+        // Repairs and replacements: totals by status, progress and next step.
+        await openModule("repairs");
+        await waitFor(() => $$(".status-summary-value").length === 4 && $$(".status-summary-value").every((value) => /^\d/.test(value.textContent)), 20000);
+        const repairTotals = await apiAs("GET", "/repairs?status=requested&limit=1");
+        check("repair queue shows real totals by status", $$(".status-summary-card").length === 4 && text(".status-summary-requested .status-summary-value") === String(repairTotals.json?.meta?.total), `${text(".status-summary-requested .status-summary-value")} vs ${repairTotals.json?.meta?.total}`);
+        check("status totals link to the filtered queue", $(".status-summary-completed")?.getAttribute("href") === "?page=module&module=repairs&status=completed");
+        const someRepair = (await apiAs("GET", "/repairs?limit=1")).json?.data?.[0];
+        if (someRepair) {
+            await open(`${web}?page=module&module=repairs&id=${someRepair.id}`);
+            await moduleReady();
+            check("repair detail shows its progress", $$(".progress-steps-3 .progress-step").length === 3 && Boolean($(".progress-steps-3 [aria-current='step']") || someRepair.status === "completed"));
+            noErrors("repair detail");
+        }
+        await openModule("replacements");
+        await waitFor(() => $$(".status-summary-value").length === 4, 20000);
+        check("replacement queue shows four status totals", $$(".status-summary-card").length === 4);
+        const pendingReplacement = (await apiAs("GET", `/replacements/${stillPending.id}`)).json?.data;
+        check("the group's second request is still pending", pendingReplacement?.status === "pending");
+        if (pendingReplacement) {
+            await open(`${web}?page=module&module=replacements&id=${pendingReplacement.id}`);
+            await moduleReady();
+            check("pending replacement asks the manager to decide", /Next step/i.test(text(".next-step")) && $(".next-step a")?.getAttribute("href") === "#replacementDecision" && Boolean($("#replacementDecision")));
+            check("replacement shows original and replacement units side by side", $$(".unit-compare-item").length === 2 && /Chosen from stock/.test(text(".unit-compare")));
+            noErrors("replacement detail");
+        }
+        // Claims: managers decide but do not submit or request replacements.
+        await openModule("claims");
+        check("manager has no claim submission button", !buttonByText("Submit a claim", $("#moduleView")));
+        const approvedClaims = await apiAs("GET", "/claims?status=in_repair");
+        if (approvedClaims.json?.data?.[0]) {
+            await open(`${web}?page=module&module=claims&id=${approvedClaims.json.data[0].id}`);
+            await moduleReady();
+            check("manager sees why replacement requests are unavailable", /Replacement requests are made by staff/.test(pageText()));
+        }
+        // Reports.
+        await openModule("reports");
+        await waitFor(() => $(".report-summary .metric-card"), 20000);
+        check("reports show summary cards", $$(".report-summary .metric-card").length === 5);
+        check("reports draw monthly and status charts", Boolean($(".report-summary svg.chart-svg")) && $$(".report-summary .bar-chart").length >= 3);
+        check("report offers page and full CSV exports, honestly labelled", Boolean(buttonByText("Download this page (CSV)")) && Boolean(buttonByText("Download all matching rows (CSV)")));
+        setValue($('#reportFilterForm [name="category"]'), "transferred");
+        click($('#reportFilterForm button[type="submit"]'));
+        await waitFor(() => !pageText().includes("Loading report"));
+        await sleep(500);
+        check("transferred report lists the replacement transfer", $$("#warrantyReport tbody tr").some((row) => row.textContent.includes("Transferred")));
+        setValue($('#summaryFilterForm [name="summaryFrom"]'), "2020-01-01");
+        setValue($('#summaryFilterForm [name="summaryTo"]'), "2026-12-31");
+        click($('#summaryFilterForm button[type="submit"]'));
+        await waitFor(() => text("#summaryFilterForm + .form-error-slot .inline-error") || false, 3000);
+        check("summary refuses periods longer than 36 months", /36 months/.test(pageText()));
+        noErrors("reports");
+        noRawData("reports");
+        // Revoke the group's own warranty.
+        const target = revokeTarget;
+        if (target) {
+            await open(`${web}?page=module&module=warranty-lookup&id=${target.id}`);
+            await moduleReady();
+            check("manager can create a new QR code", Boolean(buttonByText("Create a new QR code")));
+            await clickButton("Revoke warranty");
+            await confirmDialog();
+            await waitForToast("revoked");
+            await moduleReady();
+            check("revoked warranty card explains no coverage", /revoked and no longer provides coverage/.test(pageText()) && !buttonByText("Create a new QR code"));
+        }
+        noErrors("manager revoke");
+        await apiSignOut();
+    },
+
+    async replacement() {
+        // Phase 5B rule: a replacement cannot be completed while a repair of the
+        // same claim is requested or in progress. Own fixtures: an approved claim
+        // with an open repair and an approved replacement request.
+        const fx = await serviceFixture("rule", 3);
+        const warranty = await fixtureWarranty(fx.customer.id, fx.units[0].id);
+        const claim = await fixtureApprovedClaim(warranty.id, "Phone restarts on its own (E2E open-repair rule).");
+        const repair = await fixtureCall("POST", `/claims/${claim.id}/repairs`, { notes: "Check the power button ribbon." }, 201);
+        const request = await fixtureCall("POST", `/claims/${claim.id}/replacements`, {}, 201);
+        await asRole("manager");
+        await fixtureCall("POST", `/replacements/${request.id}/decision`, { decision: "approved", reason: "Approved while the repair is assessed." }, 200);
+        const repairRef = repairReference(repair.id);
+        const replacementPage = `${web}?page=module&module=replacements&id=${request.id}`;
+        const repairHref = `?page=module&module=repairs&id=${repair.id}`;
+
+        // Manager: the approved request waits for the repair; no action offered.
+        await formSignIn(accounts.manager);
+        await open(replacementPage);
+        await moduleReady();
+        check("manager sees the replacement waiting for the open repair", Boolean($(".next-step.is-waiting")) && text(".next-step").includes(repairRef) && !$(".next-step a"), text(".next-step"));
+        noErrors("manager: replacement blocked by a repair");
+
+        // Staff: next step and completion card both point to the repair.
+        await formSignIn(accounts.staff);
+        await open(replacementPage);
+        await moduleReady();
+        check("staff next step sends them to the open repair", text(".next-step").includes(repairRef) && $(".next-step a")?.getAttribute("href") === repairHref, text(".next-step"));
+        let card = $("#replacementFinalizeCard");
+        check("completion card explains the open repair instead of offering the form", Boolean(card) && /still open/.test(card.textContent) && card.textContent.includes(repairRef) && !card.querySelector("fieldset.record-picker") && !buttonByText("Complete replacement", card), card?.textContent?.slice(0, 160));
+        check("the warning is announced to screen readers (role=alert)", card?.querySelector(".notice-banner")?.getAttribute("role") === "alert");
+        check("completion card links authorised staff to the repair", Boolean(card?.querySelector(`a[href="${repairHref}"]`)));
+        noErrors("staff: replacement blocked by a repair");
+        noRawData("staff: replacement blocked by a repair");
+        // The API refuses a direct call too: the screen is not the only guard.
+        const direct = await apiAs("POST", `/replacements/${request.id}/finalize`, { replacementProductItemId: fx.units[1].id });
+        check("API refuses finalization while the repair is open (409 OPEN_REPAIR_EXISTS)", direct.status === 409 && direct.json?.error?.code === "OPEN_REPAIR_EXISTS" && direct.json?.error?.details?.[0]?.repairId === repair.id, `HTTP ${direct.status} ${direct.json?.error?.code ?? ""}`);
+        check("the refused call left the repair open (never closed for you)", (await apiAs("GET", `/repairs/${repair.id}`)).json?.data?.status === "requested");
+        // Somali wording of the blocked state.
+        localStorage.setItem("dammaanad-language", "so");
+        await open(replacementPage);
+        await moduleReady();
+        check("Somali: the blocked state is explained in Somali", /weli wuu furan yahay/.test(text("#replacementFinalizeCard")) && !/still open/.test(text("#replacementFinalizeCard")) && /Fur dayactirka/.test(text("#replacementFinalizeCard")), text("#replacementFinalizeCard").slice(0, 160));
+        localStorage.setItem("dammaanad-language", "en");
+
+        // Staff finish the repair on its own page, then return to the replacement.
+        await open(replacementPage);
+        await moduleReady();
+        click($(`#replacementFinalizeCard a[href="${repairHref}"]`));
+        await waitForNavigation((href) => href.includes(`module=repairs&id=${repair.id}`));
+        await moduleReady();
+        setValue($('#repairUpdateForm [name="repairStatus"]'), "completed");
+        click($('#repairUpdateForm button[type="submit"]'));
+        await confirmDialog();
+        await waitForToast("Repair updated");
+        await moduleReady();
+        check("staff complete the repair through the normal repair page", /finished and can no longer be changed/.test(pageText()));
+        await open(replacementPage);
+        await moduleReady();
+        check("with the repair finished, staff get the completion form", Boolean($("#replacementFinalizeCard fieldset.record-picker")) && $(".next-step a")?.getAttribute("href") === "#replacementFinalizeCard");
+
+        // Race: another repair is opened after the form loaded; the server refuses.
+        const late = await apiAs("POST", `/claims/${claim.id}/repairs`, { notes: "Customer asked for a second look." });
+        check("another repair can still be opened before completion", late.status === 201, late.status);
+        const lateRef = repairReference(late.json?.data?.id);
+        await pick($("#replacementFinalizeCard fieldset.record-picker"), fx.units[1].serialNumber);
+        await clickButton("Complete replacement", $("#replacementFinalizeCard"));
+        await confirmDialog();
+        const toast = await waitFor(() => Array.from(doc().querySelectorAll(".toast")).find((element) => /still open/.test(element.textContent)), 15000);
+        check("the server refusal is shown as a plain-language message", Boolean(toast) && !/OPEN_REPAIR_EXISTS|409/.test(toast?.textContent ?? ""), toast?.textContent);
+        const reblocked = await waitFor(() => $("#replacementFinalizeCard.is-blocked") && text("#replacementFinalizeCard").includes(lateRef), 15000);
+        check("the page reloads into the blocked state naming the new repair", Boolean(reblocked) && text(".next-step").includes(lateRef));
+        check("nothing was issued: the chosen unit is still in stock", (await apiAs("GET", `/product-items/${fx.units[1].id}`)).json?.data?.issuedAsReplacement === false);
+        await apiAs("PATCH", `/repairs/${late.json?.data?.id}`, { status: "cancelled" });
+        await clickButton("Check again", $("#replacementFinalizeCard"));
+        const restored = await waitFor(() => $("#replacementFinalizeCard fieldset.record-picker"), 15000);
+        check("after the repair is cancelled, Check again brings back the form", Boolean(restored));
+
+        // Completion succeeds once every repair of the claim is closed.
+        await pick($("#replacementFinalizeCard fieldset.record-picker"), fx.units[1].serialNumber);
+        await clickButton("Complete replacement", $("#replacementFinalizeCard"));
+        await confirmDialog();
+        await waitFor(() => $(".registration-result .qr-panel"), 15000);
+        check("the replacement completes once every repair is closed", /New warranty W-/.test(pageText()));
+        // The summary above the result must not keep the old "approved" state.
+        const summaryUpdated = await waitFor(() => {
+            const summary = $("#moduleView .module-card");
+            return summary && summary.querySelector(".record-header .status-finalized") && !summary.querySelector(".next-step") && summary.querySelector(".unit-compare-item.is-issued") && /W-\d{6}/.test(summary.querySelector(".detail-grid")?.textContent ?? "");
+        }, 10000);
+        check("after completion the summary shows Finalized, the issued unit and the new warranty, with no stale next step", Boolean(summaryUpdated), text("#moduleView .module-card .record-header") + " | " + text("#moduleView .module-card .next-step"));
+        check("the one-time QR code stays on screen after the summary refresh", Boolean($(".registration-result .qr-panel")));
+        const after = (await apiAs("GET", `/claims/${claim.id}`)).json?.data;
+        check("the claim is resolved and none of its repairs is unfinished", after?.status === "resolved" && (after?.repairs ?? []).every((item) => ["completed", "cancelled"].includes(item.status)), JSON.stringify(after?.repairs?.map((item) => item.status)));
+        noErrors("replacement after repair closure");
+        noRawData("replacement after repair closure");
+        await apiSignOut();
+    },
+
+    async admin() {
+        // Own fixture: an unlinked customer record for the account-linking check.
+        await asRole("staff");
+        const linkTarget = await fixtureCall("POST", "/customers", { fullName: `Ilhaan Cali ${RUN_NAME} Admin`, phone: fixturePhone() }, 201);
+        await formSignIn(accounts.admin);
+        await open(`${web}?page=dashboard`);
+        await waitFor(() => $$(".metric-card:not(.metric-skeleton)").length > 0, 20000);
+        await sleep(1500);
+        check("admin dashboard shows role distribution and system status", /Installed|Not installed/.test(pageText()) && $$(".bar-chart").length >= 1);
+        noErrors("admin dashboard");
+        await openModule("users-and-roles");
+        check("user directory lists accounts with roles", $$("tbody tr").length >= 5 && $$(".role-badge").length >= 5);
+        check("user directory never shows password hashes", !/\$2y\$|\$argon/.test(pageText()));
+        setValue($('#userFilterForm [name="role"]'), "staff");
+        click($('#userFilterForm button[type="submit"]'));
+        await sleep(800);
+        check("user directory filters by role", $$("tbody .role-badge").every((badge) => badge.textContent.trim() === "Staff"));
+
+        // Create a staff account.
+        await openModule("users-and-roles", "&new=1");
+        setValue($('#userCreateForm [name="fullName"]'), `Nimco Staff ${RUN_NAME}`);
+        setValue($('#userCreateForm [name="email"]'), `e2e.staff2.${RUN}@example.test`);
+        const staffRole = Array.from($('#userCreateForm [name="roleId"]').options).find((option) => option.textContent.trim() === "Staff");
+        setValue($('#userCreateForm [name="roleId"]'), staffRole.value);
+        check("role choice shows its description", /Registers customers/.test(pageText()));
+        click($('#userCreateForm button[type="submit"]'));
+        await waitFor(() => $(".temporary-password"), 15000);
+        const temporary = $(".temporary-password .verification-code-value")?.textContent.trim() ?? "";
+        check("new account shows a one-time temporary password", temporary.length >= 10);
+        const accountLink = buttonByText("Open account");
+        const staffTwoId = new URL(accountLink.href).searchParams.get("id");
+        noErrors("create account");
+
+        // Customer account linked to a customer record.
+        const ilhaan = (await apiAs("GET", `/customers/${linkTarget.id}`)).json?.data;
+        check("the group's own customer record is not linked yet", Boolean(ilhaan) && !ilhaan.userId);
+        if (ilhaan) {
+            await open(`${web}?page=module&module=customers&id=${ilhaan.id}`);
+            await moduleReady();
+            check("admin sees a read-only customer record with an account link", Boolean(buttonByText("Create an online account")) && !buttonByText("Edit details"));
+            click(buttonByText("Create an online account"));
+            await waitForNavigation((href) => href.includes("new=1"));
+            await moduleReady();
+            await waitFor(() => !$("fieldset.record-picker .record-picker-summary").hidden, 10000);
+            check("customer account form preselects the customer record", $("fieldset.record-picker .record-picker-summary").textContent.includes("Ilhaan"));
+            setValue($('#userCreateForm [name="email"]'), `e2e.ilhaan.${RUN}@example.test`);
+            click($('#userCreateForm button[type="submit"]'));
+            await waitFor(() => $(".temporary-password"), 15000);
+            check("customer account is created and linked", Boolean($(".temporary-password")));
+        }
+
+        // Manage the staff account: role change, deactivate, activate, reset.
+        await open(`${web}?page=module&module=users-and-roles&id=${staffTwoId}`);
+        await moduleReady();
+        const managerRole = Array.from($('[name="roleId"]').options).find((option) => option.textContent.trim() === "Manager");
+        setValue($('[name="roleId"]'), managerRole.value);
+        await clickButton("Save role");
+        await confirmDialog();
+        await waitForToast("Role updated");
+        await moduleReady();
+        check("role change is saved", $$(".role-badge").some((badge) => badge.textContent.trim() === "Manager"));
+        setValue($('[name="roleId"]'), Array.from($('[name="roleId"]').options).find((option) => option.textContent.trim() === "Customer").value);
+        await sleep(300);
+        check("choosing the customer role asks for the customer record in the same card", Boolean($$(".role-management-grid fieldset.record-picker").find((f) => !f.hidden)));
+        await clickButton("Save role");
+        await waitFor(() => $$(".role-management-grid fieldset.record-picker .field-error").map((e) => e.textContent).find(Boolean));
+        check("customer role without a chosen record is explained", $$(".role-management-grid fieldset.record-picker .field-error").some((e) => /Choose the customer record/.test(e.textContent)));
+        const directCustomerRole = await apiAs("PUT", `/users/${staffTwoId}/role`, { roleId: 4 });
+        check("API refuses the customer role without a customer record", directCustomerRole.status === 422 && directCustomerRole.json?.error?.details?.[0]?.code === "CUSTOMER_LINK_REQUIRED");
+        setValue($('[name="roleId"]'), managerRole.value);
+        await clickButton("Deactivate account");
+        await confirmDialog();
+        await waitForToast("deactivated");
+        await moduleReady();
+        check("deactivated account shows inactive", /Inactive/.test(pageText()));
+        await clickButton("Activate account");
+        await confirmDialog();
+        await waitForToast("activated");
+        await moduleReady();
+        await clickButton("Reset password");
+        await confirmDialog();
+        await waitFor(() => $(".temporary-password"), 15000);
+        const resetPassword = $(".temporary-password .verification-code-value")?.textContent.trim() ?? "";
+        check("password reset shows a new temporary password once", resetPassword.length >= 10 && resetPassword !== temporary);
+        noErrors("manage account");
+        noRawData("manage account");
+
+        // Own account protections.
+        await open(`${web}?page=module&module=users-and-roles&id=${accounts.admin.id}`);
+        await moduleReady();
+        check("own account cannot be deactivated or reset here", $$("button").filter((b) => /Deactivate account|Reset password/.test(b.textContent)).every((b) => b.disabled));
+        // Last-administrator rule: make the E2E admin the only active administrator
+        // (the other administrators are deactivated, then restored), then try to
+        // remove its own role through the screen.
+        const admins = await apiAs("GET", "/users?role=administrator&status=active&limit=100");
+        const others = (admins.json?.data ?? []).filter((account) => account.id !== accounts.admin.id);
+        for (const other of others) await apiAs("PATCH", `/users/${other.id}`, { isActive: false });
+        await open(`${web}?page=module&module=users-and-roles&id=${accounts.admin.id}`);
+        await moduleReady();
+        await clickButton("Remove role");
+        await confirmDialog();
+        const lastAdminMessage = await waitFor(() => $$(".role-management-grid .form-error-slot").map((slot) => slot.textContent.trim()).find(Boolean), 10000);
+        check("removing the last active administrator is refused with an explanation", Boolean(lastAdminMessage) && /administrator/i.test(lastAdminMessage) && !/LAST_ADMINISTRATOR/.test(lastAdminMessage), lastAdminMessage);
+        const stillAdmin = await apiAs("GET", `/users/${accounts.admin.id}`);
+        check("the last administrator keeps the role", stillAdmin.json?.data?.role === "administrator");
+        for (const other of others) await apiAs("PATCH", `/users/${other.id}`, { isActive: true });
+
+        // Read-only operational views.
+        const claims = await apiAs("GET", "/claims?limit=1");
+        if (claims.json?.data?.[0]) {
+            await open(`${web}?page=module&module=claims&id=${claims.json.data[0].id}`);
+            await moduleReady();
+            check("admin claim view is read-only with an explanation", /Administrators can view claims but not change them/.test(pageText()) && !buttonByText("Approve claim"));
+        }
+        await openModule("repairs");
+        check("admin can view the repair queue", $$("#repairFilterForm ~ .table-region tbody tr").length >= 1);
+        noErrors("admin read-only");
+        await apiSignOut();
+
+        // Mandatory password change after the reset.
+        const signedIn = await formSignIn({ email: `e2e.staff2.${RUN}@example.test` }, resetPassword);
+        check("reset account signs in with the temporary password", Boolean(signedIn));
+        await waitForNavigation((href) => href.includes("module=profile"));
+        await moduleReady();
+        check("reset account is sent to the password change screen", win().location.href.includes("module=profile") && /must choose a new password/.test(pageText()));
+        check("navigation is limited until the password is changed", $$("#sidebarNav a").length === 1);
+        await open(`${web}?page=module&module=claims`);
+        await waitForNavigation((href) => href.includes("module=profile"));
+        check("other screens redirect to the password change", win().location.href.includes("module=profile"));
+        const blocked = await apiAs("GET", "/customers");
+        check("direct API requests are refused until the password is changed", blocked.status === 403 && blocked.json?.error?.code === "PASSWORD_CHANGE_REQUIRED");
+        const meWhileForced = await apiAs("GET", "/me");
+        check("the session itself stays readable for the password screen", meWhileForced.status === 200 && meWhileForced.json?.data?.passwordChangeRequired === true);
+        await moduleReady();
+        setValue($('#passwordForm [name="currentPassword"]'), resetPassword);
+        setValue($('#passwordForm [name="newPassword"]'), "short");
+        check("strength meter reacts to the new password", Boolean($(".password-meter[data-level]")?.dataset.level));
+        setValue($('#passwordForm [name="confirmPassword"]'), "short");
+        click($('#passwordForm button[type="submit"]'));
+        await waitFor(() => text("#passwordForm .inline-error"));
+        check("weak password is explained before sending", /needs/.test(text("#passwordForm .inline-error")));
+        const fresh = `Nimco-${Math.random().toString(36).slice(2, 10)}-Pw!`;
+        setValue($('#passwordForm [name="newPassword"]'), fresh);
+        setValue($('#passwordForm [name="confirmPassword"]'), fresh);
+        click($('#passwordForm button[type="submit"]'));
+        const back = await waitForNavigation((href) => href.includes("page=dashboard"), 15000);
+        check("after changing the password the dashboard opens", Boolean(back), back ? "" : `${frameState()}; ${await loadDiagnosis()}`);
+        await waitFor(() => $$(".metric-card:not(.metric-skeleton)").length > 0, 20000);
+        check("full navigation returns after the change", $$("#sidebarNav a").length > 3);
+        const afterChange = await apiAs("GET", "/customers");
+        check("direct API access returns after the change", afterChange.status === 200);
+        noErrors("mandatory password change");
+        await apiSignOut();
+    },
+
+    async customer() {
+        const originalCustomerPassword = accounts.customer.password;
+        await formSignIn(accounts.customer);
+        // Give the customer a warranty through staff so the screens have data.
+        await apiSignIn(accounts.staff);
+        const products = await apiAs("GET", "/products?q=PH-E2E");
+        let productId = products.json?.data?.[0]?.id;
+        if (!productId) {
+            const created = await apiAs("POST", "/products", { sku: `PH-E2E-C${RUN.toUpperCase()}`, brand: "Nokia", model: `G42 ${RUN_NAME}`, category: "Smartphone" });
+            productId = created.json?.data?.id;
+        }
+        const unit = await apiAs("POST", `/products/${productId}/items`, { serialNumber: `SN-E2E-CUST-${Date.now()}` });
+        const today = new Date().toISOString().slice(0, 10);
+        const registered = await apiAs("POST", "/warranties", { customerId: accounts.customer.customerId, productItemId: unit.json?.data?.id, purchaseDate: today, coverageStart: today, coverageDurationDays: 365 });
+        check("staff registered a warranty for the customer", registered.status === 201);
+        await apiSignIn(accounts.customer);
+        await open(`${web}?page=dashboard`);
+        await waitFor(() => $(".warranty-tile"), 20000);
+        check("customer dashboard shows digital warranty tiles", $$(".warranty-tile").length >= 1 && Boolean($(".warranty-tile .coverage-meter")));
+        noErrors("customer dashboard");
+        noRawData("customer dashboard");
+        await openModule("my-warranties");
+        await waitFor(() => $$("tbody tr").length > 0, 20000);
+        // Every unit this customer owns was registered by this group (serial SN-E2E-CUST-...).
+        check("customer sees only their own warranties", $$("tbody tr").length >= 1 && $$("tbody tr").every((row) => row.textContent.includes("SN-E2E-CUST-")), $$("tbody tr").map((row) => row.textContent.slice(0, 60)).join(" | "));
+        const warrantyLink = $("tbody a[href*='id=']");
+        await open(warrantyLink.href);
+        await moduleReady();
+        check("customer warranty card hides the customer row", $$(".detail-item dt").every((term) => term.textContent.trim() !== "Customer") && /days of coverage remaining/.test(pageText()));
+        check("customer can create a new QR code for their warranty", Boolean(buttonByText("Create a new QR code")));
+        await clickButton("Submit a claim", $("#moduleView"));
+        await waitForNavigation((href) => href.includes("submit-claim") && href.includes("warranty="));
+        await moduleReady();
+        await waitFor(() => !$("fieldset.record-picker .record-picker-summary").hidden, 10000);
+        check("claim form preselects the customer's warranty", !$("fieldset.record-picker .record-picker-summary").hidden);
+        setValue($('#claimCreateForm [name="description"]'), "Battery drains within two hours (E2E).");
+        click($('#claimCreateForm button[type="submit"]'));
+        await waitForNavigation((href) => /module=claim-tracking&id=\d+/.test(href));
+        await moduleReady();
+        check("customer claim page shows progress and an explanation", $$(".progress-step").length === 5 && /waiting for review/.test(pageText()));
+        check("customer claim page has no staff actions", !buttonByText("Approve claim") && !$("#repairCreateForm"));
+        noErrors("customer claim");
+        // Another customer's claim is not visible.
+        const others = await apiAs("GET", "/claims/1");
+        check("another customer's claim is hidden (404)", others.status === 404);
+        await open(`${web}?page=module&module=claim-tracking&id=1`);
+        await moduleReady();
+        check("opening another customer's claim shows a friendly not-found message", /not found|could not be found|lama helin/i.test(pageText()) && !/NOT_FOUND/.test(pageText()));
+        await openModule("submit-claim");
+        await waitFor(() => $$(".record-picker-option").length >= 1);
+        check("warranty with an open claim is disabled with a reason", $$(".record-picker-option.is-disabled").some((option) => /open claim/.test(option.textContent)));
+        await openModule("repairs");
+        check("customer repairs page loads", Boolean($("#repairFilterForm")) && !$('#repairFilterForm [name="q"]'));
+        await openModule("replacements");
+        check("customer replacements page loads", Boolean($("#replacementFilterForm")));
+        // Profile.
+        await openModule("profile");
+        check("profile no longer says contact your administrator", !/contact your administrator|read-only/i.test($("#moduleView").innerText));
+        setValue($('#profileForm [name="phone"]'), "+252610000222");
+        click($('#profileForm button[type="submit"]'));
+        await waitForToast("profile has been saved");
+        await moduleReady();
+        check("profile phone change is saved", pageText().includes("+252610000222"));
+        setValue($('#profileForm [name="email"]'), "e2e.customer.new@example.test");
+        check("changing the email asks for the current password", !$('#profileForm [name="emailCurrentPassword"]').closest(".form-field").hidden);
+        setValue($('#profileForm [name="email"]'), accounts.customer.email);
+        const fresh = `Sahra-${Math.random().toString(36).slice(2, 10)}-Pw!`;
+        setValue($('#passwordForm [name="currentPassword"]'), "wrong-password-123");
+        setValue($('#passwordForm [name="newPassword"]'), fresh);
+        setValue($('#passwordForm [name="confirmPassword"]'), fresh);
+        click($('#passwordForm button[type="submit"]'));
+        await waitFor(() => text("#passwordForm .form-error-slot"));
+        check("wrong current password is explained", text("#passwordForm .form-error-slot").length > 0 && !/CURRENT_PASSWORD|401|403/.test(text("#passwordForm .form-error-slot")), text("#passwordForm .form-error-slot"));
+        setValue($('#passwordForm [name="currentPassword"]'), accounts.customer.password);
+        setValue($('#passwordForm [name="newPassword"]'), fresh);
+        setValue($('#passwordForm [name="confirmPassword"]'), "different-value-123");
+        click($('#passwordForm button[type="submit"]'));
+        await waitFor(() => /do not match/.test(text("#passwordForm .form-error-slot")));
+        check("mismatched confirmation is explained", /do not match/.test(text("#passwordForm .form-error-slot")));
+        setValue($('#passwordForm [name="confirmPassword"]'), fresh);
+        click($('#passwordForm button[type="submit"]'));
+        await waitForToast("Password changed");
+        check("customer changes their password", true);
+        accounts.customer.password = fresh;
+        noErrors("customer profile");
+        await openModule("settings");
+        click($('#settingsForm [name="theme"][value="dark"]'));
+        check("settings switch the theme", doc().documentElement.dataset.theme === "dark");
+        click($('#settingsForm [name="theme"][value="light"]'));
+        check("settings are grouped into appearance, language, account and security", ["Appearance", "Language", "Account", "Security"].every((title) => $$(".module-card-title").some((h) => h.textContent.trim() === title)));
+        // Phase 5C: self-service recovery by email, with the administrator as the fallback.
+        check("settings explain password recovery by email and the administrator-assisted reset", /Use "Forgot password\?" on the sign-in page: we email a link that works once/.test(pageText()) && /Your administrator can also reset it/.test(pageText()));
+        noErrors("customer settings");
+        // Customer screens on a small phone.
+        for (const path of ["?page=dashboard", "?page=module&module=my-warranties", "?page=module&module=claim-tracking", "?page=module&module=submit-claim"]) {
+            await open(`${web}${path}`, 360, 780);
+            await waitFor(() => $$(".metric-card:not(.metric-skeleton)").length > 0 || $("#moduleView .module-content"), 20000);
+            await sleep(800);
+            const overflow = doc().documentElement.scrollWidth - 360;
+            check(`360px customer ${path}: no horizontal overflow`, overflow <= 1, `overflow ${overflow}px`);
+            noErrors(`360px customer ${path}`);
+        }
+        // Phone bottom bar: at most five items, labels never overlap, "More" holds the rest.
+        const barItems = $$("#mobileNav > .nav-item, #mobileNav > .mobile-more > .nav-item");
+        check("360px customer bottom bar has at most five items", barItems.length <= 5 && barItems.length >= 4, barItems.length);
+        const boxes = barItems.map((item) => item.getBoundingClientRect());
+        check("360px customer bottom bar items do not overlap", boxes.every((box, index) => index === 0 || box.left >= boxes[index - 1].right - 1));
+        check("360px customer bottom bar labels fit their item", barItems.every((item) => { const label = item.querySelector(".nav-label"); return !label || label.getBoundingClientRect().width <= item.getBoundingClientRect().width + 1; }));
+        click($("#mobileMoreButton"));
+        await sleep(200);
+        const moreLinks = $$("#mobileMoreMenu a").map((anchor) => new URL(anchor.href).searchParams.get("module"));
+        check("More menu opens with the remaining destinations", !$("#mobileMoreMenu").hidden && $("#mobileMoreButton").getAttribute("aria-expanded") === "true" && ["repairs", "replacements", "qr-verification", "settings", "profile"].every((module) => moreLinks.includes(module)), moreLinks.join(","));
+        doc().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await sleep(100);
+        check("Escape closes the More menu", $("#mobileMoreMenu").hidden);
+        // Sign out from the profile.
+        await openModule("profile");
+        await clickButton("Sign out of this device");
+        const out = await waitForSignInPage();
+        check("sign out returns to the sign-in page", Boolean(out), frameState());
+        const after = await apiCall("GET", "/me");
+        check("session is ended on the server", after.status === 401);
+        // Put the original synthetic password back so the group can run again.
+        if (originalCustomerPassword !== accounts.customer.password && await apiSignIn(accounts.customer)) {
+            const restored = await apiAs("POST", "/me/password", { currentPassword: accounts.customer.password, newPassword: originalCustomerPassword });
+            if (restored.status === 200) accounts.customer.password = originalCustomerPassword;
+            check("synthetic customer password restored for the next run", restored.status === 200, restored.status);
+            await apiSignOut();
+        }
+    },
+
+    async shell() {
+        // Desktop: collapse and expand the sidebar; the choice is remembered.
+        localStorage.removeItem("dammaanad-sidebar");
+        await apiSignIn(accounts.staff);
+        await open(`${web}?page=dashboard`, 1366, 800);
+        await waitFor(() => $$(".metric-card:not(.metric-skeleton)").length > 0, 20000);
+        const toggle = $("#sidebarCollapse");
+        check("sidebar collapse button is visible on desktop", Boolean(toggle) && toggle.offsetParent !== null && toggle.getAttribute("aria-expanded") === "true");
+        // Headless virtual time does not finish CSS transitions; measure the end state.
+        const noMotion = doc().createElement("style");
+        noMotion.textContent = ".sidebar, .workspace { transition: none !important; }";
+        doc().head.append(noMotion);
+        click(toggle);
+        await sleep(400);
+        check("sidebar collapses", doc().body.classList.contains("sidebar-collapsed") && toggle.getAttribute("aria-expanded") === "false");
+        check("collapsed sidebar is narrow", $(".sidebar").getBoundingClientRect().width <= 90, $(".sidebar").getBoundingClientRect().width);
+        check("collapse button label changes to expand", /expand/i.test(toggle.getAttribute("aria-label") ?? ""), toggle.getAttribute("aria-label"));
+        check("collapsed navigation keeps accessible names", $$("#sidebarNav a").every((anchor) => anchor.textContent.trim().length > 0 || anchor.getAttribute("aria-label")));
+        const firstNav = $("#sidebarNav a");
+        firstNav.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        firstNav.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+        await sleep(200);
+        const tip = $(".nav-tooltip");
+        check("collapsed navigation shows a tooltip", Boolean(tip) && !tip.hidden && tip.textContent.trim() === firstNav.textContent.trim(), tip?.textContent);
+        await open(`${web}?page=module&module=claims`, 1366, 800);
+        await waitFor(() => $("#moduleView .module-content"), 20000);
+        check("collapsed sidebar is remembered after navigation", doc().body.classList.contains("sidebar-collapsed"));
+        click($("#sidebarCollapse"));
+        await sleep(300);
+        check("sidebar expands again", !doc().body.classList.contains("sidebar-collapsed") && localStorage.getItem("dammaanad-sidebar") === "expanded");
+        noErrors("sidebar collapse");
+
+        // Account menu.
+        const trigger = $("#accountMenuButton");
+        const menu = $("#accountDropdown");
+        check("account menu starts closed", trigger.getAttribute("aria-expanded") === "false" && menu.hidden);
+        click(trigger);
+        await sleep(150);
+        check("account menu opens", trigger.getAttribute("aria-expanded") === "true" && !menu.hidden);
+        const items = $$("#accountDropdown a, #accountDropdown button").map((element) => element.textContent.trim());
+        check("account menu offers profile, settings, password and sign out", ["My profile", "Settings", "Change password", "Sign out"].every((label) => items.some((item) => item.includes(label))), items.join(" | "));
+        check("account menu shows the signed-in name", text("#accountMenuName").includes(accounts.staff.name.split(" ")[0]));
+        menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await sleep(100);
+        check("Escape closes the account menu and returns focus", menu.hidden && doc().activeElement === trigger);
+        click(trigger);
+        await sleep(100);
+        doc().body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        doc().body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        await sleep(100);
+        check("clicking outside closes the account menu", menu.hidden);
+        click(trigger);
+        await sleep(100);
+        click($$("#accountDropdown a").find((anchor) => anchor.textContent.includes("Change password")));
+        const toPassword = await waitForNavigation((href) => href.includes("module=profile"));
+        await waitFor(() => $("#change-password"), 20000);
+        await sleep(600);
+        check("Change password opens the profile password section", Boolean(toPassword) && Boolean($("#change-password")));
+        noErrors("account menu");
+
+        // Small screens: drawer and dashboard shortcut.
+        await open(`${web}?page=module&module=customers`, 390, 800);
+        await waitFor(() => $("#moduleView .module-content"), 20000);
+        const shortcut = $("#dashboardShortcut");
+        check("390px: dashboard shortcut is visible", Boolean(shortcut) && shortcut.offsetParent !== null && shortcut.getAttribute("href") === "?page=dashboard" && Boolean(shortcut.getAttribute("aria-label")));
+        check("390px: sidebar collapse button is hidden", $("#sidebarCollapse").offsetParent === null);
+        click($("#mobileMenu"));
+        await sleep(400);
+        check("390px: drawer opens and locks page scroll", doc().body.classList.contains("drawer-open") && win().getComputedStyle(doc().body).overflow === "hidden");
+        check("390px: focus moves into the drawer", $(".sidebar")?.contains(doc().activeElement));
+        doc().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await sleep(400);
+        check("390px: Escape closes the drawer and restores focus", !doc().body.classList.contains("drawer-open") && doc().activeElement === $("#mobileMenu"));
+        click($("#mobileMenu"));
+        await sleep(400);
+        click($(".sidebar-scrim") ?? doc().body);
+        await sleep(400);
+        check("390px: clicking outside closes the drawer", !doc().body.classList.contains("drawer-open"));
+        click(shortcut);
+        const shortcutHome = await waitForNavigation((href) => href.includes("page=dashboard"));
+        check("390px: dashboard shortcut goes to the dashboard", Boolean(shortcutHome));
+        noErrors("mobile shell");
+
+        // Dates on the dashboard in Somali.
+        localStorage.setItem("dammaanad-language", "so");
+        await open(`${web}?page=dashboard`, 1366, 800);
+        await waitFor(() => $$(".metric-card:not(.metric-skeleton)").length > 0, 20000);
+        await sleep(600);
+        const months = ["Janaayo", "Febraayo", "Maarso", "Abriil", "Maajo", "Juun", "Luulyo", "Ogost", "Sebtembar", "Oktoobar", "Nofeembar", "Diseembar"];
+        check("Somali dashboard date uses Somali month names", months.some((month) => pageText().includes(month)));
+        check("Somali dashboard shows no English month names", !/\b(January|February|March|April|June|July|August|September|October|November|December)\b/.test(pageText()));
+        localStorage.setItem("dammaanad-language", "en");
+        await apiSignOut();
+
+        // Sign-in page fits common screens without hiding content.
+        const sizes = [[1366, 768], [1440, 900], [1536, 864], [1920, 900], [1920, 1080], [360, 800], [390, 844], [768, 1024]];
+        for (const [width, height] of sizes) {
+            for (const theme of ["light", "dark"]) {
+                localStorage.setItem("dammaanad-theme", theme);
+                await open(`${web}?page=login`, width, height);
+                await waitFor(() => $("#loginForm")?.dataset.ready === "true");
+                await sleep(300);
+                const root = doc().documentElement;
+                const label = `${width}x${height} ${theme} login`;
+                check(`${label}: no horizontal overflow`, root.scrollWidth - width <= 1, root.scrollWidth);
+                const submit = $("#loginSubmit");
+                const rect = submit.getBoundingClientRect();
+                if (width > 820) {
+                    check(`${label}: fits without vertical scrolling`, root.scrollHeight - height <= 1, `${root.scrollHeight}px tall`);
+                    check(`${label}: Sign in button is fully visible`, rect.bottom <= height && rect.top >= 0);
+                }
+                const inner = submit.querySelector("span, .button-label")?.getBoundingClientRect() ?? rect;
+                const contentCenter = (Math.min(...[...submit.children].map((child) => child.getBoundingClientRect().left)) + Math.max(...[...submit.children].map((child) => child.getBoundingClientRect().right))) / 2;
+                check(`${label}: Sign in label and arrow are centred`, Math.abs(contentCenter - (rect.left + rect.width / 2)) <= 3, `${contentCenter} vs ${rect.left + rect.width / 2}`);
+                const hidden = $$("#loginForm label, #loginForm input, #loginForm button, .login-note, .login-recovery").filter((element) => element.offsetParent !== null && win().getComputedStyle(element).visibility !== "hidden").filter((element) => {
+                    const box = element.getBoundingClientRect();
+                    return box.right > width + 1 || box.left < -1;
+                });
+                check(`${label}: no form content is clipped`, hidden.length === 0, hidden.map((element) => element.id || element.className).join(","));
+                check(`${label}: plain-language privacy note`, !/secure session authentication/i.test(pageText()) && /stay private to your account/.test(pageText()));
+            }
+        }
+        localStorage.setItem("dammaanad-theme", "light");
+    },
+
+    async responsive() {
+        await apiSignIn(accounts.staff);
+        const pages = [
+            ["dashboard", `${web}?page=dashboard`],
+            ["claims", `${web}?page=module&module=claims`],
+            ["registration", `${web}?page=module&module=warranty-registration`],
+            ["customers", `${web}?page=module&module=customers`]
+        ];
+        for (const width of [360, 390, 412, 768, 1024, 1366, 1536, 1920]) {
+            for (const theme of ["light", "dark"]) {
+                for (const [name, url] of pages) {
+                    // Saved preference, applied before first paint by the inline script in
+                    // web/index.php (same origin). Firefox hands a write from this page to a
+                    // newly created frame asynchronously, so make sure the frame can see the
+                    // preference (the precondition) before checking that it was applied.
+                    localStorage.setItem("dammaanad-theme", theme);
+                    await open(url, width, 800);
+                    if (win().localStorage.getItem("dammaanad-theme") !== theme) {
+                        await sleep(300);
+                        await open(url, width, 800);
+                    }
+                    check(`${width}px ${theme} ${name}: theme applied`, doc().documentElement.dataset.theme === theme, `stored ${win().localStorage.getItem("dammaanad-theme")}, shown ${doc().documentElement.dataset.theme}`);
+                    await waitFor(() => (name === "dashboard" ? $$(".metric-card:not(.metric-skeleton)").length > 0 : $("#moduleView .module-content")), 20000);
+                    await sleep(700);
+                    const overflow = doc().documentElement.scrollWidth - width;
+                    check(`${width}px ${theme} ${name}: no horizontal page overflow`, overflow <= 1, `overflow ${overflow}px`);
+                    const samples = $$(".module-card-title, .muted, .data-table td, .metric-label, .status-badge, .nav-item, .field-help").filter((element) => element.offsetParent !== null && element.textContent.trim()).slice(0, 40);
+                    const low = samples.map((element) => [element, contrast(win().getComputedStyle(element).color, effectiveBackground(element))]).filter(([, ratio]) => ratio < 4.5);
+                    check(`${width}px ${theme} ${name}: text contrast at least 4.5:1`, low.length === 0, low.slice(0, 3).map(([element, ratio]) => `${element.tagName}.${element.className} "${element.textContent.trim().slice(0, 30)}" ${win().getComputedStyle(element).color} on ${effectiveBackground(element)}:${ratio.toFixed(2)}`).join(", "));
+                    noErrors(`${width}px ${theme} ${name}`);
+                }
+            }
+            await open(`${web}?page=login`, width, 800);
+            await waitForNavigation(() => true);
+        }
+        // Somali text is longer: it must not break layouts.
+        localStorage.setItem("dammaanad-language", "so");
+        for (const width of [360, 768, 1366]) {
+            for (const [name, url] of pages) {
+                localStorage.setItem("dammaanad-theme", "light");
+                await open(url, width, 800);
+                await waitFor(() => (name === "dashboard" ? $$(".metric-card:not(.metric-skeleton)").length > 0 : $("#moduleView .module-content")), 20000);
+                await sleep(600);
+                check(`${width}px Somali ${name}: page is in Somali`, doc().documentElement.lang === "so");
+                check(`${width}px Somali ${name}: no horizontal page overflow`, doc().documentElement.scrollWidth - width <= 1, doc().documentElement.scrollWidth);
+                const clipped = $$(".button, .nav-item, .metric-label, .module-card-title, .status-badge").filter((element) => element.offsetParent !== null && element.scrollWidth > element.clientWidth + 2 && win().getComputedStyle(element).overflow !== "visible" && win().getComputedStyle(element).textOverflow !== "ellipsis");
+                check(`${width}px Somali ${name}: labels are not cut off`, clipped.length === 0, clipped.slice(0, 3).map((element) => element.textContent.trim().slice(0, 30)).join(" | "));
+                noErrors(`${width}px Somali ${name}`);
+            }
+        }
+        localStorage.setItem("dammaanad-language", "en");
+        // Touch targets on a phone: at least 24 x 24 px (WCAG 2.2 AA, 2.5.8).
+        for (const [name, url] of pages) {
+            await open(url, 390, 800);
+            await waitFor(() => (name === "dashboard" ? $$(".metric-card:not(.metric-skeleton)").length > 0 : $("#moduleView .module-content")), 20000);
+            await sleep(500);
+            const small = $$("button, .button, .nav-item, input:not([type=hidden]), select, .icon-button").filter((element) => element.offsetParent !== null).filter((element) => {
+                // A radio or checkbox inside its label is operated through the whole label.
+                const target = element.matches("input[type=radio], input[type=checkbox]") && element.closest("label") ? element.closest("label") : element;
+                const box = target.getBoundingClientRect();
+                return box.width > 0 && (box.height < 24 || box.width < 24);
+            });
+            check(`390px ${name}: touch targets are at least 24px`, small.length === 0, small.slice(0, 4).map((element) => `${element.tagName}.${element.className} ${Math.round(element.getBoundingClientRect().width)}x${Math.round(element.getBoundingClientRect().height)}`).join(", "));
+        }
+        // Phone tables become labelled rows; names and emails are not split letter by letter.
+        await apiSignIn(accounts.admin);
+        await open(`${web}?page=module&module=users-and-roles`, 390, 900);
+        await waitFor(() => $$("#moduleView .data-table tbody tr").length > 0, 20000);
+        await sleep(400);
+        const firstCell = $("#moduleView .data-table tbody td");
+        check("390px tables stack each row with its headings", firstCell?.dataset.label === "Person" && win().getComputedStyle($("#moduleView .data-table tbody tr")).display === "grid");
+        const nameBox = $("#moduleView .data-table tbody .person-cell-name")?.getBoundingClientRect();
+        check("390px user names have room (no letter-by-letter wrapping)", Boolean(nameBox) && nameBox.width > 90, nameBox?.width);
+        check("390px users page has no horizontal overflow", doc().documentElement.scrollWidth - 390 <= 1);
+        // Long serial numbers and IMEIs wrap inside their card instead of being cut off.
+        const anyRepair = (await apiAs("GET", "/repairs?limit=1")).json?.data?.[0];
+        if (anyRepair) {
+            await open(`${web}?page=module&module=repairs&id=${anyRepair.id}`, 390, 900);
+            await moduleReady();
+            const idBox = $(".record-product .identifier")?.getBoundingClientRect();
+            const cardBox = $(".record-product")?.closest(".surface-card, .module-card, section, article")?.getBoundingClientRect() ?? { right: 390 };
+            check("390px serial and IMEI stay inside the card", Boolean(idBox) && idBox.right <= Math.min(cardBox.right, 390) + 1, `${idBox?.right} > ${cardBox.right}`);
+        }
+        // Chart labels keep their size on wide screens.
+        for (const width of [1366, 1920]) {
+            await open(`${web}?page=dashboard`, width, 1100);
+            await waitFor(() => $(".chart-svg"), 20000);
+            // The chart redraws from a ResizeObserver once the layout settles (scroll bars,
+            // late cards): wait for that redraw instead of a fixed pause, then check it.
+            // Under headless virtual time the frame can stop producing rendering frames
+            // (no requestAnimationFrame, no ResizeObserver callbacks) for several virtual
+            // seconds after a navigation, so the wait allows up to 20 s. The condition is
+            // unchanged and the failure message records whether the frame was rendering.
+            await waitFor(() => {
+                const drawn = $(".chart-svg");
+                return drawn && drawn.getBoundingClientRect().width >= drawn.closest(".chart-scroll").getBoundingClientRect().width - 4;
+            }, 20000);
+            await sleep(300);
+            const svg = $(".chart-svg");
+            const axis = $(".chart-axis");
+            const scale = svg.getBoundingClientRect().width / Number(svg.getAttribute("viewBox").split(" ")[2]);
+            check(`${width}px chart is drawn at 1:1 scale`, Math.abs(scale - 1) < 0.02, scale.toFixed(3));
+            check(`${width}px chart labels stay 11px`, Math.abs(axis.getBoundingClientRect().height - 11 * 1.2) < 6 && win().getComputedStyle(axis).fontSize === "11px", win().getComputedStyle(axis).fontSize);
+            const rafFires = await Promise.race([new Promise((resolve) => win().requestAnimationFrame(() => resolve(true))), sleep(2000).then(() => false)]);
+            const current = $(".chart-svg");
+            const svgWidth = current.getBoundingClientRect().width;
+            const scrollWidth = current.closest(".chart-scroll").getBoundingClientRect().width;
+            check(`${width}px chart fills its card`, svgWidth >= scrollWidth - 4, `chart ${svgWidth.toFixed(1)}px in ${scrollWidth.toFixed(1)}px; charts on page ${$$(".chart-svg").length}; frame rendering (rAF) ${rafFires}; frame visible ${doc().visibilityState}; viewBox ${current.getAttribute("viewBox")}; frame errors: ${frameErrors.slice(0, 3).join(" | ") || "none"}`);
+        }
+        await apiSignOut();
+        for (const width of [360, 390, 768]) {
+            await open(`${web}?page=login`, width, 800);
+            await waitFor(() => $("#loginForm")?.dataset.ready === "true");
+            const overflow = doc().documentElement.scrollWidth - width;
+            check(`${width}px login: no horizontal overflow`, overflow <= 1, `overflow ${overflow}px`);
+            const icon = $(".input-with-icon .icon, .input-with-icon svg");
+            const email = $("#email");
+            if (icon && email) {
+                const textStart = email.getBoundingClientRect().left + parseFloat(win().getComputedStyle(email).paddingLeft);
+                check(`${width}px login: icon does not overlap the text`, textStart >= icon.getBoundingClientRect().right - 1);
+            }
+        }
+    },
+    // Phase 5C: forgot password, the emailed link and the reset page.
+    async recovery() {
+        const account = accounts.recovery;
+        const mailbox = async (to) => (await fetch(`/__e2e_mail?to=${encodeURIComponent(to)}`, { cache: "no-store" })).json();
+        await apiSignOut();
+        await open(`${web}?page=login`);
+        await waitFor(() => $("#loginForm")?.dataset.ready === "true");
+        const forgot = $("a.forgot-link");
+        check("login: 'Forgot password?' link below the password field, after it in the keyboard order", Boolean(forgot) && Boolean($("#password").compareDocumentPosition(forgot) & 4) && Boolean(forgot.compareDocumentPosition($("#loginSubmit")) & 4) && forgot.textContent.trim() === "Forgot password?" && forgot.getAttribute("href") === "?page=forgot-password");
+        check("login: no longer says passwords cannot be recovered", !/cannot be recovered|no self-service/i.test(pageText()));
+        const loginFits = doc().documentElement.scrollHeight <= win().innerHeight + 1;
+        check("login still fits one screen at 1366×900", loginFits, `${doc().documentElement.scrollHeight}px`);
+        click(forgot);
+        await waitForNavigation((href) => href.includes("page=forgot-password"));
+        const ready = await waitFor(() => $("#recoveryForm")?.dataset.ready === "true");
+        check("forgot page opens from the link", Boolean(ready));
+        check("forgot page: heading, explanation and privacy note", text("h2") === "Reset your password" && /never say whether an email address has an account/.test(pageText()));
+        check("forgot page: tells search engines not to index it", doc().querySelector('meta[name="robots"]')?.content.includes("noindex"));
+        check("forgot page: email field is labelled and typed", $('label[for="recoveryEmail"]')?.textContent.trim() === "Email address" && $("#recoveryEmail").type === "email");
+
+        click($("#recoverySubmit"));
+        await sleep(200);
+        check("empty email: says what is missing, no request sent", text("#recoveryEmailError").length > 0 && $("#recoveryEmail").getAttribute("aria-invalid") === "true" && $("#recoverySentView").hidden);
+        setValue($("#recoveryEmail"), "not-an-email");
+        click($("#recoverySubmit"));
+        await sleep(200);
+        check("invalid email: explained next to the field", /valid email/i.test(text("#recoveryEmailError")));
+
+        // Unknown address: the same answer as for a real account.
+        setValue($("#recoveryEmail"), "e2e.nobody@example.test");
+        click($("#recoverySubmit"));
+        await waitFor(() => !$("#recoverySentView").hidden, 15000);
+        const unknownText = text("#recoverySentBody");
+        check("unknown address: generic confirmation", /If an account uses e2e\.nobody@example\.test/.test(unknownText), unknownText);
+        check("confirmation takes focus (screen readers announce it)", doc().activeElement === $("#recoverySentView"));
+        click($("#recoveryAgain"));
+        await sleep(200);
+        const emailField = $("#recoveryEmail");
+        check("'Use a different email address' returns to the form, focused, with the address kept for correcting", !$("#recoveryRequestView").hidden && $("#recoverySentView").hidden && doc().activeElement === emailField && emailField.value === "e2e.nobody@example.test");
+        setValue($("#recoveryEmail"), account.email.toUpperCase());
+        click($("#recoverySubmit"));
+        await waitFor(() => !$("#recoverySentView").hidden, 15000);
+        const knownText = text("#recoverySentBody");
+        check("real account: the same confirmation wording", knownText.replace(account.email.toUpperCase(), "X") === unknownText.replace("e2e.nobody@example.test", "X"), knownText);
+        noErrors("forgot page");
+
+        // The email arrives in the local capture (never sent outside this machine).
+        let mail = null;
+        for (let attempt = 0; attempt < 30 && !mail?.resetLink; attempt += 1) {
+            mail = await mailbox(account.email);
+            if (!mail?.resetLink) await sleep(300);
+        }
+        check("reset email captured with a link to this site's reset page", Boolean(mail?.resetLink) && mail.resetLink.startsWith(`${base}/web/?page=reset-password#token=`));
+        check("reset email subject", mail?.subject === "Reset your Dammaanad password", mail?.subject ?? "");
+        check("unknown address: no email captured", (await mailbox("e2e.nobody@example.test")).messages === 0);
+
+        // Reset page: token taken from the fragment and removed from the address bar.
+        await open(mail.resetLink);
+        await waitFor(() => $("#resetForm"), 15000);
+        check("reset page: form shown for a valid link", Boolean($("#resetForm")) && text("h2") === "Choose a new password");
+        check("reset page: token removed from the address bar", !win().location.href.includes("token") && win().location.search === "?page=reset-password");
+        check("reset page: shows the masked account address only", /e\*+@example\.test|e2e[^@]*\*/.test(pageText()) && !pageText().includes(account.email));
+        check("reset page: strength meter and checklist", Boolean($("#resetStrength")) && $$("#resetChecklist li").length === 3);
+        const toggle = $("#newPassword").parentElement.querySelector(".password-toggle");
+        click(toggle);
+        check("show/hide password toggle", $("#newPassword").type === "text" && toggle.getAttribute("aria-pressed") === "true");
+        click(toggle);
+        setValue($("#newPassword"), "short");
+        check("weak password: meter and checklist update", $("#resetStrength").dataset.level !== "" && $$("#resetChecklist li.is-met").length < $$("#resetChecklist li").length);
+        click($("#resetSubmit"));
+        await sleep(200);
+        check("weak password refused before sending", /needs|at least/i.test(text("#resetForm .form-message-error")));
+        const newPassword = `Rx${RUN}-${Math.random().toString(36).slice(2, 8)}A9!`;
+        setValue($("#newPassword"), newPassword);
+        setValue($("#confirmPassword"), `${newPassword}x`);
+        click($("#resetSubmit"));
+        await sleep(200);
+        check("mismatched confirmation explained", /do not match/i.test(text("#resetConfirmError")));
+        setValue($("#confirmPassword"), newPassword);
+        check("strong password: every rule met", $$("#resetChecklist li.is-met").length === $$("#resetChecklist li").length);
+        click($("#resetSubmit"));
+        await waitFor(() => $("#resetSuccess"), 15000);
+        check("success screen after the reset", text("#resetSuccess h2") === "Your password has been changed" && $("#resetSuccess a")?.getAttribute("href") === "?page=login");
+        const signInActions = $$("a, button").filter((element) => element.offsetParent !== null && /sign in/i.test(element.textContent));
+        check("success screen offers one way to sign in (the duplicate 'Back to sign in' link is hidden)", signInActions.length === 1 && signInActions[0].closest("#resetSuccess") !== null, signInActions.map((element) => element.textContent.trim()).join(" | "));
+        check("not signed in automatically", (await apiCall("GET", "/me")).status === 401);
+        noErrors("reset page");
+
+        // The link works once.
+        await open(mail.resetLink);
+        await waitFor(() => $("#resetInvalid"), 15000);
+        check("used link: expired or used screen with a way to ask again", Boolean($("#resetInvalid")) && $("#resetInvalid a")?.getAttribute("href") === "?page=forgot-password");
+        await open(`${web}?page=reset-password`);
+        await waitFor(() => $("#resetInvalid"), 15000);
+        check("no token: explained, with a link to request one", /link/i.test(text("#resetInvalid")));
+        noErrors("invalid link");
+
+        // Sign in with the new password through the form; the old one is gone.
+        check("old password no longer works", !(await apiSignIn(account)));
+        const signedIn = await formSignIn(account, newPassword);
+        check("new password signs in through the form", Boolean(signedIn));
+        await waitFor(() => !$("#notificationMenu")?.hidden, 15000);
+        await apiSignOut();
+
+        // Somali and dark theme, narrow screen.
+        localStorage.setItem("dammaanad-language", "so");
+        localStorage.setItem("dammaanad-theme", "dark");
+        await open(`${web}?page=forgot-password`, 390, 844);
+        await waitFor(() => $("#recoveryForm")?.dataset.ready === "true");
+        check("Somali forgot page", text("h2") === "Dib u deji furaha sirta" && doc().documentElement.lang === "so", text("h2"));
+        check("390px forgot page: no horizontal overflow", doc().documentElement.scrollWidth <= 391, `${doc().documentElement.scrollWidth}`);
+        check("dark theme applied", doc().documentElement.dataset.theme === "dark");
+        const label = $('label[for="recoveryEmail"]');
+        check("dark theme: label contrast at least 4.5:1", contrast(win().getComputedStyle(label).color, effectiveBackground(label)) >= 4.5);
+        await open(`${web}?page=reset-password`, 360, 780);
+        await waitFor(() => $("#resetInvalid"), 15000);
+        check("Somali invalid-link screen at 360px", text("#resetInvalid h2").length > 0 && !/reset link/i.test(text("#resetInvalid")) && doc().documentElement.scrollWidth <= 361);
+        noErrors("Somali recovery");
+        localStorage.removeItem("dammaanad-language");
+        localStorage.removeItem("dammaanad-theme");
+    },
+
+    // Phase 5D: streamed CSV export, QR verification states and link handling, narrow and wide layouts.
+    async phase5d() {
+        // Fixtures: an active warranty and a replaced (transferred) one. (An
+        // expired one cannot be registered honestly today: the integrity audit
+        // rightly flags a warranty registered after its end date.)
+        const fx = await serviceFixture("p5d", 4);
+        const active = await fixtureWarranty(fx.customer.id, fx.units[0].id);
+        const replacedWarranty = await fixtureWarranty(fx.customer.id, fx.units[3].id);
+        const claim = await fixtureApprovedClaim(replacedWarranty.id, "Battery swells (E2E Phase 5D transfer).");
+        const request = await fixtureCall("POST", `/claims/${claim.id}/replacements`, {}, 201);
+        await asRole("manager");
+        await fixtureCall("POST", `/replacements/${request.id}/decision`, { decision: "approved", reason: "Approved for the Phase 5D QR check." }, 200);
+        await asRole("staff");
+        await fixtureCall("POST", `/replacements/${request.id}/finalize`, { replacementProductItemId: fx.units[1].id }, 200);
+        await apiSignOut();
+
+        // Public link: the code is read from the fragment, then removed from the address bar.
+        await open(`${web}?page=verify#token=${active.qr.opaqueToken}`);
+        const activeResult = await waitFor(() => $(".verification-result.is-valid"), 15000);
+        check("public verification link verifies straight away", Boolean(activeResult));
+        check("the code is removed from the address bar after reading", !win().location.href.includes(active.qr.opaqueToken) && !win().location.hash.includes("token"), win().location.hash ? "fragment kept" : "");
+        check("valid result explains the coverage date in words", /^This warranty is valid until \d{1,2} \w{3} \d{4}\.$/.test(text(".verification-explanation")), text(".verification-explanation"));
+        check("result shows no owner or device details", !pageText().includes(fx.customer.fullName) && !pageText().includes(fx.units[0].serialNumber));
+        // Expired: the API's answer is stubbed in the page for this one rendering
+        // check (real expired verification is covered by tests/api_integration.php).
+        const pageWindow = win();
+        const realPageFetch = pageWindow.fetch;
+        pageWindow.fetch = async (url, init) => String(url).endsWith("/verification/qr")
+            ? new pageWindow.Response(JSON.stringify({ data: { codeRecognized: true, warrantyStatus: "expired", expiresOn: "2025-01-31" } }), { status: 200, headers: { "Content-Type": "application/json" } })
+            : realPageFetch.call(pageWindow, url, init);
+        try {
+            setValue($('[name="opaqueToken"]'), "e".repeat(64));
+            click($("#qrVerificationForm button[type=submit]"));
+            await waitFor(() => $(".verification-result.is-invalid"), 15000);
+        } finally {
+            pageWindow.fetch = realPageFetch;
+        }
+        check("expired code (stubbed answer): says when coverage ended and what that means", text(".verification-explanation") === "This warranty ended on 31 Jan 2025. Repairs are no longer covered by it." && pageText().includes("Coverage ended") && !pageText().includes("Coverage until"), text(".verification-explanation"));
+        setValue($('[name="opaqueToken"]'), replacedWarranty.qr.opaqueToken);
+        click($("#qrVerificationForm button[type=submit]"));
+        await waitFor(() => /replaced under warranty/.test(text(".verification-explanation")), 15000);
+        check("replaced product: explains that coverage moved to the replacement, with no empty date row", /replacement product, which has its own card and code/.test(text(".verification-explanation")) && !pageText().includes("Coverage until"), text(".verification-result"));
+        setValue($('[name="opaqueToken"]'), "f".repeat(64));
+        click($("#qrVerificationForm button[type=submit]"));
+        const unknown = await waitFor(() => text("#qrVerificationForm .form-error-slot"), 15000);
+        check("unknown code: mentions that a newer code may have replaced it", /newer code/.test(unknown ?? ""), unknown ?? "");
+        const privacy = $(".qr-camera-privacy");
+        check("camera privacy note is shown before scanning (127.0.0.1 counts as a secure page)", Boolean(privacy) && !privacy.hidden && /camera/i.test(privacy.textContent), privacy?.textContent ?? "missing");
+        noErrors("public verify (Phase 5D)");
+        noRawData("public verify (Phase 5D)");
+
+        // Somali, dark theme, 412 px.
+        localStorage.setItem("dammaanad-language", "so");
+        localStorage.setItem("dammaanad-theme", "dark");
+        await open(`${web}?page=verify#token=${active.qr.opaqueToken}`, 412, 915);
+        await waitFor(() => $(".verification-result.is-valid"), 15000);
+        check("Somali result explanation at 412 px", /^Dammaanaddan way shaqaynaysaa ilaa /.test(text(".verification-explanation")) && doc().documentElement.scrollWidth <= 413, `${text(".verification-explanation")} | ${doc().documentElement.scrollWidth}px`);
+        const explanation = $(".verification-explanation");
+        check("dark theme: explanation contrast at least 4.5:1", contrast(win().getComputedStyle(explanation).color, effectiveBackground(explanation)) >= 4.5);
+        localStorage.removeItem("dammaanad-language");
+        localStorage.removeItem("dammaanad-theme");
+
+        // Manager: "Download all matching rows" streams the file from the server.
+        await asRole("manager");
+        await openModule("reports", "", 1536);
+        await waitFor(() => $(".report-summary .metric-card"), 20000);
+        await waitFor(() => buttonByText("Download all matching rows (CSV)"), 20000);
+        const category = $('#reportFilterForm [name="category"]').value;
+        const expectedRows = (await apiCall("GET", `/reports/warranties?category=${encodeURIComponent(category)}&limit=1`)).json?.meta?.total;
+        const frameWindow = win();
+        const saved = [];
+        const realCreateUrl = frameWindow.URL.createObjectURL;
+        const realAnchorClick = frameWindow.HTMLAnchorElement.prototype.click;
+        // Capture the file instead of letting the browser save it.
+        frameWindow.URL.createObjectURL = (blob) => { saved.push({ blob, name: "" }); return "blob:e2e-captured"; };
+        frameWindow.HTMLAnchorElement.prototype.click = function () {
+            if (this.download && saved.length) saved[saved.length - 1].name = this.download;
+            else realAnchorClick.call(this);
+        };
+        try {
+            const exportAll = buttonByText("Download all matching rows (CSV)");
+            click(exportAll);
+            const cancel = buttonByText("Cancel download");
+            check("a running download offers Cancel and announces progress", Boolean(cancel) && !cancel.hidden && exportAll.disabled && /Preparing/.test(text("#moduleView .field-help[aria-live]")), text("#moduleView .field-help[aria-live]"));
+            const done = await waitFor(() => /^Downloaded all/.test(text("#moduleView .field-help[aria-live]")), 30000);
+            check("download finishes with the file name and row count", Boolean(done) && saved.length === 1 && text("#moduleView .field-help[aria-live]").includes(saved[0]?.name ?? "?"), text("#moduleView .field-help[aria-live]"));
+            const bytes = new Uint8Array(await saved[0].blob.arrayBuffer());
+            const csv = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes).replace(/^\uFEFF/, "");
+            const lines = csv.split("\r\n").filter((line) => line !== "");
+            check("file name names the report and the time", /^dammaanad-[a-z-]+-warranties_all-dates_\d{8}-\d{6}Z\.csv$/.test(saved[0].name), saved[0].name);
+            check("file starts with a byte-order mark and the column headings", bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf && lines[0].startsWith("\"Warranty\",\"Customer\""));
+            check("file holds every matching row (same count as the report)", lines.length - 1 === expectedRows && expectedRows > 0, `${lines.length - 1} rows vs ${expectedRows}`);
+            check("Cancel is hidden again and the button usable", (buttonByText("Cancel download")?.hidden ?? true) && !exportAll.disabled);
+            click(exportAll);
+            click(buttonByText("Cancel download"));
+            const cancelled = await waitFor(() => /cancelled/.test(text("#moduleView .field-help[aria-live]")), 15000);
+            check("cancelling stops the download and saves nothing", Boolean(cancelled) && saved.length === 1 && text("#moduleView .field-help[aria-live]") === "Download cancelled. No file was saved.", text("#moduleView .field-help[aria-live]"));
+        } finally {
+            frameWindow.URL.createObjectURL = realCreateUrl;
+            frameWindow.HTMLAnchorElement.prototype.click = realAnchorClick;
+        }
+        const overflowing = $$("#moduleView *").filter((element) => element.getBoundingClientRect().right > win().innerWidth + 1).slice(0, 3).map((element) => `${element.tagName.toLowerCase()}.${[...element.classList].join(".")} ${Math.round(element.getBoundingClientRect().right)}px`);
+        check("1536 px reports page: no horizontal overflow", doc().documentElement.scrollWidth <= 1537, `${doc().documentElement.scrollWidth}px ${overflowing.join(" | ")}`);
+        noErrors("reports export (Phase 5D)");
+        noRawData("reports export (Phase 5D)");
+
+        // Notification centre at 412 px and reduced-motion support in the stylesheet.
+        await openModule("notifications", "", 412);
+        check("412 px notification centre: no horizontal overflow", doc().documentElement.scrollWidth <= 413, `${doc().documentElement.scrollWidth}px`);
+        const reducedMotion = [...doc().styleSheets].some((sheet) => {
+            try { return [...sheet.cssRules].some((rule) => rule.media && /prefers-reduced-motion:\s*reduce/.test(rule.media.mediaText)); } catch { return false; }
+        });
+        check("stylesheet honours 'reduce motion'", reducedMotion);
+        noErrors("notification centre 412 px");
+        await apiSignOut();
+    },
+
+    // Phase 5C: notification bell, notification centre, preferences, IMEI check digit.
+    async notifications() {
+        const customer = accounts.notified;
+        // Staff registers 22 warranties for the customer: 22 "warranty registered" notices.
+        const fixture = await serviceFixture("ntf", 22);
+        const warranties = [];
+        for (const unit of fixture.units) warranties.push(await fixtureWarranty(customer.customerId, unit.id));
+        const model = fixture.product.model;
+
+        await formSignIn(customer);
+        await waitFor(() => !$("#notificationMenu")?.hidden && !$("#notificationBadge").hidden, 15000);
+        const bell = $("#notificationButton");
+        check("bell shown in the header", Boolean(bell) && !$("#notificationMenu").hidden);
+        check("poll interval comes from the server setting (0 on this test server)", win().DAMMAANAD_CONFIG?.notificationPollSeconds === 0);
+        check("badge caps at 9+", text("#notificationBadge") === "9+", text("#notificationBadge"));
+        check("bell names the unread count for screen readers", /22 unread/.test(bell.getAttribute("aria-label") ?? ""), bell.getAttribute("aria-label"));
+        click(bell);
+        await waitFor(() => $$("#notificationPanel .notification-item").length > 0, 15000);
+        check("dropdown opens with the newest notices", !$("#notificationPanel").hidden && bell.getAttribute("aria-expanded") === "true" && $$("#notificationPanel .notification-item").length === 6);
+        const first = $("#notificationPanel .notification-item");
+        check("notice reads as a sentence about the product", first.textContent.includes("Warranty registered") && first.textContent.includes(model) && first.classList.contains("is-unread"));
+        noRawData("notification dropdown");
+        doc().dispatchEvent(new (win().KeyboardEvent)("keydown", { key: "Escape", bubbles: true }));
+        await sleep(100);
+        check("Escape closes the dropdown and returns focus to the bell", $("#notificationPanel").hidden && doc().activeElement === bell);
+        bell.dispatchEvent(new (win().KeyboardEvent)("keydown", { key: "ArrowDown", bubbles: true }));
+        await waitFor(() => doc().activeElement?.classList.contains("notification-link"), 5000);
+        check("ArrowDown on the bell opens it and focuses the first notice", doc().activeElement?.classList.contains("notification-link"));
+        $("#notificationPanel").dispatchEvent(new (win().KeyboardEvent)("keydown", { key: "End", bubbles: true }));
+        check("End moves to 'View all notifications'", doc().activeElement?.textContent.includes("View all notifications"));
+        $("#accountMenuButton")?.click();
+        await sleep(100);
+        check("opening the account menu closes the notifications", $("#notificationPanel").hidden);
+        $("#accountMenuButton")?.click();
+
+        // Opening a notice marks it read and goes to the warranty.
+        click(bell);
+        await waitFor(() => $$("#notificationPanel .notification-link[href]").length > 0, 15000);
+        const target = $("#notificationPanel .notification-link[href]");
+        const expectedHref = target.getAttribute("href");
+        check("customer notice links to My warranties", /module=my-warranties&id=\d+/.test(expectedHref), expectedHref);
+        click(target);
+        await waitForNavigation((href) => href.includes("module=my-warranties"));
+        await moduleReady();
+        check("notice opens its warranty", win().location.search === expectedHref);
+        await waitFor(() => /21 unread/.test($("#notificationButton")?.getAttribute("aria-label") ?? ""), 10000);
+        check("opened notice counted as read", /21 unread/.test($("#notificationButton").getAttribute("aria-label")));
+
+        // Notification centre: filters, paging, mark read, mark all.
+        await openModule("notifications");
+        check("centre page title", text("h1") === "Notifications");
+        check("breadcrumb or title shows Notifications", pageText().includes("Notifications"));
+        check("centre lists 20 per page with paging", $$(".notification-list-full .notification-item").length === 20 && /Page 1 of 2 · 22 records/.test(text(".notification-pager .pagination-bar")));
+        check("summary counts unread notices", /21 unread notices/.test(text(".notification-summary")), text(".notification-summary"));
+        const noticeGroups = $$(".notification-group");
+        check("centre groups notices by day under labelled headings (today's notices under 'Today')", noticeGroups.length >= 1 && text(".notification-group-title") === "Today" && noticeGroups.every((group) => group.querySelector("ul.notification-list")?.getAttribute("aria-labelledby") === group.querySelector("h3.notification-group-title")?.id), noticeGroups.map((group) => group.querySelector("h3")?.textContent ?? "").join(","));
+        check("centre rows show relative time with the clock", /ago · \d{2}:\d{2}$|Just now · \d{2}:\d{2}$/.test($(".notification-list-full .notification-item time, .notification-list-full .notification-time")?.textContent.trim() ?? ""), $(".notification-list-full .notification-item time, .notification-list-full .notification-time")?.textContent ?? "no time element");
+        const unreadChip = buttonByText("Unread", $(".filter-chips"));
+        click(unreadChip);
+        await moduleReady();
+        await waitFor(() => unreadChip.getAttribute("aria-pressed") === "true" && $$(".notification-list-full .notification-item").every((row) => row.classList.contains("is-unread")));
+        check("Unread filter shows unread notices only, and is in the URL", unreadChip.getAttribute("aria-pressed") === "true" && win().location.search.includes("filter=unread") && $$(".notification-list-full .notification-item.is-unread").length === 20);
+        const markOne = $(".notification-mark");
+        check("each unread notice has a labelled 'Mark as read' button", Boolean(markOne) && /^Mark as read: /.test(markOne.getAttribute("aria-label")));
+        click(markOne);
+        await waitFor(() => /20 unread notices/.test(text(".notification-summary")), 10000);
+        check("marking one read updates the summary and the bell", /20 unread notices/.test(text(".notification-summary")) && /20 unread/.test($("#notificationButton").getAttribute("aria-label")));
+        await openModule("notifications", "&filter=unread");
+        check("read state is kept after reload (stored on the server)", /20 unread notices/.test(text(".notification-summary")));
+        click($("#notificationCentreMarkAll"));
+        await waitForToast("All notifications marked as read");
+        await moduleReady();
+        check("mark all read: empty Unread view and no badge", /No unread notifications/.test(pageText()) && $("#notificationBadge").hidden && $("#notificationCentreMarkAll").disabled);
+        noErrors("notification centre");
+        noRawData("notification centre");
+
+        // Somali, dark theme and phone width.
+        localStorage.setItem("dammaanad-language", "so");
+        localStorage.setItem("dammaanad-theme", "dark");
+        await openModule("notifications", "", 390);
+        check("Somali centre", text("h1") === "Ogeysiisyada" && pageText().includes("Dammaanad la diiwaangeliyey"), text("h1"));
+        check("390px centre: no horizontal overflow", doc().documentElement.scrollWidth <= 391, `${doc().documentElement.scrollWidth}`);
+        click($("#notificationButton"));
+        await waitFor(() => $$("#notificationPanel .notification-item").length > 0, 15000);
+        const panelBox = $("#notificationPanel").getBoundingClientRect();
+        check("390px dropdown fits the screen", panelBox.left >= -1 && panelBox.right <= 391, `${panelBox.left}–${panelBox.right}`);
+        const panelTitle = $("#notificationPanel .notification-panel-title");
+        check("dark dropdown text contrast at least 4.5:1", contrast(win().getComputedStyle(panelTitle).color, effectiveBackground(panelTitle)) >= 4.5);
+        localStorage.removeItem("dammaanad-language");
+        localStorage.removeItem("dammaanad-theme");
+
+        // Preferences: switches, locked security row, saved on the server.
+        await openModule("settings");
+        await waitFor(() => $("#notificationPreferencesForm"), 15000);
+        check("settings show notification preferences", Boolean($("#notificationPreferencesForm")));
+        const securityRow = $(".preference-row.is-locked");
+        check("security alerts are always on and cannot be switched off", Boolean(securityRow) && [...securityRow.querySelectorAll("input")].every((input) => input.checked && input.disabled));
+        const reminderEmail = $('input[name="reminder-email"]');
+        check("customer can choose reminder emails", Boolean(reminderEmail) && reminderEmail.checked && !reminderEmail.disabled);
+        click(reminderEmail);
+        setValue($("#notificationLanguage"), "so");
+        click($("#notificationPreferencesSave"));
+        await waitForToast("saved");
+        const saved = await apiAs("GET", "/me/notification-preferences");
+        const reminderSaved = saved.json?.data?.categories?.find((entry) => entry.category === "reminder");
+        check("preferences saved on the server", reminderSaved?.email === false && saved.json?.data?.language === "so");
+        await openModule("settings");
+        await waitFor(() => $("#notificationPreferencesForm"), 15000);
+        check("preferences shown as saved after reload", $('input[name="reminder-email"]').checked === false && $("#notificationLanguage").value === "so");
+        noErrors("notification preferences");
+
+        // Staff: a claim submitted by the customer appears under the staff bell.
+        await apiSignIn(customer);
+        const claim = await fixtureCall("POST", `/warranties/${warranties[0].id}/claims`, { description: `Screen flickers after an update (${RUN}).` }, 201);
+        await formSignIn(accounts.staff);
+        await waitFor(() => !$("#notificationMenu")?.hidden, 15000);
+        click($("#notificationButton"));
+        await waitFor(() => $$("#notificationPanel .notification-item").some((row) => row.textContent.includes(model)), 15000);
+        const staffRow = $$("#notificationPanel .notification-item").find((row) => row.textContent.includes(model));
+        check("staff sees the new claim under the bell", Boolean(staffRow) && /New claim/.test(staffRow.textContent));
+        check("staff notice links to the claim", staffRow?.querySelector("a")?.getAttribute("href") === `?page=module&module=claims&id=${claim.id}`);
+        check("staff notice shows no customer phone or email", !/\+2526|@example\.test/.test(staffRow?.textContent ?? ""));
+        noErrors("staff bell");
+
+        // IMEI check digit in the unit form.
+        await openModule("products", `&id=${fixture.product.id}`);
+        await waitFor(() => $("#productItemCreateForm"), 15000);
+        const imeiInput = $('#productItemCreateForm [name="imei"]');
+        const validImei = luhnImei(`35${RUN_DIGITS}`);
+        const wrongImei = validImei.slice(0, 14) + String((Number(validImei[14]) + 1) % 10);
+        setValue(imeiInput, wrongImei);
+        click($('#productItemCreateForm button[type="submit"]'));
+        await sleep(300);
+        check("wrong IMEI check digit refused in the form", /check digit is not valid/i.test(text("#productItemCreateForm .form-error-slot")) && imeiInput.getAttribute("aria-invalid") === "true");
+        setValue(imeiInput, validImei);
+        check("editing the IMEI clears the error state", !imeiInput.hasAttribute("aria-invalid"));
+        click($('#productItemCreateForm button[type="submit"]'));
+        check("valid IMEI registers the unit", Boolean(await waitForText("registered and in stock")));
+        noErrors("IMEI form");
+    }
+};
+
+// Screenshot helper (manual review only): ?group=view&as=staff&path=...&w=390&theme=dark&lang=so
+// Phase 5C: &do=open-bell|recovery-sent|reset-fill|reset-submit, &resetFor=recovery
+// Phase 5D: &do=verify-stub&status=active|expired|transferred|unknown (stubbed answer, all-zero code), &do=api-calls
+groups.view = async () => {
+    const query = new URLSearchParams(location.search);
+    document.querySelector("h1").remove();
+    document.querySelectorAll("body > p, #log").forEach((element) => { element.hidden = true; });
+    document.body.style.margin = "0";
+    localStorage.setItem("dammaanad-theme", query.get("theme") ?? "light");
+    localStorage.setItem("dammaanad-language", query.get("lang") ?? "en");
+    if (query.get("as")) await apiSignIn(accounts[query.get("as")]);
+    else await apiSignOut();
+    // Phase 5C: resetFor=<e2e account key> opens the newest reset link captured
+    // for that account (local mail capture); the page removes the token at once.
+    let target = `${web}${query.get("path") ?? "?page=dashboard"}`;
+    if (query.get("resetFor")) {
+        const mail = await (await fetch(`/__e2e_mail?to=${encodeURIComponent(accounts[query.get("resetFor")].email)}`, { cache: "no-store" })).json();
+        target = mail.resetLink ?? `${web}?page=reset-password`;
+    }
+    await open(target, Number(query.get("w") ?? 1366), Number(query.get("h") ?? 2200));
+    frame.style.border = "0";
+    frame.style.marginTop = "0";
+    await sleep(Number(query.get("wait") ?? 2500));
+    // Phase 5C screenshot actions (synthetic values only).
+    const action = query.get("do");
+    if (action === "api-calls") {
+        // Phase 5D performance review: the API requests the page made since it opened.
+        const calls = win().performance.getEntriesByType("resource").filter((entry) => entry.name.includes("/api/v1/")).map((entry) => `${entry.name.replace(/^.*\/api\/v1/, "")} ${Math.round(entry.duration)}ms`);
+        const out = document.createElement("pre");
+        out.id = "apiCalls";
+        out.textContent = JSON.stringify(calls);
+        document.body.append(out);
+    } else if (action === "verify-stub") {
+        // Phase 5D screenshots: the verification answer is stubbed and the code
+        // is all zeros, so no usable QR credential can appear in an image.
+        const status = query.get("status") ?? "active";
+        const answers = { active: { warrantyStatus: "active", expiresOn: "2027-12-24" }, expired: { warrantyStatus: "expired", expiresOn: "2025-01-31" }, transferred: { warrantyStatus: "transferred", expiresOn: null } };
+        const pageWindow = win();
+        const realPageFetch = pageWindow.fetch;
+        pageWindow.fetch = async (url, init) => String(url).endsWith("/verification/qr")
+            ? (status === "unknown"
+                ? new pageWindow.Response(JSON.stringify({ error: { code: "QR_NOT_FOUND", message: "x" } }), { status: 404, headers: { "Content-Type": "application/json" } })
+                : new pageWindow.Response(JSON.stringify({ data: { codeRecognized: true, ...answers[status] } }), { status: 200, headers: { "Content-Type": "application/json" } }))
+            : realPageFetch.call(pageWindow, url, init);
+        await waitFor(() => $('[name="opaqueToken"]'), 10000);
+        setValue($('[name="opaqueToken"]'), "0".repeat(64));
+        click($("#qrVerificationForm button[type=submit]"));
+        await waitFor(() => $(".verification-result") || text("#qrVerificationForm .form-error-slot"), 10000);
+        await sleep(400);
+    } else if (action === "open-bell") {
+        click($("#notificationButton"));
+        await waitFor(() => $$("#notificationPanel .notification-item, #notificationPanel .empty-state").length, 10000);
+        await sleep(500);
+    } else if (action === "recovery-sent") {
+        await waitFor(() => $("#recoveryForm")?.dataset.ready === "true");
+        setValue($("#recoveryEmail"), query.get("email") ?? "name@example.test");
+        click($("#recoverySubmit"));
+        await waitFor(() => !$("#recoverySentView").hidden, 15000);
+        await sleep(400);
+    } else if (action === "reset-fill" || action === "reset-submit") {
+        await waitFor(() => $("#resetForm"), 15000);
+        const throwaway = `Review-${RUN}-${Math.random().toString(36).slice(2, 8)}-A9!`;
+        setValue($("#newPassword"), throwaway);
+        setValue($("#confirmPassword"), throwaway);
+        if (action === "reset-submit") {
+            click($("#resetSubmit"));
+            await waitFor(() => $("#resetSuccess"), 15000);
+        }
+        await sleep(400);
+    }
+    // Print preview (manual review): the same isolation the app's Print button applies.
+    const printTarget = query.get("printTarget");
+    if (printTarget && doc().querySelector(printTarget)) {
+        doc().querySelector(printTarget).classList.add("print-target");
+        doc().body.classList.add("print-isolated");
+    }
+    check("view rendered", true);
+};
+
+try {
+    if (!groups[group]) throw new Error(`unknown group ${group}`);
+    await groups[group]();
+} catch (error) {
+    failed += 1;
+    log(`FAIL group ${group} stopped: ${error?.message ?? error}`);
+    if (frame) log(`  at ${frame.contentWindow?.location?.href ?? "?"}`);
+    if (frameErrors.length) log(`  frame errors: ${frameErrors.slice(0, 5).join(" | ")}`);
+} finally {
+    // Leave the browser profile as found, even after a failure: signed out and
+    // default preferences. (Not for the screenshot helper, which must stay signed in.)
+    if (group !== "view") {
+        try { await apiSignOut(); } catch { /* server already gone */ }
+        ["dammaanad-theme", "dammaanad-language", "dammaanad-sidebar"].forEach((key) => localStorage.removeItem(key));
+    }
+}
+summary.textContent = `RESULT passed=${passed} failed=${failed}`;
+</script>
+</body>
+</html>

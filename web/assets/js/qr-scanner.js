@@ -1,8 +1,9 @@
 /*
  * Camera QR scanning with pluggable decoders.
  *
- * Decoder adapters share one interface so a locally bundled cross-browser
- * decoder (planned for Phase 3) can be registered without touching the UI:
+ * Decoder adapters share one interface. The browser's BarcodeDetector is
+ * tried first; the locally bundled jsQR library (Apache-2.0, see
+ * assets/vendor/README.md) is the fallback and is loaded only when needed:
  *   { name, isSupported(): boolean, create(): Promise<{ detect(source): Promise<string|null> }> }
  * `source` may be a playing <video> element or an ImageBitmap (image upload).
  */
@@ -32,9 +33,57 @@ const barcodeDetectorAdapter = {
     }
 };
 
-const decoderAdapters = [barcodeDetectorAdapter];
+let jsQrLoading = null;
 
-/** Phase 3: register a bundled decoder (e.g. a local jsQR adapter) as a fallback. */
+function loadJsQr() {
+    if (typeof window.jsQR === "function") return Promise.resolve(window.jsQR);
+    if (!jsQrLoading) {
+        jsQrLoading = new Promise((resolve, reject) => {
+            const script = document.createElement("script");
+            script.src = new URL("../vendor/jsqr/jsQR.js", import.meta.url).href;
+            script.async = true;
+            script.addEventListener("load", () => (typeof window.jsQR === "function" ? resolve(window.jsQR) : reject(new Error("jsQR unavailable"))));
+            script.addEventListener("error", () => {
+                jsQrLoading = null;
+                reject(new Error("jsQR could not be loaded"));
+            });
+            document.head.append(script);
+        });
+    }
+    return jsQrLoading;
+}
+
+/** Bundled jsQR decoder: reads a frame from a <video> or an ImageBitmap through a canvas. */
+const jsQrAdapter = {
+    name: "jsQR",
+    isSupported() {
+        return typeof document !== "undefined" && typeof document.createElement("canvas").getContext === "function";
+    },
+    async create() {
+        const decode = await loadJsQr();
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        return {
+            async detect(source) {
+                const width = source.videoWidth || source.width || 0;
+                const height = source.videoHeight || source.height || 0;
+                if (!width || !height) return null;
+                // Large photos are scaled down; QR codes stay readable and decoding stays fast.
+                const scale = Math.min(1, 1280 / Math.max(width, height));
+                canvas.width = Math.round(width * scale);
+                canvas.height = Math.round(height * scale);
+                context.drawImage(source, 0, 0, canvas.width, canvas.height);
+                const image = context.getImageData(0, 0, canvas.width, canvas.height);
+                const result = decode(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" });
+                return result && typeof result.data === "string" && result.data !== "" ? result.data : null;
+            }
+        };
+    }
+};
+
+const decoderAdapters = [barcodeDetectorAdapter, jsQrAdapter];
+
+/** Registers an additional decoder adapter (tried after the built-in ones). */
 export function registerQrDecoder(adapter) {
     if (adapter && typeof adapter.isSupported === "function" && typeof adapter.create === "function") {
         decoderAdapters.push(adapter);
@@ -73,6 +122,22 @@ export function extractVerificationToken(rawValue) {
     }
 }
 
+/**
+ * Cameras available to the page. Browsers reveal camera names only after the
+ * person has allowed camera access, so call this once scanning has started.
+ */
+export async function listCameras() {
+    try {
+        const devices = await navigator.mediaDevices?.enumerateDevices?.();
+        return (devices ?? []).filter((device) => device.kind === "videoinput").map((device, index) => ({
+            id: device.deviceId,
+            label: device.label || `Camera ${index + 1}`
+        }));
+    } catch {
+        return [];
+    }
+}
+
 export function scannerSupport() {
     return {
         secureContext: window.isSecureContext === true,
@@ -91,11 +156,11 @@ function cameraErrorStatus(error) {
 
 /**
  * Creates a scanner bound to a <video> element.
- * onStatus(status) receives: requesting, scanning, timeout, denied, not-found,
+ * onStatus(status) receives: preparing, requesting, scanning, timeout, denied, not-found,
  * busy, insecure, unsupported, error, stopped, paused.
  * onDetected(rawValue) returns true to stop scanning.
  */
-export function createQrScanner({ video, onStatus, onDetected, timeoutMs = 15000, intervalMs = 400 }) {
+export function createQrScanner({ video, onStatus, onDetected, timeoutMs = 30000, intervalMs = 400 }) {
     let stream = null;
     let decoder = null;
     let timer = null;
@@ -145,10 +210,10 @@ export function createQrScanner({ video, onStatus, onDetected, timeoutMs = 15000
         }
     };
 
-    const requestStream = async () => {
+    const requestStream = async (deviceId) => {
         try {
             return await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: { ideal: "environment" } },
+                video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: "environment" } },
                 audio: false
             });
         } catch (error) {
@@ -159,7 +224,7 @@ export function createQrScanner({ video, onStatus, onDetected, timeoutMs = 15000
         }
     };
 
-    const start = async () => {
+    const start = async (deviceId = "") => {
         stop();
         const support = scannerSupport();
         if (!support.secureContext) {
@@ -172,18 +237,21 @@ export function createQrScanner({ video, onStatus, onDetected, timeoutMs = 15000
         }
         const currentAttempt = ++attempt;
         running = true;
-        report("requesting");
+        // The bundled decoder may have to load first (Phase 5D: shown as its own step).
+        report("preparing");
         decoder = await createDecoder();
+        if (currentAttempt !== attempt) return;
         if (!decoder) {
             running = false;
             report("unsupported");
             return;
         }
+        report("requesting");
         startTimeout = window.setTimeout(() => {
             if (currentAttempt === attempt && !stream) stop("timeout");
         }, timeoutMs);
         try {
-            const mediaStream = await requestStream();
+            const mediaStream = await requestStream(deviceId);
             if (currentAttempt !== attempt) {
                 // The request finished after a stop, timeout or page exit.
                 releaseStream(mediaStream);
@@ -218,6 +286,8 @@ export function createQrScanner({ video, onStatus, onDetected, timeoutMs = 15000
     return {
         start,
         stop: () => stop(),
+        /** Device id of the camera currently in use ("" when unknown or stopped). */
+        currentDeviceId: () => stream?.getVideoTracks?.()[0]?.getSettings?.().deviceId ?? "",
         isRunning: () => running,
         dispose() {
             window.removeEventListener("pagehide", onPageHide);
@@ -227,14 +297,27 @@ export function createQrScanner({ video, onStatus, onDetected, timeoutMs = 15000
     };
 }
 
-/** Phase 3 hook: decode a QR code from an uploaded image file. */
+/**
+ * Decodes a QR code from an uploaded image. Returns { raw, token }: raw is the
+ * decoded text ("" when no QR code was found) and token the verification code
+ * it carries ("" when it is not a Dammaanad code). Each decoder is tried in
+ * turn, because BarcodeDetector may exist without reading every image.
+ */
 export async function decodeImageFile(file) {
-    if (!(file instanceof Blob) || typeof createImageBitmap !== "function") return "";
-    const decoder = await createDecoder();
-    if (!decoder) return "";
+    if (!(file instanceof Blob) || typeof createImageBitmap !== "function") return { raw: "", token: "" };
     const bitmap = await createImageBitmap(file);
     try {
-        return extractVerificationToken(await decoder.detect(bitmap));
+        for (const adapter of decoderAdapters) {
+            if (!adapter.isSupported()) continue;
+            try {
+                const decoder = await adapter.create();
+                const raw = await decoder.detect(bitmap);
+                if (raw) return { raw, token: extractVerificationToken(raw) };
+            } catch {
+                // Try the next decoder.
+            }
+        }
+        return { raw: "", token: "" };
     } finally {
         bitmap.close?.();
     }

@@ -1,30 +1,5 @@
 <main class="login-layout">
-    <section class="login-showcase" aria-label="Dammaanad">
-        <div class="showcase-top">
-            <a class="brand brand-light" href="?page=login" aria-label="Dammaanad">
-                <img src="assets/images/brand-mark.svg" alt="" width="44" height="44">
-                <span>Dammaanad</span>
-            </a>
-        </div>
-        <div class="showcase-copy">
-            <p class="eyebrow eyebrow-mint" data-i18n="login.eyebrow">WARRANTY, MADE SIMPLE</p>
-            <h1 data-i18n-html="login.heroTitle">Every product.<br>Protected with care.</h1>
-            <p data-i18n="login.heroDescription">One trusted place to register, verify and manage product warranties.</p>
-        </div>
-        <div class="showcase-art">
-            <img src="assets/images/login-hero.jpg" alt="" fetchpriority="high">
-            <div class="showcase-trust">
-                <span class="trust-icon" aria-hidden="true">
-                    <svg class="icon"><use href="assets/icons.svg#shield-check"></use></svg>
-                </span>
-                <span>
-                    <strong data-i18n="login.trustedTitle">Protection you can trust</strong>
-                    <small data-i18n="login.trustedDescription">Digital records. Clear coverage.</small>
-                </span>
-            </div>
-        </div>
-        <p class="showcase-footer" data-i18n="login.footer">Built for confidence, designed for care.</p>
-    </section>
+    <?php require __DIR__ . '/login-showcase.php'; ?>
 
     <section class="login-panel">
         <div class="login-panel-tools">
@@ -43,7 +18,7 @@
                 <p class="muted" data-i18n="login.subtitle">Enter your details to continue to your workspace.</p>
             </div>
 
-            <form id="loginForm" class="form-stack" novalidate>
+            <form id="loginForm" class="form-stack" method="post" novalidate>
                 <div class="form-field">
                     <label for="email" data-i18n="login.email">Email address</label>
                     <div class="input-with-icon">
@@ -56,9 +31,7 @@
                 </div>
 
                 <div class="form-field">
-                    <div class="label-row">
-                        <label for="password" data-i18n="login.password">Password</label>
-                    </div>
+                    <label for="password" data-i18n="login.password">Password</label>
                     <div class="input-with-icon">
                         <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg>
                         <input id="password" name="password" type="password" autocomplete="current-password"
@@ -69,6 +42,10 @@
                         </button>
                     </div>
                     <p class="field-error" id="passwordError" aria-live="polite"></p>
+                    <!-- After the password field, so the keyboard order is email, password, sign in, with this link before the button. -->
+                    <div class="forgot-row">
+                        <a class="forgot-link" href="?page=forgot-password" data-i18n="login.forgotPassword">Forgot password?</a>
+                    </div>
                 </div>
 
                 <p id="loginError" class="form-message form-message-error" role="alert" hidden></p>
@@ -82,7 +59,7 @@
                 <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg>
                 <span data-i18n="login.security">Your account is protected by secure session authentication.</span>
             </p>
-            <p class="login-help" data-i18n="login.noRecovery">Need help? Contact your system administrator.</p>
+            <p class="login-help" data-i18n="login.noRecovery">Need help signing in? Contact your system administrator.</p>
             <a class="public-verify-link" href="?page=verify">
                 <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#qr"></use></svg>
                 <span data-i18n="qr.publicLink">Verify a warranty QR</span>

@@ -8,6 +8,8 @@ declare(strict_types=1);
  */
 
 const SCHEMA_TABLES = [
+    // Phase 5C tables first: they reference users and warranties.
+    'notifications', 'notification_preferences', 'email_outbox', 'warranty_reminders', 'password_reset_tokens',
     'audit_logs', 'replacements', 'repairs', 'claim_status_history', 'claims', 'warranties',
     'product_items', 'products', 'customers', 'users', 'roles',
 ];
@@ -117,9 +119,10 @@ function startServer(string $php, string $root, array $db, int $port, array $ext
     $env['DB_USER'] = $db['user'];
     $env['DB_PASSWORD'] = $db['pass'];
     $env['APP_BASE_PATH'] = '/lab3';
-    $env['APP_ENV'] = 'test';
-    $env['APP_PUBLIC_URL'] = 'http://127.0.0.1:' . $port . '/lab3';
-    $env['QR_VERIFY_MAX_IP_FAILURES'] = '5';
+    // Tests may override these three explicitly (production and HTTPS checks).
+    $env['APP_ENV'] = $extraEnv['APP_ENV'] ?? 'test';
+    $env['APP_PUBLIC_URL'] = $extraEnv['APP_PUBLIC_URL'] ?? 'http://127.0.0.1:' . $port . '/lab3';
+    $env['QR_VERIFY_MAX_IP_FAILURES'] = $extraEnv['QR_VERIFY_MAX_IP_FAILURES'] ?? '5';
     $logFile = tempnam(sys_get_temp_dir(), 'dmdsrv');
     $process = proc_open(
         [$php, '-S', '127.0.0.1:' . $port, $root . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'api_router.php'],
@@ -139,6 +142,71 @@ function startServer(string $php, string $root, array $db, int $port, array $ext
     throw new RuntimeException('The PHP built-in server did not start.');
 }
 
+/** YYYY-MM-DD plus whole calendar days (test data dates). */
+function addCalendarDaysTest(string $date, int $days): string
+{
+    return (new DateTimeImmutable($date . ' 00:00:00', new DateTimeZone('UTC')))->modify(($days >= 0 ? '+' : '') . $days . ' days')->format('Y-m-d');
+}
+
+/** A synthetic 15-digit IMEI with a valid Luhn check digit (Phase 5C). */
+function luhnImei(string $first14): string
+{
+    if (preg_match('/^\d{14}$/', $first14) !== 1) {
+        throw new InvalidArgumentException('luhnImei needs 14 digits.');
+    }
+    $sum = 0;
+    for ($i = 0; $i < 14; $i++) {
+        $digit = (int) $first14[$i];
+        if ($i % 2 === 1) {
+            $digit *= 2;
+            $digit = intdiv($digit, 10) + $digit % 10;
+        }
+        $sum += $digit;
+    }
+    return $first14 . ((10 - $sum % 10) % 10);
+}
+
+/** A private, empty folder for captured test emails (outside the project). */
+function testMailDirectory(): string
+{
+    $folder = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dmdmail-' . bin2hex(random_bytes(6));
+    mkdir($folder, 0700, true);
+    return $folder;
+}
+
+function removeTestMailDirectory(string $folder): void
+{
+    if ($folder === '' || !is_dir($folder) || !str_contains(basename($folder), 'dmdmail-')) {
+        return;
+    }
+    foreach (glob($folder . DIRECTORY_SEPARATOR . '*') ?: [] as $file) {
+        @unlink($file);
+    }
+    @rmdir($folder);
+}
+
+/**
+ * Runs a command-line tool of the project (cli/...) against the disposable
+ * test database. Returns [exit code, stdout, stderr].
+ */
+function runCliTool(string $php, string $root, array $db, array $arguments, array $extraEnv = []): array
+{
+    $env = $extraEnv + getenv();
+    $env['DB_NAME'] = $db['name'];
+    $env['DB_HOST'] = $db['host'];
+    $env['DB_PORT'] = $db['port'];
+    $env['DB_USER'] = $db['user'];
+    $env['DB_PASSWORD'] = $db['pass'];
+    $env['APP_ENV'] = $extraEnv['APP_ENV'] ?? 'test';
+    $process = proc_open(array_merge([$php], $arguments), [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root, $env);
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    return [proc_close($process), (string) $out, (string) $err];
+}
+
 function stopServer($process): void
 {
     if (is_resource($process)) {
@@ -149,4 +217,38 @@ function stopServer($process): void
         proc_terminate($process);
         proc_close($process);
     }
+}
+
+/**
+ * Runs database/integrity_audit.sql (Phase 5B) inside a READ ONLY transaction
+ * and returns its findings: [['check' => ..., 'record' => ..., 'detail' => ...]].
+ * Only SELECT statements are accepted, so the audit can never change data.
+ */
+function runIntegrityAudit(PDO $pdo, string $root): array
+{
+    $sql = (string) file_get_contents($root . '/database/integrity_audit.sql');
+    $sql = (string) preg_replace('/^\s*--.*$/m', '', $sql);
+    $statements = array_values(array_filter(array_map('trim', preg_split('/;\s*$/m', $sql)), static fn (string $part): bool => $part !== ''));
+    $findings = [];
+    $pdo->exec('START TRANSACTION READ ONLY');
+    try {
+        foreach ($statements as $statement) {
+            if (preg_match('/^SELECT\b/i', $statement) !== 1) {
+                throw new RuntimeException('integrity_audit.sql may contain SELECT statements only.');
+            }
+            foreach ($pdo->query($statement)->fetchAll(PDO::FETCH_NUM) as [$check, $record, $detail]) {
+                $findings[] = ['check' => (string) $check, 'record' => (string) $record, 'detail' => (string) $detail];
+            }
+        }
+    } finally {
+        $pdo->exec('ROLLBACK');
+    }
+    return $findings;
+}
+
+/** Corrections for the disposable copy of seed.sql only (see tests/fixtures/README.md). */
+/** Phase 5B test-only corrections; Phase 5C uses them only to compare the old seed (tests/data_audit.php). */
+function applySeedFixtureCorrections(array $db, string $root, string $mysqlCli): void
+{
+    runSqlScript((string) file_get_contents($root . '/tests/fixtures/seed_corrections.sql'), $db, $mysqlCli);
 }

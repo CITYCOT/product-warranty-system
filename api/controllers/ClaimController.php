@@ -5,9 +5,15 @@ require_once __DIR__ . '/../helpers/response.php';
 require_once __DIR__ . '/../helpers/validation.php';
 require_once __DIR__ . '/../helpers/business_rules.php';
 require_once __DIR__ . '/../middleware/roles.php';
+require_once __DIR__ . '/../helpers/workflow_notifications.php';
 
 final class ClaimController
 {
+    /** Customer and product details shown with each claim (added in Lab 06 Phase 3; additive). */
+    private const DISPLAY_COLUMNS = 'w.customer_id AS customerId, c.full_name AS customerName,
+                    p.id AS productId, p.sku, p.brand, p.model, p.category,
+                    pi.serial_number AS serialNumber, pi.imei';
+
     public function __construct(private readonly PDO $pdo)
     {
     }
@@ -51,6 +57,7 @@ final class ClaimController
                 'reason' => 'Claim submitted.',
             ]);
             writeAudit($this->pdo, (int) $actor['id'], 'claim.submitted', 'claim', $id);
+            notifyClaimSubmitted($this->pdo, $id, (int) $actor['id'], (string) $actor['role']);
             return $id;
         });
         $this->show($id, 201);
@@ -85,15 +92,34 @@ final class ClaimController
             $filters[] = 'cl.warranty_id = :warranty_id';
             $params['warranty_id'] = positiveInt($_GET['warrantyId'], 'warrantyId');
         }
+        // Optional customer filter (Phase 3) for a customer record's claim history.
+        // Customers are already limited to their own record above.
+        if (isset($_GET['customerId']) && $_GET['customerId'] !== '') {
+            $filters[] = 'w.customer_id = :filter_customer_id';
+            $params['filter_customer_id'] = positiveInt($_GET['customerId'], 'customerId');
+        }
+        // Optional free-text search (Phase 3): customer name, serial number, IMEI, SKU, brand or model.
+        if (isset($_GET['q']) && trim((string) $_GET['q']) !== '') {
+            $search = likePattern(trim((string) $_GET['q']));
+            $filters[] = '(c.full_name LIKE :q_customer OR pi.serial_number LIKE :q_serial OR pi.imei LIKE :q_imei
+                           OR p.sku LIKE :q_sku OR p.brand LIKE :q_brand OR p.model LIKE :q_model)';
+            foreach (['q_customer', 'q_serial', 'q_imei', 'q_sku', 'q_brand', 'q_model'] as $key) {
+                $params[$key] = $search;
+            }
+        }
         $where = $filters === [] ? '' : ' WHERE ' . implode(' AND ', $filters);
-        $joins = ' FROM claims cl JOIN warranties w ON w.id = cl.warranty_id';
+        $joins = ' FROM claims cl JOIN warranties w ON w.id = cl.warranty_id
+                   JOIN customers c ON c.id = w.customer_id
+                   JOIN product_items pi ON pi.id = w.product_item_id
+                   JOIN products p ON p.id = pi.product_id';
         $count = $this->pdo->prepare('SELECT COUNT(*)' . $joins . $where);
         $this->bindParams($count, $params);
         $count->execute();
         $total = (int) $count->fetchColumn();
         $statement = $this->pdo->prepare(
             'SELECT cl.id, cl.warranty_id AS warrantyId, cl.submitted_by AS submittedBy,
-                    cl.description, cl.status, cl.created_at AS createdAt, cl.updated_at AS updatedAt
+                    cl.description, cl.status, cl.created_at AS createdAt, cl.updated_at AS updatedAt,
+                    ' . self::DISPLAY_COLUMNS . '
              ' . $joins . $where . ' ORDER BY cl.id DESC LIMIT :limit OFFSET :offset'
         );
         $this->bindParams($statement, $params);
@@ -109,8 +135,11 @@ final class ClaimController
         $statement = $this->pdo->prepare(
             'SELECT cl.id, cl.warranty_id AS warrantyId, cl.submitted_by AS submittedBy,
                     cl.description, cl.status, cl.created_at AS createdAt, cl.updated_at AS updatedAt,
-                    w.customer_id AS customerId
+                    ' . self::DISPLAY_COLUMNS . '
              FROM claims cl JOIN warranties w ON w.id = cl.warranty_id
+             JOIN customers c ON c.id = w.customer_id
+             JOIN product_items pi ON pi.id = w.product_item_id
+             JOIN products p ON p.id = pi.product_id
              WHERE cl.id = :id'
         );
         $statement->execute(['id' => $claimId]);
@@ -130,7 +159,7 @@ final class ClaimController
              FROM claim_status_history WHERE claim_id = :claim_id ORDER BY changed_at, id'
         );
         $history->execute(['claim_id' => $claimId]);
-        unset($claim['customerId']);
+        $claim['customerId'] = (int) $claim['customerId'];
         $claim['history'] = $history->fetchAll();
         $claim['repairs'] = $this->repairSummaries($claimId);
         $claim['replacements'] = $this->replacementSummaries($claimId);
@@ -184,7 +213,9 @@ final class ClaimController
                 'next' => $decision,
                 'reason' => $reason,
             ]);
+            $historyId = (int) $this->pdo->lastInsertId();
             writeAudit($this->pdo, (int) $actor['id'], 'claim.' . $decision, 'claim', $claimId);
+            notifyClaimStatusChanged($this->pdo, $claimId, $historyId, 'submitted', (string) $decision, $reason, (int) $actor['id']);
         });
         $this->show($claimId);
     }

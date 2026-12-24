@@ -70,12 +70,24 @@ $envFile = tempnam(sys_get_temp_dir(), 'dmdenv');
 file_put_contents($envFile, json_encode($env));
 $profileDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dmd-edge-' . bin2hex(random_bytes(4));
 
-[$server, $serverLog] = startServer($php, $root, $db, $port, ['POSTMAN_ENV_FILE' => $envFile]);
-$cleanup = static function () use (&$server, $pdo, $envFile, $serverLog): void {
+// Phase 5C: any email goes to a private capture folder in the temp directory, removed afterwards.
+$mailDir = testMailDirectory();
+[$server, $serverLog] = startServer($php, $root, $db, $port, ['POSTMAN_ENV_FILE' => $envFile, 'MAIL_TRANSPORT' => 'capture', 'MAIL_CAPTURE_DIR' => $mailDir]);
+$cleanup = static function () use (&$server, $pdo, $envFile, $serverLog, $profileDir, $mailDir): void {
+    removeTestMailDirectory($mailDir);
     stopServer($server);
     $server = null;
     @unlink($envFile);
     dropSchemaTables($pdo);
+    // The temporary Edge profile (only this run's dmd-edge-* folder in the temp dir).
+    if (str_starts_with(basename($profileDir), 'dmd-edge-') && dirname($profileDir) === sys_get_temp_dir() && is_dir($profileDir)) {
+        usleep(500000); // let Edge release its files
+        $items = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($profileDir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+        foreach ($items as $item) {
+            $item->isDir() && !$item->isLink() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+        }
+        @rmdir($profileDir);
+    }
 };
 register_shutdown_function($cleanup);
 

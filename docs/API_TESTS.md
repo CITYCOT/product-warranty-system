@@ -1,4 +1,29 @@
-# Dammaanad API — Setup and Test Procedures (Lab 05, updated for Lab 06 Phase 2)
+# Dammaanad API — Setup and Test Procedures (Lab 05, updated for Lab 06 Phase 3)
+
+## Lab 06 Phase 3 — results on 2026-12-23
+
+All runs use the disposable `test` database. The scripts refuse
+`dammaanad_db` and `dammaanad_test`.
+
+| Suite | Kind | Result |
+|---|---|---|
+| `C:\xampp\php\php.exe tests\e2e_replay.php` | Automated browser end-to-end (headless Edge driving the real UI against the PHP built-in server) | 653 passed, 0 failed, 0 PHP warnings: public 14, roles 221, staff 59, manager 33, administrator 37, customer 43, responsive 246 |
+| `tests/frontend.html` (headless Edge) | Automated frontend unit | 105 passed, 0 failed |
+| `C:\xampp\php\php.exe tests\api_integration.php` | Automated API | 197 passed, 0 failed (adds 4 checks for the claim `customerId` and `q` filters) |
+| `C:\xampp\php\php.exe tests\run.php` | Automated business rules | 88 passed, 0 failed |
+| `C:\xampp\php\php.exe tests\postman_replay.php` | Automated Postman replay | 109 requests, 113 tests: 112 passed, 1 skipped, 0 failed, 0 script errors |
+| `php -l` | Syntax | 36 files, 0 errors |
+| Postman Desktop, 109 requests | Manual, human-reported before Phase 3 | 113 passed, 0 failed, 0 skipped, 0 errors |
+
+`tests/e2e_replay.php [group,...]` recreates `test` from
+`database/database.sql` and `database/seed.sql`, creates five accounts with
+random passwords that are never printed, and drops its tables on exit. The
+only API change in Phase 3 is additive: claim list and detail display fields
+and the `q`/`customerId` list filters (see `API_DESIGN.md`).
+
+Not covered by automation: a physical phone camera, paper printing and PDF
+output, screen readers. These remain manual checks.
+
 
 ## Lab 06 Phase 2 — automated tests and Postman changes
 
@@ -601,3 +626,295 @@ Human approval is still needed for OQ-01–OQ-13, especially role permissions,
 initial registration evidence, identifier rules, expiry semantics, claim/
 repair workflow rules, QR disclosure/revocation, retention, and service
 targets.
+
+## Phase 4 verification (23 December 2026)
+
+All runs used the disposable `test` database. `dammaanad_db` and
+`dammaanad_test` were not written to.
+
+New automated checks:
+
+- `tests/api_integration.php`: "Customer role and account linking (Phase 4)"
+  and "Mandatory password change, enforced by the API (Phase 4)". These cover
+  every row of the table in API_DESIGN.md, CSRF ordering, logout while forced,
+  that other accounts are unaffected, and recovery after the change.
+- `tests/frontend.html`: the product catalog `[object HTMLSpanElement]`
+  regression (`link()`/`node()` with DOM labels), busy buttons, copyable
+  identifiers, filter reset, Somali and English dates ("15 Janaayo 2026",
+  "23 Diseembar 2026", "3 Sep 2026"), compact numbers, chart summaries and zero
+  months, claim next-step rules and the new error translations.
+- `tests/e2e_runner.html`:
+  - roles: the WORKSPACE link and product catalog for each role;
+  - new `shell` group: sidebar collapse, account menu, mobile drawer and
+    dashboard shortcut, Somali dates, and sign-in at 8 screen sizes in both
+    themes;
+  - customer: phone bottom bar;
+  - responsive: 412 px and 1536 px added.
+
+The Postman collection is unchanged. "Assign role" still passes: its response
+now also contains `customerId`.
+
+### Customer link review (read-only SQL)
+
+```sql
+-- customer role, no linked record
+SELECT u.id, u.email FROM users u JOIN roles r ON r.id = u.role_id
+LEFT JOIN customers c ON c.user_id = u.id WHERE r.name = 'customer' AND c.id IS NULL;
+-- linked record, other role or none
+SELECT u.id, u.email, r.name FROM customers c JOIN users u ON u.id = c.user_id
+LEFT JOIN roles r ON r.id = u.role_id WHERE r.name IS NULL OR r.name <> 'customer';
+```
+
+Result on `dammaanad_db` (counts only, 23 December 2026): 0 and 0. No record
+needs manual review.
+
+## Phase 5A verification (23 December 2026)
+
+No API change. All runs used disposable databases created by the test scripts.
+`dammaanad_db` and `dammaanad_test` were neither read nor written in this
+phase.
+
+| Suite | Result |
+|---|---|
+| `php -l` | 36 files, 0 errors |
+| `tests/run.php` | 88 passed, 0 failed, 0 skipped |
+| `tests/api_integration.php` | 226 passed, 0 failed |
+| `tests/postman_replay.php` | 113 tests: 112 passed, 1 skipped, 0 failed, 0 errors |
+| `tests/frontend.html` (headless Edge) | 185 passed, 0 failed (Phase 4: 161) |
+| `tests/e2e_replay.php` (8 groups) | 994 passed, 0 failed (Phase 4: 905); 0 server PHP warnings |
+
+Browser: Microsoft Edge (Chromium) only. Firefox and Chrome are not installed
+on the test machine and were not tested.
+
+### Known workflow gap (reported, not changed)
+
+`POST /replacements/{id}/finalize` moves the claim to `resolved` without the
+open-repair check that `POST /claims/{id}/status` applies
+(`CLAIM_HAS_OPEN_WORK`). `POST /claims/{id}/replacements` is also accepted while
+a repair is open. A claim can therefore be resolved while one of its repairs is
+still `requested` or `in_progress`. The seed data contains this case (CLM-000002
+with RPR-000001). The web app now warns before finalizing in that situation.
+Changing the API rule needs the owner's decision (see the Phase 5A report).
+
+## Phase 5B verification (24 December 2026)
+
+All runs used the disposable `test` database created by the test scripts.
+`dammaanad_db` and `dammaanad_test` were neither read nor written in this
+phase.
+
+### API changes
+
+- **Open-repair rule.** `POST /replacements/{id}/finalize` returns 409
+  `OPEN_REPAIR_EXISTS` while a repair on the claim is open. This resolves the
+  Phase 5A "Known workflow gap" with the owner's authorisation; details in
+  `docs/API_DESIGN.md` and `docs/DATA_INTEGRITY.md`.
+- **UTC clock.** The database connection uses UTC (`SET time_zone =
+  '+00:00'`), so `created_at` defaults agree with the UTC event times.
+
+### New integration checks (`tests/api_integration.php`)
+
+| Scenario | Expected |
+|---|---|
+| Finalize while a repair is `requested` | 409 `OPEN_REPAIR_EXISTS`. Details name RPR-… and its status. Replacement stays approved, claim in repair, warranty active, unit in stock; repair not closed; no audit entry. |
+| Same while the repair is `in_progress` | 409, same guarantees |
+| Manager, administrator, customer try to finalize | 403; the role check comes before the rule |
+| After the repair is completed | 200. Claim resolved, unit issued, coverage transferred. Audit order: repair.created, replacement.requested, replacement.approved, repair.updated ×2, replacement.finalized |
+| A completed repair plus an open one | Only the open one is reported; after it is cancelled, finalization succeeds |
+| Concurrent: finalization holds the claim lock | Repair creation waits (lock timeout), so no repair slips in |
+| Concurrent: a repair insert holds the lock | Finalization waits, then is refused naming that repair |
+| Creation time of an API record | Within 10 minutes of `UTC_TIMESTAMP()` (failed with an offset of 10,796 s before the fix) |
+| Decision after request; repair after claim | Non-negative intervals (failed with −10,800 s before the fix) |
+| Integrity audit on every record created by the run | No chronology finding (10 findings before the fix) |
+
+### Results
+
+| Check | Result |
+|---|---|
+| `php -l` (40 PHP files outside `app/`, `stitch-reference/`, vendor) | 0 errors |
+| `tests/run.php` (business rules) | 88 passed, 0 failed |
+| `tests/api_integration.php` | 261 passed, 0 failed |
+| `tests/postman_replay.php` | 113 tests: 112 passed, 1 skipped (HttpOnly cookie not readable in a browser), 0 failed |
+| `tests/data_audit.php` | 7 passed, 0 failed (27 seed findings, 0 on the corrected copy) |
+| `tests/frontend.html` unit tests | 199 passed in Edge, 199 passed in Firefox |
+| `tests/print_check.php`, Edge | 28 passed. Card 1 page and Somali card 1 page, report 6 pages; all 594.96 × 841.92 pt |
+| `tests/print_check.php`, Firefox | 21 passed. Card 1 page and Somali card 1 page, report 6 pages; all 596 × 842 pt |
+| `tests/keyboard_check.php` (Edge) | 78 passed, 0 failed |
+| `tests/e2e_replay.php`, Edge, all groups | 1023 passed, 0 failed, 0 integrity findings |
+| Same, Firefox 162 | 1023 passed, 0 failed, 0 integrity findings |
+| Same, Edge, groups in reverse order and shuffled | 1023 passed each, 0 failed |
+
+E2E groups: public 14, roles 266, shell 114, staff 64, manager 44,
+replacement 27, admin 43, customer 51, responsive 400. Each group also passed
+when run alone, in an earlier run on the same code before the summary
+refresh. Every run reported 0 PHP errors or warnings in the server log.
+
+Browsers: Microsoft Edge 159 (headless, DevTools protocol) and Firefox 162
+(headless, WebDriver BiDi), both already installed. Chrome and Safari are not
+installed and were not tested. Nothing was installed and no system setting was
+changed.
+
+## Phase 5C verification (24 December 2026)
+
+All runs used the disposable `test` database created by the test scripts.
+`dammaanad_db` and `dammaanad_test` were neither read nor written in this
+phase. Email went to a private capture folder in the temp directory
+(`MAIL_TRANSPORT=capture`), removed after each run. No external email was sent.
+The suites ran one after another, never two at once, because they share the
+`test` database.
+
+### New integration checks (`tests/phase5c_integration.php`, run by `tests/api_integration.php`)
+
+| Section | Checks | What is proved |
+|---|---|---|
+| IMEI check digit | 7 | Luhn failure, 14 digits and letters refused (422); a leading zero kept; serial-only units accepted; older invalid IMEIs are found, not changed, and reported by the audit |
+| Recovery request | 18 | JSON only (415 for form posts); malformed address and unknown fields refused (422); known and unknown addresses get the same 202 answer; one email for the real account, none for the unknown one; link built from `APP_PUBLIC_URL`, not the Host or X-Forwarded-Host header; only the SHA-256 hash stored; outbox keeps no usable link; a new link invalidates the previous one; unknown and malformed links get the same 410 |
+| Reset | 23 | Password policy and reuse refused; a concurrent reset on a link in use is refused and changes nothing; single use; every session ended; no automatic sign-in; old password refused, new one accepted; security notice, "password changed" email and administrator notice; audit without secrets; no token in the server log; expired links refused; deactivated and roleless accounts get the same 202 and no email; administrator reset, email change and profile password change invalidate open links; a 4th request in an hour answers 202 but sends nothing |
+| Notification centre | 20 | Each role receives only its own kinds of notice; manager notices carry no customer contact details; another user's notice gives 404; session required (401); unread filter and count; mark one and mark all, stored in the database; pagination; unknown filter refused; no duplicate notice or email; nobody is notified about their own action |
+| Preferences | 13 | Security notices locked (422 `MANDATORY_NOTIFICATION`); channels and categories a role does not have refused; switches and language validated and saved; emails follow the saved language; email-off and in-app-off each take effect on the next event, and turning email back on works |
+| Email outbox and CLI | 18 | Status and usage; refused when run by a web server (404) and `cli/` denied to web requests; `--dry-run` sends nothing; delivery to capture marked sent with a Message-ID, never twice; failures retried with back-off, then marked failed with an administrator alert; stored error has no SMTP password; TLS to an unverifiable certificate refused; a capture folder inside the project refused; in production, unset transport, capture, unencrypted SMTP and an http link are configuration errors |
+| Expiry reminders | 12 | 30, 7, 1 and 0 days, with a 20-day warranty catching up on the 30-day reminder; `--dry-run` records nothing; expired, revoked, transferred and far-off warranties skipped; emails queued; no repeats on the same day; email-off gives in-app only; bad `--test-date` and `--test-date` in production refused; retention `--dry-run` deletes nothing |
+| Business time zone | 6 | Expiry and "registered today" switch at midnight Africa/Mogadishu (21:00 UTC); `BUSINESS_TIMEZONE=UTC` switches at UTC midnight; stored values unchanged; an invalid zone is a configuration error |
+| Replacement coverage | 16 | Coverage left recorded at approval (inclusive count) and audited; used at completion (no extension, no loss); no coverage at approval needs review (409 `COVERAGE_REVIEW_REQUIRED`); two simultaneous completions, one succeeds; pre-migration approvals handled (409 `NO_APPROVAL_SNAPSHOT` when expired); the audit finds no shortened coverage |
+| Role changes | 3 | After a role change, notices from the old role are hidden and give 404; the change is shown as a security notice |
+| Delivery failure and configuration | 2 | An undeliverable recovery email still gives the same 202, invalidates the link and is audited; with email not configured, recovery answers 503 `RECOVERY_UNAVAILABLE` and never pretends to send |
+| Rate limits | 15 | Per network address: recovery requests above `RECOVERY_MAX_PER_IP` refused (429 `RECOVERY_THROTTLED`) and repeated invalid reset links refused (429 `RESET_THROTTLED`); plus 13 checks that the earlier Phase 5C server logs have no PHP errors |
+
+Total: 153 new checks (414 − 261).
+
+### Results (final code, final run)
+
+| Check | Result | Phase 5B |
+|---|---|---|
+| `php -l` (55 PHP files outside `app/`, `stitch-reference/`, `vendor/`) | 0 errors | 40 files, 0 errors |
+| `tests/run.php` (business rules) | 115 passed, 0 failed | 88 |
+| `tests/api_integration.php` | 414 passed, 0 failed (153 new) | 261 |
+| `tests/postman_replay.php` | 127 requests, 131 tests: 130 passed, 1 skipped (HttpOnly cookie not readable in a browser), 0 failed | 113 tests, 112 passed, 1 skipped |
+| `tests/data_audit.php` | 11 passed, 0 failed | 7 |
+| `tests/frontend.html` unit tests | 233 passed in Edge, 233 passed in Firefox | 199 each |
+| `tests/print_check.php`, Edge | 28 passed. Card 1 page, Somali card 1 page, report 6 pages; all 594.96 × 841.92 pt | 28 |
+| `tests/print_check.php`, Firefox | 21 passed. Card 1 page and Somali card 1 page, report 6 pages; all 596 × 842 pt | 21 |
+| `tests/keyboard_check.php` (Edge) | 92 passed, 0 failed (login tab order with the recovery link; notification bell) | 78 |
+| `tests/e2e_replay.php`, Edge, all groups | 1114 passed, 0 failed, 0 integrity findings | 1023 |
+| Same, Firefox 162 | 1114 passed, 0 failed, 0 integrity findings | 1023 |
+| Same, Edge, groups in reverse order | 1114 passed, 0 failed, 0 integrity findings | 1023 |
+| Same, Firefox, groups shuffled | 1114 passed, 0 failed, 0 integrity findings | 1023 |
+
+E2E groups: public 14, roles 266, shell 114, staff 64, manager 44,
+replacement 27, admin 43, customer 51, responsive 400, recovery 44 (new),
+notifications 47 (new). Every run reported 0 PHP errors or warnings in the
+API server log. No existing check was removed or weakened. Test-harness changes
+made in this phase are listed, with their reasons, in `AI_LOG.md`.
+
+Browsers: Microsoft Edge 159 (headless, DevTools protocol) and Firefox 162
+(headless, WebDriver BiDi), both already installed. Chrome, Safari, screen
+readers and physical phones were not tested. Nothing was installed and no
+system setting was changed.
+
+### Needs external configuration (not tested here)
+
+- Real SMTP delivery: provider account, SPF, DKIM, DMARC, an https
+  `APP_PUBLIC_URL` and `APP_ENV=production`. The SMTP path was tested only
+  against local servers: TLS refusal, connection failure and retries.
+- A scheduled reminder task (`schtasks` examples in the README). Not registered.
+
+## Phase 5D verification (24 December 2026)
+
+### New integration checks (`tests/phase5d_integration.php`, run by `tests/api_integration.php`)
+
+63 checks:
+
+- **Replacement notices**
+  - The requesting staff member gets the decision; other staff do not; the
+    customer still does.
+  - If the requester is deactivated, every active staff member gets it.
+- **Report rows**
+  - `purchaseDate` and `category` are present.
+  - The claim-related report, paged one row at a time, lists every
+    warranty-claim pair exactly once, newest claim first.
+- **CSV export**
+  - 401 without a session; 403 for staff and for customers; 422 for an
+    unknown category, an unknown language or a reversed range.
+  - 200 for manager and administrator, with the content type, attachment file
+    name, BOM, exact heading row and no internal fields.
+  - Row count = `X-Export-Row-Count` = the paginated report total; same order;
+    no duplicates; CRLF.
+  - Formula prefix on a customer name and on a `+` category; commas, quotes
+    and line breaks inside a cell; Unicode unchanged.
+  - Somali headings and status words; claim-related columns, matching the
+    paginated report pair for pair.
+  - Zero rows gives the heading row only, with a dated file name; date filters
+    are applied; `nosniff` and `no-store` headers.
+- **HTTPS readiness**
+  - Local http: no `Secure` flag. `X-Forwarded-Proto` from an untrusted
+    client is ignored.
+  - With `TRUSTED_PROXIES=127.0.0.1`, the cookie is Secure and the audit log
+    and rate limits use the forwarded client address.
+  - `SESSION_COOKIE_SECURE=always` sets Secure; an invalid value gives 500
+    `CONFIGURATION_ERROR`.
+  - Production with an http URL gives 500, with a generic message; the log
+    names the setting. Production refuses http CORS origins.
+  - Production with https runs, and its cookie is Secure and HttpOnly.
+  - QR links use the https `APP_PUBLIC_URL`, with the code in the fragment. A
+    URL with a query is refused.
+  - `cli/check_config.php`: exit 0 when ready, 1 for production over http,
+    no secrets printed; `--db --json` sees the test database.
+  - API security headers.
+- **QR states**
+  - A replaced (reissued) code gives 404.
+  - The current code verifies (upper case accepted) and returns only three
+    fields.
+  - Expired shows its end date. Revoked and malformed codes give 404.
+- No PHP errors in any Phase 5D server log.
+
+`tests/support.php`: `startServer()` now lets a test override `APP_ENV`,
+`APP_PUBLIC_URL` and `QR_VERIFY_MAX_IP_FAILURES` (defaults unchanged), so the
+production and HTTPS cases can be started.
+
+### Export measurements (`tests/export_performance.php`)
+
+New script: synthetic rows at 0, 1, 5,000, 5,001, 10,000 and 50,000, two
+downloads each, with every file read back. It also runs one interrupted
+download. Results: [CSV_EXPORT.md](CSV_EXPORT.md).
+
+### Postman
+
+Six requests were added (127 → 133 requests, 131 → 137 tests):
+
+- export as CSV (content type, attachment name, heading row, row-count
+  header, every row "Active");
+- the Somali claim-related export;
+- 422 for an unknown language and for a reversed range;
+- 403 for staff;
+- 401 without a session.
+
+No secrets were added.
+
+### Defects found by the new tests and fixed
+
+1. **CSV purchase date and category were always empty.** The report query
+   did not select them.
+2. **Claim-related report pages could repeat or skip rows.** They were
+   ordered by warranty only.
+3. **The export grew quadratically.** A single join with `ORDER BY … LIMIT`
+   sorted all remaining rows for every chunk: 25 s at 50,000 rows, now 1.4 s.
+4. **On a client abort, PHP stopped the export mid-write**, so it was never
+   logged or committed. It now stops cleanly at the next chunk.
+5. **The audit log recorded the proxy address** instead of the client
+   address.
+6. **The production CORS default listed http origins.** On Windows an empty
+   variable is dropped, so production could not be started without a
+   setting. The default is now empty in production.
+7. **The web app did not detect the server's incomplete-export marker**: it
+   inspected too few bytes.
+
+### Results
+
+See the table in [web/README.md](../web/README.md) ("Phase 5D changes"):
+
+- API 477;
+- Postman 136 passed and 1 skipped;
+- unit 257 per browser;
+- E2E 1145 in each of four runs;
+- print 28 (Edge) and 21 (Firefox);
+- keyboard 92; data audit 11; business rules 115;
+- export measurements all passing.

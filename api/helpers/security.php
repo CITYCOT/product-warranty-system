@@ -19,10 +19,11 @@ const PASSWORD_MIN_LENGTH = 10;
 // bcrypt ignores bytes after 72, so longer passwords would be silently truncated.
 const PASSWORD_MAX_BYTES = 72;
 
+/** Client address for rate limits and audits (forwarded only through TRUSTED_PROXIES, Phase 5D). */
 function clientIp(): ?string
 {
-    $ip = $_SERVER['REMOTE_ADDR'] ?? null;
-    return is_string($ip) && filter_var($ip, FILTER_VALIDATE_IP) !== false ? $ip : null;
+    require_once __DIR__ . '/deployment.php';
+    return forwardedClientIp();
 }
 
 /** Returns validation details for a new password, or [] when it is acceptable. */

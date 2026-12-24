@@ -6,6 +6,7 @@ require_once __DIR__ . '/../helpers/validation.php';
 require_once __DIR__ . '/../helpers/business_rules.php';
 require_once __DIR__ . '/../helpers/security.php';
 require_once __DIR__ . '/../middleware/roles.php';
+require_once __DIR__ . '/../helpers/workflow_notifications.php';
 require_once __DIR__ . '/ProfileController.php';
 
 /*
@@ -106,6 +107,7 @@ final class UserController
             $statement->execute(['role_id' => $roleId, 'full_name' => $name, 'email' => $email, 'hash' => $hash]);
             $id = (int) $this->pdo->lastInsertId();
             writeAudit($this->pdo, (int) $actor['id'], 'user.created', 'user', $id);
+            notifyAccountEvent($this->pdo, 'user_created', $id, (int) $actor['id']);
             if ($customer !== null) {
                 // The account name and the customer record name stay the same.
                 updateColumns($this->pdo, 'customers', $customerId, ['user_id' => $id, 'full_name' => $name]);
@@ -157,13 +159,13 @@ final class UserController
             }
             updateColumns($this->pdo, 'users', $userId, $fields);
 
-            $linked = $this->pdo->prepare('SELECT id FROM customers WHERE user_id = :user_id FOR UPDATE');
-            $linked->execute(['user_id' => $userId]);
-            $currentCustomerId = $linked->fetchColumn();
-            $currentCustomerId = $currentCustomerId === false ? null : (int) $currentCustomerId;
+            $currentCustomerId = $this->lockedCustomerLink($userId);
             if ($linkChange && $customerId !== $currentCustomerId) {
                 if ($customerId !== null && $target['role'] !== 'customer') {
                     validateFields([['field' => 'customerId', 'code' => 'NOT_APPLICABLE', 'message' => 'Only customer accounts can be linked to a customer record.']]);
+                }
+                if ($customerId === null && $target['role'] === 'customer') {
+                    validateFields([['field' => 'customerId', 'code' => 'CUSTOMER_LINK_REQUIRED', 'message' => 'A customer account must stay linked to a customer record. Link a different record or remove the customer role first.']]);
                 }
                 if ($currentCustomerId !== null) {
                     updateColumns($this->pdo, 'customers', $currentCustomerId, ['user_id' => null]);
@@ -181,9 +183,15 @@ final class UserController
             }
             if (isset($fields['is_active'])) {
                 writeAudit($this->pdo, $actorId, $isActive ? 'user.activated' : 'user.deactivated', 'user', $userId);
+                notifyAccountEvent($this->pdo, $isActive ? 'reactivated' : 'deactivated', $userId, $actorId);
             }
             if (isset($fields['full_name']) || isset($fields['email'])) {
                 writeAudit($this->pdo, $actorId, 'user.updated', 'user', $userId);
+            }
+            if (isset($fields['email'])) {
+                // A new sign-in email is a security-relevant change for the account holder.
+                notifyAccountEvent($this->pdo, 'sign_in_email_changed', $userId, $actorId, true);
+                invalidateRecoveryTokens($this->pdo, $userId);
             }
         });
         $this->show($userId);
@@ -210,6 +218,11 @@ final class UserController
             );
             $statement->execute(['hash' => $hash, 'id' => $userId]);
             writeAudit($this->pdo, (int) $actor['id'], 'user.password_reset', 'user', $userId);
+            invalidateRecoveryTokens($this->pdo, $userId);
+            $target = $this->pdo->prepare('SELECT u.full_name, r.name AS role FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE u.id = :id');
+            $target->execute(['id' => $userId]);
+            $row = $target->fetch() ?: ['full_name' => '', 'role' => ''];
+            notifyPasswordChanged($this->pdo, $userId, 'admin_reset', (string) $row['full_name'], (string) $row['role'], (int) $actor['id']);
         });
         sendSuccess(200, [
             'userId' => $userId,
@@ -224,21 +237,53 @@ final class UserController
     {
         $actor = requireRole('administrator');
         $input = readJsonBody();
+        if (array_diff(array_keys($input), ['roleId', 'customerId']) !== []) {
+            validateFields([['field' => 'body', 'code' => 'INVALID_FIELDS', 'message' => 'Use roleId and, for the customer role, customerId.']]);
+        }
         $roleId = positiveInt($input['roleId'] ?? null, 'roleId');
+        $customerId = optionalPositiveInt($input['customerId'] ?? null, 'customerId');
 
-        runTransaction($this->pdo, function () use ($userId, $roleId, $actor): void {
+        $linkedCustomerId = runTransaction($this->pdo, function () use ($userId, $roleId, $customerId, $actor): ?int {
             $roleName = $this->roleName($roleId);
             // Lock the administrator set before the target row (same order as revokeRole).
             if ($roleName !== 'administrator') {
                 assertAdministratorRemains($this->pdo, $userId);
             }
-            $this->lockUser($userId);
+            $target = $this->lockUser($userId);
+            $currentCustomerId = $this->lockedCustomerLink($userId);
+            $actorId = (int) $actor['id'];
+
+            // Customer accounts always have exactly one customer record; other roles never have one.
+            if ($roleName === 'customer') {
+                if ($currentCustomerId === null && $customerId === null) {
+                    validateFields([['field' => 'customerId', 'code' => 'CUSTOMER_LINK_REQUIRED', 'message' => 'Choose the customer record this account belongs to.']]);
+                }
+                if ($currentCustomerId !== null && $customerId !== null && $customerId !== $currentCustomerId) {
+                    apiError(409, 'CUSTOMER_LINK_CONFLICT', 'This account is already linked to a different customer record. Change the link first.');
+                }
+                if ($currentCustomerId === null) {
+                    $this->lockLinkableCustomer((int) $customerId, $userId);
+                    updateColumns($this->pdo, 'customers', (int) $customerId, ['user_id' => $userId, 'full_name' => $target['full_name']]);
+                    writeAudit($this->pdo, $actorId, 'customer.account_linked', 'customer', (int) $customerId);
+                    $currentCustomerId = $customerId;
+                }
+            } else {
+                if ($customerId !== null) {
+                    validateFields([['field' => 'customerId', 'code' => 'NOT_APPLICABLE', 'message' => 'Only customer accounts can be linked to a customer record.']]);
+                }
+                if ($currentCustomerId !== null) {
+                    apiError(409, 'CUSTOMER_LINK_CONFLICT', 'This account is linked to a customer record. Unlink it before giving the account a staff role.');
+                }
+            }
+
             $update = $this->pdo->prepare('UPDATE users SET role_id = :role_id WHERE id = :id');
             $update->execute(['role_id' => $roleId, 'id' => $userId]);
-            writeAudit($this->pdo, (int) $actor['id'], 'user.role_assigned', 'user', $userId);
+            writeAudit($this->pdo, $actorId, 'user.role_assigned', 'user', $userId);
+            notifyAccountEvent($this->pdo, 'role_changed', $userId, $actorId, true);
+            return $currentCustomerId;
         });
 
-        sendSuccess(200, ['userId' => $userId, 'roleId' => $roleId]);
+        sendSuccess(200, ['userId' => $userId, 'roleId' => $roleId, 'customerId' => $linkedCustomerId]);
     }
 
     public function revokeRole(int $userId): never
@@ -251,6 +296,7 @@ final class UserController
             $update = $this->pdo->prepare('UPDATE users SET role_id = NULL WHERE id = :id');
             $update->execute(['id' => $userId]);
             writeAudit($this->pdo, (int) $actor['id'], 'user.role_revoked', 'user', $userId);
+            notifyAccountEvent($this->pdo, 'role_revoked', $userId, (int) $actor['id']);
         });
 
         sendNoContent();
@@ -319,6 +365,15 @@ final class UserController
             validateFields([['field' => 'roleId', 'code' => 'NOT_FOUND', 'message' => 'The selected role does not exist.']]);
         }
         return (string) $name;
+    }
+
+    /** The customer record linked to an account, locked for this transaction. */
+    private function lockedCustomerLink(int $userId): ?int
+    {
+        $linked = $this->pdo->prepare('SELECT id FROM customers WHERE user_id = :user_id FOR UPDATE');
+        $linked->execute(['user_id' => $userId]);
+        $id = $linked->fetchColumn();
+        return $id === false ? null : (int) $id;
     }
 
     /** Locks a customer record that is unlinked (or already linked to $userId). */

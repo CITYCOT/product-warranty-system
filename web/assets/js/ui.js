@@ -28,34 +28,212 @@ export function initializeUi() {
     const year = document.getElementById("currentYear");
     if (year) year.textContent = String(new Date().getFullYear());
 
+    initializeSidebar();
+    initializeAccountMenu();
+    initializeDashboardLinks();
+}
+
+const SIDEBAR_PREFERENCE = "dammaanad-sidebar";
+const focusableSelector = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function readPreference(key) {
+    try { return window.localStorage.getItem(key); } catch { return null; }
+}
+function writePreference(key, value) {
+    try { window.localStorage.setItem(key, value); } catch { /* storage unavailable: keep the default */ }
+}
+
+/** True when the layout shows the sidebar as an off-canvas drawer. */
+function drawerMode() {
+    return window.matchMedia("(max-width: 820px)").matches;
+}
+
+/**
+ * Desktop: collapse/expand with a saved preference (icons with tooltips when
+ * collapsed). Mobile: off-canvas drawer with focus trap, Escape and outside
+ * click, and no background scrolling while open.
+ */
+function initializeSidebar() {
     const mainMenu = document.getElementById("mobileMenu");
     const sidebar = document.getElementById("sidebar");
     const closeButton = document.getElementById("sidebarClose");
     const scrim = document.getElementById("sidebarScrim");
-    if (mainMenu && sidebar && scrim) {
-        const closeSidebar = () => {
-            sidebar.classList.remove("is-open");
-            scrim.hidden = true;
-            mainMenu.setAttribute("aria-expanded", "false");
-        };
-        mainMenu.addEventListener("click", () => {
-            sidebar.classList.add("is-open");
-            scrim.hidden = false;
-            mainMenu.setAttribute("aria-expanded", "true");
-            closeButton?.focus();
-        });
-        closeButton?.addEventListener("click", closeSidebar);
-        scrim.addEventListener("click", closeSidebar);
-        sidebar.addEventListener("click", (event) => {
-            if (event.target instanceof Element && event.target.closest("a")) closeSidebar();
-        });
-        document.addEventListener("keydown", (event) => {
-            if (event.key === "Escape" && sidebar.classList.contains("is-open")) {
-                closeSidebar();
-                mainMenu.focus();
+    const collapse = document.getElementById("sidebarCollapse");
+    if (!sidebar) return;
+
+    const applyCollapsed = (collapsed) => {
+        document.body.classList.toggle("sidebar-collapsed", collapsed);
+        if (collapse) {
+            collapse.setAttribute("aria-expanded", String(!collapsed));
+            const key = collapsed ? "shell.expandNavigation" : "shell.collapseNavigation";
+            collapse.dataset.i18nAriaLabel = key;
+            collapse.dataset.i18nTitle = key;
+            collapse.setAttribute("aria-label", t(key));
+            collapse.title = t(key);
+        }
+    };
+    applyCollapsed(readPreference(SIDEBAR_PREFERENCE) === "collapsed");
+    collapse?.addEventListener("click", () => {
+        const collapsed = !document.body.classList.contains("sidebar-collapsed");
+        applyCollapsed(collapsed);
+        writePreference(SIDEBAR_PREFERENCE, collapsed ? "collapsed" : "expanded");
+        document.dispatchEvent(new CustomEvent("dammaanad:sidebar-changed", { detail: { collapsed } }));
+    });
+    document.addEventListener("dammaanad:language-changed", () => applyCollapsed(document.body.classList.contains("sidebar-collapsed")));
+    initializeNavTooltip(sidebar);
+
+    if (!mainMenu || !scrim) return;
+    let lastFocus = null;
+    const isOpen = () => sidebar.classList.contains("is-open");
+    const closeSidebar = (restoreFocus = true) => {
+        if (!isOpen()) return;
+        sidebar.classList.remove("is-open");
+        scrim.hidden = true;
+        document.body.classList.remove("drawer-open");
+        mainMenu.setAttribute("aria-expanded", "false");
+        if (restoreFocus) (lastFocus ?? mainMenu).focus();
+    };
+    const openSidebar = () => {
+        // Some browsers (Safari) do not focus a clicked button, leaving focus on
+        // <body>; return focus to the menu button in that case.
+        const active = document.activeElement;
+        lastFocus = active instanceof HTMLElement && active !== document.body && !sidebar.contains(active) ? active : mainMenu;
+        sidebar.classList.add("is-open");
+        scrim.hidden = false;
+        document.body.classList.add("drawer-open");
+        mainMenu.setAttribute("aria-expanded", "true");
+        (sidebar.querySelector('.nav-item[aria-current="page"]') ?? closeButton)?.focus();
+    };
+    mainMenu.addEventListener("click", () => (isOpen() ? closeSidebar() : openSidebar()));
+    closeButton?.addEventListener("click", () => closeSidebar());
+    scrim.addEventListener("click", () => closeSidebar());
+    sidebar.addEventListener("click", (event) => {
+        if (event.target instanceof Element && event.target.closest("a")) closeSidebar(false);
+    });
+    document.addEventListener("keydown", (event) => {
+        if (!isOpen()) return;
+        if (event.key === "Escape") {
+            event.preventDefault();
+            closeSidebar();
+        } else if (event.key === "Tab") {
+            // Keep keyboard focus inside the open drawer.
+            const items = [...sidebar.querySelectorAll(focusableSelector)].filter((item) => item.offsetParent !== null);
+            if (items.length === 0) return;
+            const first = items[0];
+            const last = items[items.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
             }
+        }
+    });
+    window.addEventListener("resize", () => {
+        if (isOpen() && !drawerMode()) closeSidebar(false);
+    });
+}
+
+/**
+ * Collapsed sidebar: one fixed tooltip next to the hovered or focused link, so
+ * the scrolling navigation never clips it. The link text itself stays the
+ * accessible name; the tooltip is a visual aid only.
+ */
+function initializeNavTooltip(sidebar) {
+    const tooltip = document.createElement("div");
+    tooltip.className = "nav-tooltip";
+    tooltip.setAttribute("aria-hidden", "true");
+    tooltip.hidden = true;
+    document.body.append(tooltip);
+    const show = (target) => {
+        if (!document.body.classList.contains("sidebar-collapsed") || drawerMode()) return;
+        const label = target.dataset.tooltip || target.getAttribute("title") || target.textContent.trim();
+        if (!label) return;
+        tooltip.textContent = label;
+        tooltip.hidden = false;
+        const box = target.getBoundingClientRect();
+        tooltip.style.top = `${Math.round(box.top + box.height / 2)}px`;
+        tooltip.style.left = `${Math.round(box.right + 10)}px`;
+    };
+    const hide = () => { tooltip.hidden = true; };
+    sidebar.addEventListener("mouseover", (event) => {
+        const target = event.target instanceof Element ? event.target.closest(".nav-item, .sidebar-profile") : null;
+        if (target) show(target);
+    });
+    sidebar.addEventListener("mouseout", hide);
+    sidebar.addEventListener("focusin", (event) => {
+        const target = event.target instanceof Element ? event.target.closest(".nav-item, .sidebar-profile") : null;
+        if (target && target.matches(":focus-visible")) show(target);
+    });
+    sidebar.addEventListener("focusout", hide);
+    sidebar.querySelector(".sidebar-nav")?.addEventListener("scroll", hide, { passive: true });
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape") hide(); });
+}
+
+/** Account avatar button with a small disclosure menu (profile, settings, password, sign out). */
+function initializeAccountMenu() {
+    const trigger = document.getElementById("accountMenuButton");
+    const dropdown = document.getElementById("accountDropdown");
+    if (!trigger || !dropdown) return;
+    const items = () => [...dropdown.querySelectorAll("a, button")];
+    const close = (restoreFocus = false) => {
+        if (dropdown.hidden) return;
+        dropdown.hidden = true;
+        trigger.setAttribute("aria-expanded", "false");
+        if (restoreFocus) trigger.focus();
+    };
+    const open = (focusFirst = false) => {
+        dropdown.hidden = false;
+        trigger.setAttribute("aria-expanded", "true");
+        if (focusFirst) items()[0]?.focus();
+    };
+    trigger.addEventListener("click", () => (dropdown.hidden ? open(false) : close()));
+    trigger.addEventListener("keydown", (event) => {
+        if (event.key === "ArrowDown") {
+            event.preventDefault();
+            open(true);
+        }
+    });
+    dropdown.addEventListener("keydown", (event) => {
+        const list = items();
+        const index = list.indexOf(document.activeElement);
+        if (event.key === "ArrowDown") {
+            event.preventDefault();
+            list[(index + 1) % list.length]?.focus();
+        } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            list[(index - 1 + list.length) % list.length]?.focus();
+        } else if (event.key === "Home") {
+            event.preventDefault();
+            list[0]?.focus();
+        } else if (event.key === "End") {
+            event.preventDefault();
+            list[list.length - 1]?.focus();
+        }
+    });
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !dropdown.hidden) close(true);
+    });
+    document.addEventListener("click", (event) => {
+        if (event.target instanceof Node && !trigger.closest(".account-menu")?.contains(event.target)) close();
+    });
+    dropdown.addEventListener("focusout", (event) => {
+        if (event.relatedTarget instanceof Node && !trigger.closest(".account-menu")?.contains(event.relatedTarget)) close();
+    });
+}
+
+/** WORKSPACE / home shortcuts: already on the dashboard, return to its top instead of reloading. */
+function initializeDashboardLinks() {
+    document.querySelectorAll("#breadcrumbHome, #dashboardShortcut").forEach((anchor) => {
+        anchor.addEventListener("click", (event) => {
+            if (document.body.dataset.page !== "dashboard" || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            event.preventDefault();
+            const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+            document.getElementById("mainContent")?.focus({ preventScroll: true });
         });
-    }
+    });
 }
 
 export function showToast(message, type = "success", timeout = 4800) {
@@ -164,9 +342,12 @@ export function confirmDialog({ title, message, confirmLabel, cancelLabel, dange
         actions.append(cancel, confirm);
         dialog.append(icon, heading, text, actions);
         document.body.append(dialog);
+        // Focus goes back to the control that opened the dialog (Phase 5B).
+        const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
         const close = (result) => {
             dialog.close();
             dialog.remove();
+            if (opener?.isConnected) opener.focus({ preventScroll: true });
             resolve(result);
         };
         cancel.addEventListener("click", () => close(false));

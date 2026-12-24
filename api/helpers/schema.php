@@ -64,6 +64,69 @@ function passwordChangeFlagEnabled(?PDO $pdo = null): bool
     return schemaColumnExists($pdo, 'users', 'password_change_required');
 }
 
+/** Tables added by the Phase 5C migrations. */
+function schemaTableExists(?PDO $pdo, string $table): bool
+{
+    $override = $GLOBALS['dammaanad_schema_override'] ?? [];
+    if (is_array($override) && array_key_exists('table:' . $table, $override)) {
+        return (bool) $override['table:' . $table];
+    }
+    if ($pdo === null) {
+        return false;
+    }
+    static $cache = [];
+    $cacheKey = spl_object_id($pdo) . ':' . $table;
+    if (!array_key_exists($cacheKey, $cache)) {
+        $statement = $pdo->prepare(
+            'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = :table_name'
+        );
+        $statement->execute(['table_name' => $table]);
+        $cache[$cacheKey] = (int) $statement->fetchColumn() > 0;
+    }
+    return $cache[$cacheKey];
+}
+
+/** Migration 004: coverage snapshot at replacement approval. */
+function replacementCoverageEnabled(?PDO $pdo = null): bool
+{
+    $pdo ??= schemaConnection();
+    return schemaColumnExists($pdo, 'replacements', 'approved_on')
+        && schemaColumnExists($pdo, 'replacements', 'approval_expires_on')
+        && schemaColumnExists($pdo, 'replacements', 'approval_remaining_days');
+}
+
+/** Migration 004: JSON details on audit rows. */
+function auditDetailsEnabled(?PDO $pdo = null): bool
+{
+    $pdo ??= schemaConnection();
+    return schemaColumnExists($pdo, 'audit_logs', 'details');
+}
+
+/** Migration 005: password recovery tokens. */
+function passwordRecoveryEnabled(?PDO $pdo = null): bool
+{
+    $pdo ??= schemaConnection();
+    return schemaTableExists($pdo, 'password_reset_tokens');
+}
+
+/** Migration 006: notifications, preferences, outbox and reminders. */
+function notificationsEnabled(?PDO $pdo = null): bool
+{
+    $pdo ??= schemaConnection();
+    return schemaTableExists($pdo, 'notifications')
+        && schemaTableExists($pdo, 'notification_preferences')
+        && schemaTableExists($pdo, 'email_outbox')
+        && schemaTableExists($pdo, 'warranty_reminders')
+        && schemaColumnExists($pdo, 'users', 'preferred_language');
+}
+
+function requireSchemaFeature(bool $enabled, string $migration, string $feature): void
+{
+    if (!$enabled) {
+        apiError(503, 'MIGRATION_REQUIRED', $feature . ' needs database migration ' . $migration . '.');
+    }
+}
+
 function requireWarrantyTransferSchema(PDO $pdo): void
 {
     if (!warrantyTransferEnabled($pdo)) {
@@ -93,5 +156,8 @@ function schemaStatus(PDO $pdo): array
         '001_warranty_transfer_links' => warrantyTransferEnabled($pdo),
         '002_user_password_change_flag' => passwordChangeFlagEnabled($pdo),
         '003_audit_throttle_index' => schemaIndexExists($pdo, 'audit_logs', 'idx_audit_action_ip_time'),
+        '004_replacement_coverage_audit_details' => replacementCoverageEnabled($pdo) && auditDetailsEnabled($pdo),
+        '005_password_recovery' => passwordRecoveryEnabled($pdo),
+        '006_notifications' => notificationsEnabled($pdo),
     ];
 }

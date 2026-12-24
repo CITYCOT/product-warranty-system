@@ -1,4 +1,4 @@
--- Dammaanad schema for MariaDB / MySQL (XAMPP), including migrations 001-003.
+-- Dammaanad schema for MariaDB / MySQL (XAMPP), including migrations 001-006.
 -- Fresh installs only. Existing databases: apply database/migrations/ in order.
 -- Non-destructive: creates the database if absent and never drops objects.
 -- Final policy choices (identifier scope, warranty dates/statuses, role
@@ -25,12 +25,14 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash VARCHAR(255) NOT NULL,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   password_change_required TINYINT(1) NOT NULL DEFAULT 0,
+  preferred_language CHAR(2) NOT NULL DEFAULT 'en',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   CONSTRAINT uq_users_email UNIQUE (email),
   CONSTRAINT chk_users_active CHECK (is_active IN (0, 1)),
   CONSTRAINT chk_users_password_change CHECK (password_change_required IN (0, 1)),
+  CONSTRAINT chk_users_language CHECK (preferred_language IN ('en', 'so')),
   CONSTRAINT fk_users_role FOREIGN KEY (role_id) REFERENCES roles (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
   INDEX idx_users_role_active (role_id, is_active)
@@ -184,6 +186,9 @@ CREATE TABLE IF NOT EXISTS replacements (
   decision_by BIGINT UNSIGNED NULL,
   decision_at DATETIME NULL,
   decision_reason TEXT NULL,
+  approved_on DATE NULL,
+  approval_expires_on DATE NULL,
+  approval_remaining_days SMALLINT UNSIGNED NULL,
   replacement_product_item_id BIGINT UNSIGNED NULL,
   replacement_warranty_id BIGINT UNSIGNED NULL,
   finalized_at DATETIME NULL,
@@ -223,10 +228,102 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   entity_id BIGINT UNSIGNED NULL,
   occurred_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   ip_address VARCHAR(45) NULL,
+  details TEXT NULL,
   PRIMARY KEY (id),
+  CONSTRAINT chk_audit_details_json CHECK (details IS NULL OR JSON_VALID(details)),
   CONSTRAINT fk_audit_actor FOREIGN KEY (actor_user_id) REFERENCES users (id)
     ON UPDATE CASCADE ON DELETE SET NULL,
   INDEX idx_audit_entity (entity_type, entity_id, occurred_at),
   INDEX idx_audit_actor_time (actor_user_id, occurred_at),
   INDEX idx_audit_action_ip_time (action, ip_address, occurred_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id BIGINT UNSIGNED NOT NULL,
+  token_hash CHAR(64) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expires_at DATETIME NOT NULL,
+  used_at DATETIME NULL,
+  invalidated_at DATETIME NULL,
+  requested_ip VARCHAR(45) NULL,
+  PRIMARY KEY (id),
+  CONSTRAINT uq_password_reset_token_hash UNIQUE (token_hash),
+  CONSTRAINT chk_password_reset_expiry CHECK (expires_at > created_at),
+  CONSTRAINT fk_password_reset_user FOREIGN KEY (user_id) REFERENCES users (id)
+    ON UPDATE CASCADE ON DELETE CASCADE,
+  INDEX idx_password_reset_user_open (user_id, used_at, invalidated_at),
+  INDEX idx_password_reset_expires (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id BIGINT UNSIGNED NOT NULL,
+  audience_role VARCHAR(32) NULL,
+  category ENUM('security', 'account', 'system', 'warranty', 'reminder', 'claim', 'repair', 'replacement') NOT NULL,
+  type VARCHAR(60) NOT NULL,
+  event_key VARCHAR(160) NOT NULL,
+  entity_type VARCHAR(40) NULL,
+  entity_id BIGINT UNSIGNED NULL,
+  params TEXT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  read_at DATETIME NULL,
+  PRIMARY KEY (id),
+  CONSTRAINT uq_notifications_event UNIQUE (user_id, event_key),
+  CONSTRAINT chk_notifications_params CHECK (params IS NULL OR JSON_VALID(params)),
+  CONSTRAINT fk_notifications_user FOREIGN KEY (user_id) REFERENCES users (id)
+    ON UPDATE CASCADE ON DELETE CASCADE,
+  INDEX idx_notifications_user_unread (user_id, read_at, id),
+  INDEX idx_notifications_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS notification_preferences (
+  user_id BIGINT UNSIGNED NOT NULL,
+  category ENUM('account', 'system', 'warranty', 'reminder', 'claim', 'repair', 'replacement') NOT NULL,
+  channel ENUM('in_app', 'email') NOT NULL,
+  enabled TINYINT(1) NOT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, category, channel),
+  CONSTRAINT chk_notification_preferences_enabled CHECK (enabled IN (0, 1)),
+  CONSTRAINT fk_notification_preferences_user FOREIGN KEY (user_id) REFERENCES users (id)
+    ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS email_outbox (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  event_key VARCHAR(190) NOT NULL,
+  user_id BIGINT UNSIGNED NULL,
+  recipient_email VARCHAR(254) NOT NULL,
+  template VARCHAR(60) NOT NULL,
+  language CHAR(2) NOT NULL DEFAULT 'en',
+  subject VARCHAR(255) NOT NULL,
+  body_html MEDIUMTEXT NULL,
+  body_text MEDIUMTEXT NULL,
+  status ENUM('pending', 'sending', 'sent', 'failed', 'cancelled') NOT NULL DEFAULT 'pending',
+  attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  locked_until DATETIME NULL,
+  last_error VARCHAR(255) NULL,
+  message_id VARCHAR(190) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  sent_at DATETIME NULL,
+  PRIMARY KEY (id),
+  CONSTRAINT uq_email_outbox_event UNIQUE (event_key),
+  CONSTRAINT chk_email_outbox_language CHECK (language IN ('en', 'so')),
+  CONSTRAINT fk_email_outbox_user FOREIGN KEY (user_id) REFERENCES users (id)
+    ON UPDATE CASCADE ON DELETE SET NULL,
+  INDEX idx_email_outbox_due (status, next_attempt_at),
+  INDEX idx_email_outbox_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS warranty_reminders (
+  warranty_id BIGINT UNSIGNED NOT NULL,
+  offset_days SMALLINT UNSIGNED NOT NULL,
+  expires_on DATE NOT NULL,
+  business_date DATE NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (warranty_id, offset_days, expires_on),
+  CONSTRAINT fk_warranty_reminders_warranty FOREIGN KEY (warranty_id) REFERENCES warranties (id)
+    ON UPDATE CASCADE ON DELETE CASCADE,
+  INDEX idx_warranty_reminders_date (business_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

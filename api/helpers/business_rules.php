@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/response.php';
 require_once __DIR__ . '/validation.php';
+require_once __DIR__ . '/clock.php';
 
 /** Claim statuses that still represent unfinished work on a warranty. */
 function openClaimStatuses(): array
@@ -73,27 +74,107 @@ function unfinishedReplacementStatuses(): array
     return ['pending', 'approved'];
 }
 
-/**
- * Coverage carried to a replacement item: it starts on the transfer date (or on
- * the original expiry date if that has already passed) and keeps the original
- * expiry date. Returns [coverageStart, coverageDurationDays].
- */
-function transferredCoverage(string $originalExpiresOn, string $transferDate): array
+/** Days of coverage a warranty ending $expiresOn still gives on $date (0 once it has ended). */
+function coverageDaysRemaining(string $date, string $expiresOn): int
 {
-    $expiry = new DateTimeImmutable($originalExpiresOn);
-    $start = new DateTimeImmutable($transferDate);
-    if ($start > $expiry) {
-        $start = $expiry;
+    $days = calendarDaysBetween($date, $expiresOn);
+    return WARRANTY_DATE_BOUNDARY === 'inclusive' ? max(0, $days + 1) : max(0, $days);
+}
+
+/** Expiry date of a warranty that starts on $start and gives $days days of coverage. */
+function coverageExpiry(string $start, int $days): string
+{
+    return addCalendarDays($start, WARRANTY_DATE_BOUNDARY === 'inclusive' ? $days - 1 : $days);
+}
+
+/**
+ * Coverage given to a replacement unit (Phase 5C decision, docs/DATA_INTEGRITY.md).
+ *
+ * When a manager approves a replacement, the coverage the original warranty
+ * still had that day is recorded (approved_on, approval_remaining_days). The
+ * new unit receives exactly that many days, counted from the business day the
+ * unit is issued:
+ *   - issued on the approval day: the new expiry equals the original expiry;
+ *   - issued later: the expiry moves forward by the delay, so waiting for the
+ *     unit never costs the customer coverage (extensionDays > 0 is recorded in
+ *     the audit trail);
+ *   - no coverage left at approval: completion is refused for manual review
+ *     (409 COVERAGE_REVIEW_REQUIRED). An expired warranty is never created.
+ * A replacement approved before migration 004 has no snapshot. It is completed
+ * with the original expiry while the original warranty is still active, and
+ * otherwise sent for review: historical decision times are not reinterpreted.
+ *
+ * Returns coverageStart, expiresOn, durationDays, extensionDays and basis.
+ */
+function replacementCoverage(?string $approvedOn, ?int $remainingAtApproval, string $originalExpiresOn, string $issueDate): array
+{
+    if ($approvedOn !== null && $remainingAtApproval !== null) {
+        if ($remainingAtApproval < 1) {
+            apiError(409, 'COVERAGE_REVIEW_REQUIRED', 'The original warranty had no coverage left when this replacement was approved. A person must review it; it cannot be completed automatically.', [
+                ['field' => 'approvalRemainingDays', 'code' => 'NO_COVERAGE_AT_APPROVAL', 'message' => 'Approved on ' . $approvedOn . '; the original warranty ended on ' . $originalExpiresOn . '.'],
+            ]);
+        }
+        $expiresOn = coverageExpiry($issueDate, $remainingAtApproval);
+        if ($expiresOn < $originalExpiresOn) {
+            // Issued before the approval day (clock change): never shorten coverage.
+            $expiresOn = $originalExpiresOn;
+        }
+        $basis = 'approval_snapshot';
+    } else {
+        if (coverageDaysRemaining($issueDate, $originalExpiresOn) < 1) {
+            apiError(409, 'COVERAGE_REVIEW_REQUIRED', 'The original warranty has expired and this replacement was approved before coverage was recorded at approval. A person must review it; it cannot be completed automatically.', [
+                ['field' => 'approvalRemainingDays', 'code' => 'NO_APPROVAL_SNAPSHOT', 'message' => 'The original warranty ended on ' . $originalExpiresOn . '.'],
+            ]);
+        }
+        $expiresOn = $originalExpiresOn;
+        $basis = 'issue_date';
     }
-    $days = (int) $start->diff($expiry)->days;
-    if (WARRANTY_DATE_BOUNDARY === 'inclusive') {
-        return [$start->format('Y-m-d'), $days + 1];
+    $duration = coverageDaysRemaining($issueDate, $expiresOn);
+    if ($duration < 1) {
+        apiError(409, 'COVERAGE_REVIEW_REQUIRED', 'The replacement warranty would already be expired.');
     }
-    if ($days === 0) {
-        // Exclusive boundary: expires_on = start + duration, so keep one day.
-        return [$expiry->modify('-1 day')->format('Y-m-d'), 1];
+    return [
+        'coverageStart' => $issueDate,
+        'expiresOn' => $expiresOn,
+        'durationDays' => $duration,
+        'extensionDays' => max(0, calendarDaysBetween($originalExpiresOn, $expiresOn)),
+        'basis' => $basis,
+    ];
+}
+
+/** Luhn check digit of a 15-digit IMEI (the 15th digit). */
+function imeiChecksumValid(string $imei): bool
+{
+    if (preg_match('/^[0-9]{15}$/D', $imei) !== 1) {
+        return false;
     }
-    return [$start->format('Y-m-d'), $days];
+    $sum = 0;
+    for ($index = 0; $index < 15; $index++) {
+        $digit = (int) $imei[14 - $index];
+        if ($index % 2 === 1) {
+            $digit *= 2;
+            if ($digit > 9) {
+                $digit -= 9;
+            }
+        }
+        $sum += $digit;
+    }
+    return $sum % 10 === 0;
+}
+
+/**
+ * Validates an IMEI entered for a new product unit: 15 digits with a valid
+ * check digit. It is kept as a string, so leading zeros are preserved. Lookups
+ * accept any 15 digits so that older records can still be found.
+ */
+function assertValidImei(string $imei, string $field = 'imei'): void
+{
+    if (preg_match('/^[0-9]{15}$/D', $imei) !== 1) {
+        validateFields([['field' => $field, 'code' => 'INVALID_FORMAT', 'message' => 'IMEI must contain exactly 15 digits.']]);
+    }
+    if (!imeiChecksumValid($imei)) {
+        validateFields([['field' => $field, 'code' => 'INVALID_CHECK_DIGIT', 'message' => 'The IMEI check digit is not valid. Check the number on the device or its box.']]);
+    }
 }
 
 /** A claim can be resolved only when no repair or replacement is still open. */
@@ -219,6 +300,37 @@ function assertNoOpenRepair(PDO $pdo, int $claimId): void
     }
 }
 
+/**
+ * Phase 5B: a replacement can be finalized only when every repair of the same
+ * claim is completed or cancelled, because finalization resolves the claim.
+ * Call it while holding the claim lock (lockServiceableClaim): repair creation
+ * takes the same lock first, so no repair can be opened between this check and
+ * the claim moving to resolved. The repair rows are read FOR UPDATE so a
+ * concurrent repair update waits for this transaction. Repairs are never closed
+ * automatically; the details name the repair so staff can finish it.
+ */
+function assertNoOpenRepairBeforeFinalization(PDO $pdo, int $claimId): void
+{
+    [$placeholders, $params] = sqlPlaceholders('open_repair_', openRepairStatuses());
+    $statement = $pdo->prepare(
+        'SELECT id, status FROM repairs WHERE claim_id = :claim_id AND status IN (' . $placeholders . ')
+         ORDER BY id FOR UPDATE'
+    );
+    $statement->execute($params + ['claim_id' => $claimId]);
+    $open = $statement->fetchAll();
+    if ($open === []) {
+        return;
+    }
+    $details = array_map(static fn (array $repair): array => [
+        'field' => 'repairId',
+        'code' => 'REPAIR_OPEN',
+        'message' => sprintf('Repair RPR-%06d is still %s.', (int) $repair['id'], str_replace('_', ' ', (string) $repair['status'])),
+        'repairId' => (int) $repair['id'],
+        'repairStatus' => (string) $repair['status'],
+    ], $open);
+    apiError(409, 'OPEN_REPAIR_EXISTS', 'Complete or cancel the open repair on this claim before finalizing the replacement.', $details);
+}
+
 function assertNoActiveReplacement(PDO $pdo, int $claimId): void
 {
     [$placeholders, $params] = sqlPlaceholders('replacement_status_', blockingReplacementStatuses());
@@ -273,8 +385,12 @@ function assertAdministratorRemains(PDO $pdo, int $targetUserId): void
     }
 }
 
-/** Records a claim status change together with its history entry. */
-function changeClaimStatus(PDO $pdo, int $claimId, string $from, string $to, int $actorId, ?string $reason): void
+/**
+ * Records a claim status change together with its history entry, and tells the
+ * customer (Phase 5C notifications; $emailCustomer false when another email
+ * already describes the same moment, such as a completed replacement).
+ */
+function changeClaimStatus(PDO $pdo, int $claimId, string $from, string $to, int $actorId, ?string $reason, bool $emailCustomer = true): void
 {
     if (!claimTransitionAllowed($from, $to)) {
         apiError(409, 'INVALID_STATE', 'The claim cannot move from ' . $from . ' to ' . $to . '.');
@@ -295,4 +411,7 @@ function changeClaimStatus(PDO $pdo, int $claimId, string $from, string $to, int
         'next' => $to,
         'reason' => $reason,
     ]);
+    if (function_exists('notifyClaimStatusChanged')) {
+        notifyClaimStatusChanged($pdo, $claimId, (int) $pdo->lastInsertId(), $from, $to, $reason, $actorId, $emailCustomer);
+    }
 }

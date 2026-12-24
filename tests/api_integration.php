@@ -11,7 +11,8 @@ declare(strict_types=1);
  *      "_test". The application database (dammaanad_db) is never opened.
  *   2. Drops only the Dammaanad tables inside that test database, loads the
  *      Lab 05 schema (pinned commit) and runs pre-migration checks.
- *   3. Applies database/migrations/001-003 and runs the full Phase 2 suite.
+ *   3. Applies database/migrations/001-006 and runs the full suite (Phase 2
+ *      onwards; Phase 5C adds recovery, notifications, email and reminders).
  *   4. Compares the migrated schema with a fresh database/database.sql install
  *      and loads database/seed.sql into the fresh schema.
  *   5. Drops the Dammaanad tables again, leaving the test database empty.
@@ -102,6 +103,36 @@ final class Client
         return [$status, is_array($decoded) ? $decoded : null];
     }
 
+    /**
+     * Raw GET for downloads (Phase 5D CSV export): [status, body, headers].
+     * Header names are lower case; repeated headers are joined with "\n".
+     * @return array{0:int,1:string,2:array<string,string>}
+     */
+    public function download(string $path, array $extraHeaders = []): array
+    {
+        $curl = curl_init($this->base . $path);
+        $headers = [];
+        curl_setopt_array($curl, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => array_merge(['Accept: text/csv, application/json'], $extraHeaders),
+            CURLOPT_COOKIEJAR => $this->cookieFile,
+            CURLOPT_COOKIEFILE => $this->cookieFile,
+            CURLOPT_TIMEOUT => 300,
+            CURLOPT_HEADERFUNCTION => function ($curl, string $line) use (&$headers): int {
+                if (str_contains($line, ':')) {
+                    [$name, $value] = explode(':', $line, 2);
+                    $key = strtolower(trim($name));
+                    $headers[$key] = isset($headers[$key]) ? $headers[$key] . "\n" . trim($value) : trim($value);
+                }
+                return strlen($line);
+            },
+        ]);
+        $raw = curl_exec($curl);
+        $status = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
+        curl_close($curl);
+        return [$status, is_string($raw) ? $raw : '', $headers];
+    }
+
     public function login(string $email, string $password): array
     {
         $this->csrf = null;
@@ -169,10 +200,16 @@ function seedAccounts(PDO $pdo, bool $withFlag): array
 $pdo = pdoTest($db);
 $port = (int) (getenv('TEST_API_PORT') ?: random_int(18000, 18999));
 $base = 'http://127.0.0.1:' . $port . '/lab3/api/v1';
-[$server, $serverLog] = startServer($php, $root, $db, $port);
-register_shutdown_function(static function () use (&$server, $pdo): void {
+// Emails are captured as files in a private temporary folder; nothing is sent.
+$mailDir = testMailDirectory();
+// RECOVERY_MAX_PER_IP is raised so the many recovery checks fit in one hour; the
+// limit itself is tested at the end of the Phase 5C sections.
+$serverEnv = ['MAIL_TRANSPORT' => 'capture', 'MAIL_CAPTURE_DIR' => $mailDir, 'RECOVERY_MAX_PER_IP' => '40'];
+[$server, $serverLog] = startServer($php, $root, $db, $port, $serverEnv);
+register_shutdown_function(static function () use (&$server, $pdo, $mailDir): void {
     stopServer($server);
     dropSchemaTables($pdo);
+    removeTestMailDirectory($mailDir);
 });
 
 try {
@@ -204,7 +241,7 @@ try {
         [$s, $b] = $admin->request('POST', '/users', ['fullName' => 'Legacy Staff', 'email' => 'legacy.staff@integration.example.test', 'roleId' => 3]);
         check('A: account creation works without password flag column', $s === 201 && isset(d($b)['temporaryPassword']), (string) $s);
 
-        section('Migrations 001-003 on the Lab 05 schema (with data), applied twice');
+        section('Migrations 001-006 on the Lab 05 schema (with data), applied twice');
         foreach ([1, 2] as $run) {
             foreach (glob($root . '/database/migrations/0*.sql') as $file) {
                 runSqlScript((string) file_get_contents($file), $db, $mysqlCli);
@@ -213,7 +250,7 @@ try {
         check('Migrations applied twice without error', true);
         [$s, $b] = $admin->request('GET', '/dashboard');
         $migrations = d($b)['system']['migrations'] ?? [];
-        check('Dashboard reports all migrations applied', $s === 200 && !in_array(false, $migrations, true) && count($migrations) === 3, json_encode($migrations));
+        check('Dashboard reports all migrations applied', $s === 200 && !in_array(false, $migrations, true) && count($migrations) === 6, json_encode($migrations));
         $migratedFingerprint = schemaFingerprint($pdo);
     }
 
@@ -319,6 +356,76 @@ try {
     $linkCustomerId = (int) (d($b)['id'] ?? 0);
     [$s, $b] = $admin->request('POST', '/users', ['email' => 'cabdi@integration.example.test', 'roleId' => 4, 'customerId' => $linkCustomerId]);
     check('Customer account created and linked to an existing customer record', $s === 201 && d($b)['customerId'] === $linkCustomerId && d($b)['fullName'] === 'Cabdi Integration', (string) $s);
+    $cabdiUserId = (int) (d($b)['id'] ?? 0);
+
+    // =======================================================================
+    section('Customer role and account linking (Phase 4)');
+    [$s, $b] = $admin->request('POST', '/users', ['fullName' => 'Link Test', 'email' => 'link.test@integration.example.test', 'roleId' => 3]);
+    $linkTestId = (int) (d($b)['id'] ?? 0);
+    [$s, $b] = $admin->request('PUT', '/users/' . $linkTestId . '/role', ['roleId' => 4]);
+    check('Customer role without a customer record is refused (422 CUSTOMER_LINK_REQUIRED)', $s === 422 && (d($b)['details'][0]['code'] ?? ($b['error']['details'][0]['code'] ?? null)) === 'CUSTOMER_LINK_REQUIRED', $s . ' ' . json_encode($b['error']['details'] ?? null));
+    [$s, $b] = $admin->request('PUT', '/users/' . $linkTestId . '/role', ['roleId' => 4, 'customerId' => $accounts['customer']['customerId']]);
+    check('Customer role with a record linked to someone else is refused (409 CUSTOMER_ALREADY_LINKED)', $s === 409 && code($b) === 'CUSTOMER_ALREADY_LINKED', $s . ' ' . code($b));
+    [$s, $b] = $admin->request('PUT', '/users/' . $linkTestId . '/role', ['roleId' => 3, 'customerId' => $linkCustomerId]);
+    check('customerId with a staff role is refused (422)', $s === 422, (string) $s);
+    [$s, $b] = $admin->request('PUT', '/users/' . $linkTestId . '/role', ['roleId' => 3, 'extra' => 1]);
+    check('Unknown role-assignment fields are refused (422 INVALID_FIELDS)', $s === 422, (string) $s);
+    [$s, $b] = $staff->request('POST', '/customers', ['fullName' => 'Link Target Integration']);
+    $linkTargetId = (int) (d($b)['id'] ?? 0);
+    [$s, $b] = $admin->request('PUT', '/users/' . $linkTestId . '/role', ['roleId' => 4, 'customerId' => $linkTargetId]);
+    check('Customer role and customer link are set together', $s === 200 && (d($b)['customerId'] ?? null) === $linkTargetId, $s . ' ' . json_encode(d($b)));
+    [$s, $b] = $admin->request('GET', '/users/' . $linkTestId);
+    check('Linked account shows its customer record', $s === 200 && d($b)['role'] === 'customer' && d($b)['customerId'] === $linkTargetId, (string) $s);
+    [$s, $b] = $admin->request('PUT', '/users/' . $linkTestId . '/role', ['roleId' => 3]);
+    check('Linked customer account cannot become staff (409 CUSTOMER_LINK_CONFLICT)', $s === 409 && code($b) === 'CUSTOMER_LINK_CONFLICT', $s . ' ' . code($b));
+    [$s, $b] = $admin->request('PATCH', '/users/' . $linkTestId, ['customerId' => null]);
+    check('Customer account cannot be left without a record (422 CUSTOMER_LINK_REQUIRED)', $s === 422, (string) $s);
+    [$s, $b] = $admin->request('PUT', '/users/' . $linkTestId . '/role', ['roleId' => 4, 'customerId' => $linkCustomerId]);
+    check('A second, different record cannot be linked through a role change (409)', $s === 409 && in_array(code($b), ['CUSTOMER_LINK_CONFLICT', 'CUSTOMER_ALREADY_LINKED'], true), $s . ' ' . code($b));
+    [$s] = $admin->request('DELETE', '/users/' . $linkTestId . '/role');
+    [$s, $b] = $admin->request('PATCH', '/users/' . $linkTestId, ['customerId' => null]);
+    check('After removing the role, the record can be unlinked', $s === 200 && d($b)['customerId'] === null && d($b)['role'] === null, (string) $s);
+    [$s, $b] = $staff->request('GET', '/customers/' . $linkTargetId);
+    check('Unlinking keeps the customer record', $s === 200 && array_key_exists('userId', d($b)) && d($b)['userId'] === null, (string) $s);
+    [$s, $b] = $admin->request('PUT', '/users/' . $linkTestId . '/role', ['roleId' => 3]);
+    check('Unlinked account can then become staff', $s === 200, (string) $s);
+    [$s, $b] = $admin->request('PUT', '/users/' . $cabdiUserId . '/role', ['roleId' => 4]);
+    check('Re-assigning the customer role to an already linked account needs no customerId', $s === 200 && (d($b)['customerId'] ?? null) === $linkCustomerId, $s . ' ' . json_encode(d($b)));
+
+    // =======================================================================
+    section('Mandatory password change, enforced by the API (Phase 4)');
+    $forced = new Client($base);
+    [$s, $b] = $forced->login('new.staff@integration.example.test', (string) $reset['temporaryPassword']);
+    check('Temporary-password sign-in reports passwordChangeRequired', $s === 200 && (d($b)['user']['passwordChangeRequired'] ?? null) === true, (string) $s);
+    foreach ([['GET', '/customers'], ['GET', '/dashboard'], ['GET', '/warranties'], ['GET', '/claims']] as [$m, $p]) {
+        [$s, $b] = $forced->request($m, $p);
+        check("{$m} {$p} is refused until the password is changed (403 PASSWORD_CHANGE_REQUIRED)", $s === 403 && code($b) === 'PASSWORD_CHANGE_REQUIRED', $s . ' ' . code($b));
+    }
+    [$s, $b] = $forced->request('POST', '/customers', ['fullName' => 'Should Not Exist']);
+    check('Writes are refused until the password is changed', $s === 403 && code($b) === 'PASSWORD_CHANGE_REQUIRED', $s . ' ' . code($b));
+    [$s, $b] = $forced->request('PATCH', '/me', ['fullName' => 'Should Not Change']);
+    check('Profile edits wait until the password is changed', $s === 403 && code($b) === 'PASSWORD_CHANGE_REQUIRED', $s . ' ' . code($b));
+    [$s, $b] = $forced->request('GET', '/me');
+    check('GET /me stays available and still reports the requirement', $s === 200 && d($b)['passwordChangeRequired'] === true, (string) $s);
+    [$s, $b] = $forced->request('POST', '/customers', ['fullName' => 'x'], false);
+    check('CSRF is still checked before the password-change gate', $s === 403 && code($b) === 'CSRF_TOKEN_REQUIRED', $s . ' ' . code($b));
+    [$s, $b] = $forced->request('POST', '/me/password', ['currentPassword' => (string) $reset['temporaryPassword'], 'newPassword' => 'x'], false);
+    check('Password change itself still requires CSRF', $s === 403 && code($b) === 'CSRF_TOKEN_REQUIRED', $s . ' ' . code($b));
+    [$s] = $manager->request('GET', '/customers');
+    check('Other accounts are unaffected', $s === 200, (string) $s);
+    $forcedLogout = new Client($base);
+    $forcedLogout->login('new.staff@integration.example.test', (string) $reset['temporaryPassword']);
+    [$s] = $forcedLogout->request('DELETE', '/auth/session');
+    check('Sign-out works while a password change is required', in_array($s, [200, 204], true), (string) $s);
+    [$s] = $forcedLogout->request('GET', '/me');
+    check('Signed-out session is gone', $s === 401, (string) $s);
+    $forcedNewPassword = newPassword();
+    [$s, $b] = $forced->request('POST', '/me/password', ['currentPassword' => (string) $reset['temporaryPassword'], 'newPassword' => $forcedNewPassword]);
+    check('Required password change succeeds', $s === 200, $s . ' ' . code($b));
+    [$s, $b] = $forced->request('GET', '/me');
+    check('Flag is cleared after the change', $s === 200 && d($b)['passwordChangeRequired'] === false, (string) $s);
+    [$s] = $forced->request('GET', '/customers');
+    check('Normal access returns after the change', $s === 200, (string) $s);
 
     // =======================================================================
     section('Profile and password (B8)');
@@ -386,7 +493,7 @@ try {
     section('Product items');
     $items = [];
     foreach (['one', 'two', 'three', 'four'] as $index => $label) {
-        $imei = '35' . str_pad((string) random_int(0, 9999999999999), 13, '0', STR_PAD_LEFT);
+        $imei = luhnImei('35' . str_pad((string) random_int(0, 999999999999), 12, '0', STR_PAD_LEFT));
         [$s, $b] = $staff->request('POST', '/products/' . $productId . '/items', ['serialNumber' => 'INT-' . $suffix . '-' . $label, 'imei' => $imei]);
         $items[$label] = ['id' => (int) (d($b)['id'] ?? 0), 'imei' => $imei, 'serial' => 'INT-' . $suffix . '-' . $label];
         check("Staff registers item {$label}", $s === 201, (string) $s);
@@ -468,6 +575,18 @@ try {
     check('Customer submits a claim on own warranty', $s === 201 && $claim1['status'] === 'submitted' && !isset($claim1['submittedBy']), (string) $s);
     [$s, $b] = $customer2->request('GET', '/claims/' . $claim1['id']);
     check('Customer cannot read another customer\'s claim', in_array($s, [403, 404], true), (string) $s);
+    // Phase 3 additive claim list fields and filters.
+    [$s, $b] = $staff->request('GET', '/claims?customerId=' . $accounts['customer']['customerId']);
+    $rows = d($b);
+    check('Claims filter by customerId (staff) with display names', $s === 200 && count($rows) >= 1
+        && array_reduce($rows, static fn (bool $ok, array $row): bool => $ok && $row['customerId'] === $accounts['customer']['customerId'], true)
+        && isset($rows[0]['customerName'], $rows[0]['brand'], $rows[0]['model']), (string) $s);
+    [$s, $b] = $customer2->request('GET', '/claims?customerId=' . $accounts['customer']['customerId']);
+    check('customerId filter cannot widen a customer\'s own scope', $s === 200 && count(d($b)) === 0, (string) $s);
+    [$s, $b] = $staff->request('GET', '/claims?q=' . rawurlencode((string) $rows[0]['customerName']));
+    check('Claims free-text search by customer name', $s === 200 && in_array($claim1['id'], array_column(d($b), 'id'), true), (string) $s);
+    [$s, $b] = $staff->request('GET', '/claims?customerId=abc');
+    check('Invalid customerId filter is a validation error', $s === 422, (string) $s);
     [$s, $b] = $staff->request('POST', '/claims/' . $claim1['id'] . '/status', ['status' => 'resolved']);
     check('Submitted claim cannot be resolved (409 INVALID_STATE)', $s === 409 && code($b) === 'INVALID_STATE', $s . ' ' . code($b));
     [$s, $b] = $staff->request('POST', '/claims/' . $claim1['id'] . '/status', ['status' => 'in_repair']);
@@ -656,6 +775,177 @@ try {
     check('Invalid dashboard date filter is refused', $s === 422, (string) $s);
 
     // =======================================================================
+    section('Open repair blocks replacement finalization (Phase 5B)');
+    // Runs after the report counts above so those totals stay unchanged.
+    $ruleItems = [];
+    foreach (['a-original', 'a-replacement', 'b-original', 'b-replacement', 'c-original', 'c-replacement'] as $label) {
+        [$s, $b] = $staff->request('POST', '/products/' . $productId . '/items', ['serialNumber' => 'RULE-' . $suffix . '-' . $label]);
+        $ruleItems[$label] = (int) (d($b)['id'] ?? 0);
+    }
+    check('Units for the open-repair scenarios are registered', count(array_filter($ruleItems)) === 6);
+    $approvedClaim = function (string $label) use ($staff, $manager, $warrantyBody, $accounts, $ruleItems): array {
+        [, $b] = $staff->request('POST', '/warranties', $warrantyBody($accounts['customer2']['customerId'], $ruleItems[$label . '-original']));
+        $warranty = d($b);
+        [, $b] = $staff->request('POST', '/warranties/' . ($warranty['id'] ?? 0) . '/claims', ['description' => 'Rule scenario ' . $label . ': device will not power on.']);
+        $claim = d($b);
+        $manager->request('POST', '/claims/' . ($claim['id'] ?? 0) . '/decision', ['decision' => 'approved']);
+        return [$warranty, $claim];
+    };
+    $requestAndApprove = function (int $claimId) use ($staff, $manager): array {
+        [$s, $b] = $staff->request('POST', '/claims/' . $claimId . '/replacements', []);
+        $replacement = d($b);
+        [$s2] = $manager->request('POST', '/replacements/' . ($replacement['id'] ?? 0) . '/decision', ['decision' => 'approved']);
+        return [$replacement, $s, $s2];
+    };
+
+    // A: requested -> in progress -> completed.
+    [$warrantyA, $claimA] = $approvedClaim('a');
+    [$s, $b] = $staff->request('POST', '/claims/' . $claimA['id'] . '/repairs', ['notes' => 'Rule A: diagnose power board.']);
+    $repairA = d($b);
+    check('Rule A: repair opened on the approved claim', $s === 201 && $repairA['status'] === 'requested', (string) $s);
+    [$replacementA, $requestStatus, $decisionStatus] = $requestAndApprove((int) $claimA['id']);
+    check('A replacement can still be requested and approved while a repair is open', $requestStatus === 201 && $decisionStatus === 200, $requestStatus . '/' . $decisionStatus);
+    $finalizeA = fn (Client $as): array => $as->request('POST', '/replacements/' . $replacementA['id'] . '/finalize', ['replacementProductItemId' => $ruleItems['a-replacement']]);
+    [$s, $b] = $finalizeA($staff);
+    $detail = $b['error']['details'][0] ?? [];
+    check('Finalization with a requested repair is refused (409 OPEN_REPAIR_EXISTS)', $s === 409 && code($b) === 'OPEN_REPAIR_EXISTS', $s . ' ' . code($b));
+    check('The refusal names the open repair and its status', count($b['error']['details'] ?? []) === 1 && ($detail['repairId'] ?? 0) === $repairA['id'] && ($detail['repairStatus'] ?? '') === 'requested' && str_contains((string) ($detail['message'] ?? ''), sprintf('RPR-%06d', $repairA['id'])), json_encode($detail));
+    check('The refusal message is plain language without internal data', str_contains((string) ($b['error']['message'] ?? ''), 'Complete or cancel the open repair') && !str_contains((string) ($b['error']['message'] ?? ''), 'SQL'), (string) ($b['error']['message'] ?? ''));
+    [$s, $b] = $staff->request('GET', '/replacements/' . $replacementA['id']);
+    check('Refused finalization leaves the replacement approved with no unit issued', $s === 200 && d($b)['status'] === 'approved' && d($b)['replacementProductItemId'] === null && d($b)['replacementWarrantyId'] === null, json_encode([d($b)['status'] ?? null, d($b)['replacementProductItemId'] ?? null]));
+    [$s, $b] = $staff->request('GET', '/claims/' . $claimA['id']);
+    check('Refused finalization leaves the claim in repair', $s === 200 && d($b)['status'] === 'in_repair', (string) (d($b)['status'] ?? $s));
+    [$s, $b] = $staff->request('GET', '/warranties/' . $warrantyA['id']);
+    check('Refused finalization does not transfer the warranty', $s === 200 && d($b)['status'] === 'active' && d($b)['transferredToWarrantyId'] === null, (string) (d($b)['status'] ?? $s));
+    [$s, $b] = $staff->request('GET', '/product-items/' . $ruleItems['a-replacement']);
+    check('Refused finalization keeps the chosen unit in stock', $s === 200 && d($b)['issuedAsReplacement'] === false && d($b)['currentWarrantyId'] === null, json_encode([d($b)['issuedAsReplacement'] ?? null, d($b)['currentWarrantyId'] ?? null]));
+    [$s, $b] = $staff->request('GET', '/repairs/' . $repairA['id']);
+    check('The open repair is not closed automatically', $s === 200 && d($b)['status'] === 'requested', (string) (d($b)['status'] ?? $s));
+    $finalAudit = (int) $pdo->query("SELECT COUNT(*) FROM audit_logs WHERE action = 'replacement.finalized' AND entity_id = " . (int) $replacementA['id'])->fetchColumn();
+    check('A refused finalization writes no finalization audit entry', $finalAudit === 0, (string) $finalAudit);
+    [$s] = $finalizeA($manager);
+    check('Managers still cannot finalize (403), open repair or not', $s === 403, (string) $s);
+    [$s] = $finalizeA($admin);
+    check('Administrators still cannot finalize (403)', $s === 403, (string) $s);
+    [$s] = $finalizeA($customer2);
+    check('The customer cannot finalize their own replacement (403)', $s === 403, (string) $s);
+    $staff->request('PATCH', '/repairs/' . $repairA['id'], ['status' => 'in_progress']);
+    [$s, $b] = $finalizeA($staff);
+    check('Finalization with a repair in progress is refused', $s === 409 && code($b) === 'OPEN_REPAIR_EXISTS' && ($b['error']['details'][0]['repairStatus'] ?? '') === 'in_progress', $s . ' ' . code($b));
+    [$s] = $staff->request('PATCH', '/repairs/' . $repairA['id'], ['status' => 'completed']);
+    check('Staff complete the repair through the normal repair update', $s === 200, (string) $s);
+    [$s, $b] = $finalizeA($staff);
+    check('After the repair is completed the replacement finalizes', $s === 200 && d($b)['status'] === 'finalized' && (d($b)['transfer']['replacementWarrantyId'] ?? 0) > 0, $s . ' ' . json_encode($b['error'] ?? null));
+    [$s, $b] = $staff->request('GET', '/claims/' . $claimA['id']);
+    check('The claim is resolved only after its repair finished', $s === 200 && d($b)['status'] === 'resolved' && array_column(d($b)['repairs'], 'status') === ['completed'], json_encode([d($b)['status'] ?? null, array_column(d($b)['repairs'] ?? [], 'status')]));
+    [$s, $b] = $staff->request('GET', '/repairs/' . $repairA['id']);
+    check('Repair history is preserved (opened, in progress, completed)', $s === 200 && count(d($b)['history'] ?? []) === 3, (string) count(d($b)['history'] ?? []));
+    $actions = $pdo->query("SELECT action FROM audit_logs WHERE (entity_type = 'repair' AND entity_id = " . (int) $repairA['id'] . ") OR (entity_type = 'replacement' AND entity_id = " . (int) $replacementA['id'] . ') ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
+    check('Audit history keeps every step in order', $actions === ['repair.created', 'replacement.requested', 'replacement.approved', 'repair.updated', 'repair.updated', 'replacement.finalized'], implode(',', $actions));
+    [$s, $b] = $staff->request('POST', '/claims/' . $claimA['id'] . '/repairs', ['notes' => 'Too late.']);
+    check('No repair can be opened once the claim is resolved', $s === 409 && code($b) === 'CLAIM_NOT_ELIGIBLE', $s . ' ' . code($b));
+
+    // B: an earlier completed repair does not block; a second open one does until cancelled.
+    [, $claimB] = $approvedClaim('b');
+    [, $b] = $staff->request('POST', '/claims/' . $claimB['id'] . '/repairs', ['notes' => 'Rule B first visit.']);
+    $repairB1 = d($b);
+    $staff->request('PATCH', '/repairs/' . $repairB1['id'], ['status' => 'completed']);
+    [$s, $b] = $staff->request('POST', '/claims/' . $claimB['id'] . '/repairs', ['notes' => 'Rule B second visit.']);
+    $repairB2 = d($b);
+    check('Rule B: a second repair opens after the first completed', $s === 201, (string) $s);
+    [$replacementB] = $requestAndApprove((int) $claimB['id']);
+    $finalizeB = fn (): array => $staff->request('POST', '/replacements/' . $replacementB['id'] . '/finalize', ['replacementProductItemId' => $ruleItems['b-replacement']]);
+    [$s, $b] = $finalizeB();
+    check('Only the open repair is reported, not the completed one', $s === 409 && array_column($b['error']['details'] ?? [], 'repairId') === [$repairB2['id']], json_encode($b['error']['details'] ?? null));
+    [$s] = $staff->request('PATCH', '/repairs/' . $repairB2['id'], ['status' => 'cancelled']);
+    check('Staff cancel the second repair', $s === 200, (string) $s);
+    [$s, $b] = $finalizeB();
+    check('After the open repair is cancelled the replacement finalizes', $s === 200 && d($b)['status'] === 'finalized', $s . ' ' . code($b));
+
+    // C: concurrency. Finalization and repair creation both lock the claim row
+    // first, so neither can slip past the other. Two real database sessions.
+    require_once $root . '/api/helpers/business_rules.php';
+    [, $claimC] = $approvedClaim('c');
+    [$replacementC] = $requestAndApprove((int) $claimC['id']);
+    $sessionA = pdoTest($db);
+    $sessionB = pdoTest($db);
+    foreach ([$sessionA, $sessionB] as $session) {
+        $session->exec('SET SESSION innodb_lock_wait_timeout = 1');
+    }
+    $waitsForLock = static function (PDO $session, int $claimId): bool {
+        try {
+            lockServiceableClaim($session, $claimId);
+            return false;
+        } catch (PDOException $exception) {
+            return (int) ($exception->errorInfo[1] ?? 0) === 1205; // lock wait timeout
+        }
+    };
+    // C1: a finalization that has passed the open-repair check holds the claim;
+    // a repair being opened at the same moment must wait for it.
+    $sessionA->beginTransaction();
+    lockServiceableClaim($sessionA, (int) $claimC['id']);
+    $checkPassed = true;
+    try {
+        assertNoOpenRepairBeforeFinalization($sessionA, (int) $claimC['id']);
+    } catch (ApiException) {
+        $checkPassed = false;
+    }
+    $sessionB->beginTransaction();
+    $repairWaited = $waitsForLock($sessionB, (int) $claimC['id']);
+    $sessionB->rollBack();
+    $sessionA->rollBack();
+    check('Concurrent repair creation waits while a finalization holds the claim', $checkPassed && $repairWaited);
+    // C2: a repair being opened holds the claim; the finalization must wait and
+    // then sees the new repair.
+    $sessionB->beginTransaction();
+    $lockedClaim = lockServiceableClaim($sessionB, (int) $claimC['id']);
+    $sessionB->prepare("INSERT INTO repairs (claim_id, created_by, status, opened_at, notes) VALUES (:claim, :by, 'requested', UTC_TIMESTAMP(), 'Rule C: opened concurrently.')")
+        ->execute(['claim' => $claimC['id'], 'by' => $accounts['staff']['id']]);
+    $repairCId = (int) $sessionB->lastInsertId();
+    changeClaimStatus($sessionB, (int) $claimC['id'], (string) $lockedClaim['status'], 'in_repair', (int) $accounts['staff']['id'], 'Repair opened.');
+    $sessionA->beginTransaction();
+    $finalizeWaited = $waitsForLock($sessionA, (int) $claimC['id']);
+    $sessionA->rollBack();
+    $sessionB->commit();
+    check('Finalization waits while a repair is being opened on the same claim', $finalizeWaited);
+    $finalizeC = fn (): array => $staff->request('POST', '/replacements/' . $replacementC['id'] . '/finalize', ['replacementProductItemId' => $ruleItems['c-replacement']]);
+    [$s, $b] = $finalizeC();
+    check('Once that repair is committed, finalization is refused and names it', $s === 409 && code($b) === 'OPEN_REPAIR_EXISTS' && ($b['error']['details'][0]['repairId'] ?? 0) === $repairCId, $s . ' ' . code($b));
+    $staff->request('PATCH', '/repairs/' . $repairCId, ['status' => 'cancelled']);
+    [$s, $b] = $finalizeC();
+    check('Rule C: finalization succeeds after the repair is cancelled', $s === 200 && d($b)['status'] === 'finalized', $s . ' ' . code($b));
+    $sessionA = $sessionB = null;
+    $inconsistent = (int) $pdo->query("SELECT COUNT(*) FROM claims c JOIN repairs r ON r.claim_id = c.id WHERE c.status IN ('resolved', 'closed') AND r.status IN ('requested', 'in_progress')")->fetchColumn();
+    check('No resolved or closed claim has an unfinished repair', $inconsistent === 0, (string) $inconsistent);
+
+    // =======================================================================
+    section('One clock for every stored time (Phase 5B)');
+    // Event times are written with UTC_TIMESTAMP(); creation times come from
+    // DEFAULT CURRENT_TIMESTAMP, which follows the connection's time zone.
+    // Both must be UTC, or a record's own events appear hours before it
+    // existed on any server whose local time is not UTC.
+    $replacementCRecordId = (int) ($replacementC['id'] ?? 0);
+    $times = $pdo->query('SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), r.created_at) AS created_offset,
+            TIMESTAMPDIFF(SECOND, r.created_at, r.decision_at) AS decided_after,
+            TIMESTAMPDIFF(SECOND, c.created_at, rp.opened_at) AS repair_after_claim
+        FROM replacements r JOIN claims c ON c.id = r.claim_id JOIN repairs rp ON rp.claim_id = c.id
+        WHERE r.id = ' . $replacementCRecordId . ' ORDER BY rp.id LIMIT 1')->fetch();
+    check('A record created through the API carries the UTC creation time', abs((int) ($times['created_offset'] ?? 99999)) <= 600, 'offset ' . ($times['created_offset'] ?? '?') . ' s');
+    check('A replacement is decided after it was requested (same clock)', (int) ($times['decided_after'] ?? -1) >= 0, ($times['decided_after'] ?? '?') . ' s');
+    check('A repair opens after its claim was submitted (same clock)', (int) ($times['repair_after_claim'] ?? -1) >= 0, ($times['repair_after_claim'] ?? '?') . ' s');
+    $allFindings = runIntegrityAudit($pdo, $root);
+    $chronology = array_values(array_filter($allFindings, static fn (array $f): bool => in_array($f['check'], ['REPLACEMENT_DECIDED_BEFORE_REQUEST', 'REPLACEMENT_FINALIZED_BEFORE_DECISION', 'REPAIR_BEFORE_CLAIM', 'CLAIM_HISTORY_BEFORE_CLAIM', 'REPLACEMENT_BEFORE_CLAIM'], true)));
+    // This suite loads no seed data, so every record here was created through the API.
+    check('No record created through the API breaks the audit\'s chronology checks', $chronology === [], count($chronology) . ' of ' . count($allFindings) . ' findings: ' . implode(' | ', array_map(static fn (array $f): string => $f['check'] . ' ' . $f['record'], array_slice($chronology, 0, 4))));
+
+    // =======================================================================
+    // Phase 5C: IMEI, recovery, notifications, preferences, outbox, reminders,
+    // business time zone and replacement coverage (tests/phase5c_integration.php).
+    require __DIR__ . '/phase5c_integration.php';
+    // Phase 5D: CSV export, HTTPS readiness, QR states, recipients (tests/phase5d_integration.php).
+    require __DIR__ . '/phase5d_integration.php';
+
+    // =======================================================================
     section('Throttling (run last: it blocks the test address)');
     $throttled = new Client($base);
     $codes = [];
@@ -682,7 +972,7 @@ try {
     if (isset($migratedFingerprint)) {
         dropSchemaTables($pdo);
         runSqlScript((string) file_get_contents($root . '/database/database.sql'), $db, $mysqlCli);
-        check('database/database.sql matches Lab 05 schema + migrations 001-003', schemaFingerprint($pdo) === $migratedFingerprint);
+        check('database/database.sql matches Lab 05 schema + migrations 001-006', schemaFingerprint($pdo) === $migratedFingerprint);
     }
     runSqlScript((string) file_get_contents($root . '/database/seed.sql'), $db, $mysqlCli);
     $seeded = (int) $pdo->query('SELECT COUNT(*) FROM warranties')->fetchColumn();

@@ -7,6 +7,7 @@ require_once __DIR__ . '/../helpers/business_rules.php';
 require_once __DIR__ . '/../helpers/security.php';
 require_once __DIR__ . '/../middleware/roles.php';
 require_once __DIR__ . '/RepairController.php';
+require_once __DIR__ . '/../helpers/workflow_notifications.php';
 
 /*
  * Replacement workflow: staff request -> manager approves or rejects -> staff
@@ -17,7 +18,13 @@ require_once __DIR__ . '/RepairController.php';
  *     and the original expiry date, linked through transferred_from_warranty_id;
  *   - the replacement records replacement_warranty_id;
  *   - the claim moves to resolved.
- * Lock order everywhere: claim -> replacement/warranty -> product item.
+ * Finalization is refused (409 OPEN_REPAIR_EXISTS) while a repair of the same
+ * claim is requested or in progress (Phase 5B); repairs are never closed for you.
+ * Coverage (Phase 5C): approval records the coverage left that business day;
+ * the new unit receives that many days from the day it is issued
+ * (replacementCoverage() in business_rules.php). No expired warranty is ever
+ * created; a replacement approved without coverage left needs manual review.
+ * Lock order everywhere: claim -> replacement/warranty -> repairs -> product item.
  */
 final class ReplacementController
 {
@@ -49,6 +56,7 @@ final class ReplacementController
             ]);
             $id = (int) $this->pdo->lastInsertId();
             writeAudit($this->pdo, (int) $actor['id'], 'replacement.requested', 'replacement', $id);
+            notifyReplacementRequested($this->pdo, $id, $claimId, (int) $actor['id']);
             return $this->find($id);
         });
         sendSuccess(201, $replacement);
@@ -72,8 +80,13 @@ final class ReplacementController
 
         $replacement = runTransaction($this->pdo, function () use ($replacementId, $decision, $reason, $actor): array {
             // Lock order matches create(): claim first, then replacement.
-            lockServiceableClaim($this->pdo, $this->claimIdFor($replacementId));
-            $find = $this->pdo->prepare('SELECT status FROM replacements WHERE id = :id FOR UPDATE');
+            $claimId = $this->claimIdFor($replacementId);
+            lockServiceableClaim($this->pdo, $claimId);
+            $find = $this->pdo->prepare(
+                'SELECT r.status, w.expires_on FROM replacements r
+                 JOIN claims c ON c.id = r.claim_id JOIN warranties w ON w.id = c.warranty_id
+                 WHERE r.id = :id FOR UPDATE'
+            );
             $find->execute(['id' => $replacementId]);
             $replacement = $find->fetch();
             if (!$replacement) {
@@ -82,19 +95,40 @@ final class ReplacementController
             if ($replacement['status'] !== 'pending') {
                 apiError(409, 'INVALID_STATE', 'Only pending replacement requests can be decided.');
             }
+            // Coverage snapshot (migration 004): the business date of the approval,
+            // the original expiry that day and the coverage days left (inclusive).
+            $snapshot = null;
+            if ($decision === 'approved' && replacementCoverageEnabled($this->pdo)) {
+                $approvedOn = businessToday();
+                $snapshot = [
+                    'approvedOn' => $approvedOn,
+                    'originalExpiresOn' => (string) $replacement['expires_on'],
+                    'remainingDays' => coverageDaysRemaining($approvedOn, (string) $replacement['expires_on']),
+                ];
+            }
             $statement = $this->pdo->prepare(
                 'UPDATE replacements
                  SET status = :status, decision_by = :decision_by, decision_at = UTC_TIMESTAMP(),
-                     decision_reason = :reason
+                     decision_reason = :reason'
+                 . ($snapshot !== null ? ', approved_on = :approved_on, approval_expires_on = :approval_expires_on, approval_remaining_days = :approval_remaining_days' : '') . '
                  WHERE id = :id'
             );
-            $statement->execute([
+            $values = [
                 'status' => $decision,
                 'decision_by' => (int) $actor['id'],
                 'reason' => $reason,
                 'id' => $replacementId,
-            ]);
-            writeAudit($this->pdo, (int) $actor['id'], 'replacement.' . $decision, 'replacement', $replacementId);
+            ];
+            if ($snapshot !== null) {
+                $values += [
+                    'approved_on' => $snapshot['approvedOn'],
+                    'approval_expires_on' => $snapshot['originalExpiresOn'],
+                    'approval_remaining_days' => $snapshot['remainingDays'],
+                ];
+            }
+            $statement->execute($values);
+            writeAudit($this->pdo, (int) $actor['id'], 'replacement.' . $decision, 'replacement', $replacementId, $snapshot);
+            notifyReplacementDecided($this->pdo, $replacementId, $claimId, (string) $decision, $reason, (int) $actor['id'], $snapshot['remainingDays'] ?? null);
             return $this->find($replacementId);
         });
         sendSuccess(200, $replacement);
@@ -109,6 +143,7 @@ final class ReplacementController
             validateFields([['field' => 'body', 'code' => 'INVALID_FIELDS', 'message' => 'Unsupported finalization field.']]);
         }
         requireWarrantyTransferSchema($this->pdo);
+        requireSchemaFeature(replacementCoverageEnabled($this->pdo), '004_replacement_coverage_audit_details.sql', 'Replacement finalization');
         [$qrToken, $qrHash] = newQrToken();
 
         $result = runTransaction($this->pdo, function () use ($replacementId, $itemId, $actor, $qrHash): array {
@@ -116,7 +151,8 @@ final class ReplacementController
             // Claim lock first: concurrent finalizations of this claim wait here.
             $claim = lockServiceableClaim($this->pdo, $this->claimIdFor($replacementId));
             $find = $this->pdo->prepare(
-                'SELECT r.status, w.id AS warranty_id, w.customer_id, w.purchase_date, w.expires_on,
+                'SELECT r.status, r.approved_on, r.approval_expires_on, r.approval_remaining_days,
+                        w.id AS warranty_id, w.customer_id, w.purchase_date, w.expires_on,
                         w.receipt_reference, w.revoked_at, w.transferred_at,
                         w.product_item_id AS original_item_id, original.product_id AS original_product_id
                  FROM replacements r
@@ -141,6 +177,8 @@ final class ReplacementController
             if ($replacement['transferred_at'] !== null) {
                 apiError(409, 'WARRANTY_TRANSFERRED', 'This warranty has already been transferred to another item.');
             }
+            // Finalization resolves the claim, so no repair of it may still be open.
+            assertNoOpenRepairBeforeFinalization($this->pdo, (int) $claim['id']);
 
             $itemQuery = $this->pdo->prepare('SELECT id, product_id FROM product_items WHERE id = :id FOR UPDATE');
             $itemQuery->execute(['id' => $itemId]);
@@ -156,8 +194,17 @@ final class ReplacementController
             }
             assertReplacementItemAvailable($this->pdo, $itemId, $replacementId);
 
-            [$coverageStart, $duration] = transferredCoverage((string) $replacement['expires_on'], gmdate('Y-m-d'));
-            assertNoOverlappingWarranty($this->pdo, $itemId, $coverageStart, (string) $replacement['expires_on']);
+            $issuedOn = businessToday();
+            $coverage = replacementCoverage(
+                $replacement['approved_on'] === null ? null : (string) $replacement['approved_on'],
+                $replacement['approval_remaining_days'] === null ? null : (int) $replacement['approval_remaining_days'],
+                (string) $replacement['expires_on'],
+                $issuedOn
+            );
+            $coverageStart = $coverage['coverageStart'];
+            $duration = $coverage['durationDays'];
+            $expiresOn = $coverage['expiresOn'];
+            assertNoOverlappingWarranty($this->pdo, $itemId, $coverageStart, $expiresOn);
             $originalWarrantyId = (int) $replacement['warranty_id'];
             $insert = $this->pdo->prepare(
                 'INSERT INTO warranties
@@ -173,7 +220,7 @@ final class ReplacementController
                 'purchase_date' => $replacement['purchase_date'],
                 'coverage_start' => $coverageStart,
                 'duration' => $duration,
-                'expires_on' => $replacement['expires_on'],
+                'expires_on' => $expiresOn,
                 'receipt' => $replacement['receipt_reference'],
                 'token_hash' => $qrHash,
                 'original_id' => $originalWarrantyId,
@@ -195,19 +242,36 @@ final class ReplacementController
             if ($statement->rowCount() !== 1 || $markOriginal->rowCount() !== 1) {
                 apiError(409, 'INVALID_STATE', 'The replacement state changed; reload and retry.');
             }
-            changeClaimStatus($this->pdo, (int) $claim['id'], (string) $claim['status'], 'resolved', $actorId, 'Replacement issued; warranty coverage transferred.');
+            // The replacement email below already tells the customer; no second email for "resolved".
+            changeClaimStatus($this->pdo, (int) $claim['id'], (string) $claim['status'], 'resolved', $actorId, 'Replacement issued; warranty coverage transferred.', false);
 
-            writeAudit($this->pdo, $actorId, 'replacement.finalized', 'replacement', $replacementId);
-            writeAudit($this->pdo, $actorId, 'warranty.transferred', 'warranty', $originalWarrantyId);
-            writeAudit($this->pdo, $actorId, 'warranty.registered_by_transfer', 'warranty', $newWarrantyId);
+            $coverageFacts = [
+                'approvedOn' => $replacement['approved_on'],
+                'originalExpiresOn' => (string) $replacement['expires_on'],
+                'remainingDaysAtApproval' => $replacement['approval_remaining_days'] === null ? null : (int) $replacement['approval_remaining_days'],
+                'issuedOn' => $issuedOn,
+                'coverageStart' => $coverageStart,
+                'replacementExpiresOn' => $expiresOn,
+                'coverageDurationDays' => $duration,
+                'extensionDays' => $coverage['extensionDays'],
+                'basis' => $coverage['basis'],
+            ];
+            writeAudit($this->pdo, $actorId, 'replacement.finalized', 'replacement', $replacementId, $coverageFacts);
+            writeAudit($this->pdo, $actorId, 'warranty.transferred', 'warranty', $originalWarrantyId, ['replacementWarrantyId' => $newWarrantyId]);
+            writeAudit($this->pdo, $actorId, 'warranty.registered_by_transfer', 'warranty', $newWarrantyId, $coverageFacts + ['originalWarrantyId' => $originalWarrantyId]);
+            notifyReplacementCompleted($this->pdo, $replacementId, (int) $claim['id'], $newWarrantyId, $expiresOn, $actorId);
             return [
                 'replacement' => $this->find($replacementId),
                 'transfer' => [
                     'originalWarrantyId' => $originalWarrantyId,
                     'replacementWarrantyId' => $newWarrantyId,
                     'coverageStart' => $coverageStart,
-                    'expiresOn' => $replacement['expires_on'],
+                    'expiresOn' => $expiresOn,
                     'coverageDurationDays' => $duration,
+                    'originalExpiresOn' => (string) $replacement['expires_on'],
+                    'approvedOn' => $replacement['approved_on'],
+                    'remainingDaysAtApproval' => $replacement['approval_remaining_days'] === null ? null : (int) $replacement['approval_remaining_days'],
+                    'extensionDays' => $coverage['extensionDays'],
                 ],
             ];
         });
@@ -285,7 +349,10 @@ final class ReplacementController
                 r.status, r.requested_by, r.decision_by, r.decision_at, r.decision_reason,
                 r.replacement_product_item_id, ri.serial_number AS replacement_serial_number, ri.imei AS replacement_imei,
                 ' . (warrantyTransferEnabled($this->pdo) ? 'r.replacement_warranty_id' : 'NULL AS replacement_warranty_id') . ',
-                r.finalized_at, r.created_at, r.updated_at';
+                r.finalized_at, r.created_at, r.updated_at, w.expires_on AS original_expires_on,
+                ' . (replacementCoverageEnabled($this->pdo)
+                    ? 'r.approved_on, r.approval_expires_on, r.approval_remaining_days'
+                    : 'NULL AS approved_on, NULL AS approval_expires_on, NULL AS approval_remaining_days');
     }
 
     private function present(array $row): array
@@ -316,6 +383,11 @@ final class ReplacementController
             'finalizedAt' => $row['finalized_at'],
             'createdAt' => $row['created_at'],
             'updatedAt' => $row['updated_at'],
+            // Coverage snapshot recorded at approval (Phase 5C; null before migration 004 or before approval).
+            'originalExpiresOn' => $row['original_expires_on'],
+            'approvedOn' => $row['approved_on'],
+            'approvalExpiresOn' => $row['approval_expires_on'],
+            'approvalRemainingDays' => $row['approval_remaining_days'] === null ? null : (int) $row['approval_remaining_days'],
         ];
         if (!isCustomer()) {
             $replacement['requestedBy'] = (int) $row['requested_by'];
@@ -353,7 +425,10 @@ final class ReplacementController
                     ' . (warrantyTransferEnabled($this->pdo) ? 'replacements.replacement_warranty_id' : 'NULL') . ' AS replacementWarrantyId,
                     replacements.finalized_at AS finalizedAt,
                     replacements.created_at AS createdAt,
-                    replacements.updated_at AS updatedAt
+                    replacements.updated_at AS updatedAt,
+                    ' . (replacementCoverageEnabled($this->pdo)
+                        ? 'replacements.approved_on AS approvedOn, replacements.approval_expires_on AS approvalExpiresOn, replacements.approval_remaining_days AS approvalRemainingDays'
+                        : 'NULL AS approvedOn, NULL AS approvalExpiresOn, NULL AS approvalRemainingDays') . '
              FROM replacements
              LEFT JOIN product_items replacement_item
                ON replacement_item.id = replacements.replacement_product_item_id
@@ -364,6 +439,8 @@ final class ReplacementController
         if (!$replacement) {
             apiError(404, 'NOT_FOUND', 'The requested replacement was not found.');
         }
+        // Coverage snapshot recorded at approval (Phase 5C).
+        $replacement['approvalRemainingDays'] = $replacement['approvalRemainingDays'] === null ? null : (int) $replacement['approvalRemainingDays'];
         return $replacement;
     }
 }

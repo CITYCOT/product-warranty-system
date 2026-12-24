@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../helpers/response.php';
 require_once __DIR__ . '/../helpers/validation.php';
 require_once __DIR__ . '/../middleware/roles.php';
+require_once __DIR__ . '/../helpers/business_rules.php';
 
 /*
  * Physical product units (serial number / IMEI).
@@ -34,8 +35,9 @@ final class ProductItemController
         if ($serial === null && $imei === null) {
             validateFields([['field' => 'identifier', 'code' => 'REQUIRED', 'message' => 'Provide a serial number, an IMEI, or both.']]);
         }
-        if ($imei !== null && preg_match('/^[0-9]{15}$/D', $imei) !== 1) {
-            validateFields([['field' => 'imei', 'code' => 'INVALID_FORMAT', 'message' => 'IMEI must contain exactly 15 digits.']]);
+        if ($imei !== null) {
+            // 15 digits with a valid Luhn check digit (Phase 5C). Serial-number-only units need no IMEI.
+            assertValidImei($imei);
         }
 
         $this->requireProduct($productId);

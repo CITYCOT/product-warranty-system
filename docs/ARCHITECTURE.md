@@ -195,3 +195,81 @@ All quality claims above are proposed design support, not test results.
 See [Database Design](DATABASE_DESIGN.md), [API Design](API_DESIGN.md), and
 the [diagrams](diagrams/). Lab 05 installation and NOT RUN verification
 procedures are recorded in [API Tests](API_TESTS.md).
+## Phase 5C additions: recovery, email, notifications, background jobs
+
+This section describes what was implemented and tested locally in Lab 06
+Phase 5C. It is not a production deployment.
+
+```text
+Browser (web/)                     API (api/, PHP + PDO)                        MariaDB
+  forgot / reset pages  --JSON-->  PasswordRecoveryController --hash only-->  password_reset_tokens
+  bell, centre, prefs   --JSON-->  NotificationController     ------------->  notifications, notification_preferences
+                                   workflow controllers --notify()--------->  notifications + email_outbox (one transaction)
+                                   mailer.php (capture | SMTP via PHPMailer, verified TLS)
+CLI (cli/, command line only)
+  notifications.php reminders  ->  warranty_reminders + notifications + email_outbox
+  notifications.php outbox     ->  mailer.php -> SMTP server (or local capture folder)
+  maintenance.php              ->  retention clean-up
+Windows Task Scheduler (set up by hand) runs the CLI; page visits never do.
+```
+
+Design points:
+
+- **Events.** Notices are written in the same transaction as the business
+  change they describe, so a rolled-back change leaves no notice. A unique
+  event key per recipient prevents duplicates on retry.
+- **Email.** Ordinary emails are queued in `email_outbox` and delivered by the
+  CLI, with retries and back-off. The recovery email is the one exception: it
+  is sent immediately after the API has answered, and never stored, because it
+  carries a secret.
+- **Mail transports.** `capture` writes `.eml` files to a private folder
+  outside the project, for development. `smtp` uses PHPMailer 7 (Composer,
+  `vendor/` not committed), always verifying the certificate and host name.
+  Production accepts only `smtp` with TLS and an https `APP_PUBLIC_URL`; it
+  never falls back silently.
+- **Time.** Stored times are UTC. Business dates (today, reminders, coverage)
+  use `BUSINESS_TIMEZONE`, default `Africa/Mogadishu`, through one helper,
+  `api/helpers/clock.php`.
+- **Privacy.** Notification `params` hold record references and product
+  names, never contact details. The client writes the text in English or
+  Somali.
+- **Not implemented** (out of scope for Phase 5C): Google sign-in, HTTPS
+  deployment, push or SMS notifications, PWA, the Flutter app.
+
+## Phase 5D additions: HTTPS readiness, streamed export, QR verification
+
+```text
+Browser ── https (Apache mod_ssl, optional; docs/HTTPS_SETUP.md) ──► web/index.php, api/index.php
+                                                                       │
+api/helpers/deployment.php: trusted proxies, https detection, ─────────┤ checked on every request
+cookie Secure flag, client IP, configuration validation                │ (500 CONFIGURATION_ERROR)
+                                                                       │
+GET /reports/warranties/export ──► one read-only snapshot transaction ─┤
+   chunk = ids from the primary key (1,000) → details for that id range│──► streamed CSV (flush per chunk)
+cli/check_config.php: the same checks from the command line
+```
+
+Design points:
+
+- **One trusted address.** `APP_PUBLIC_URL` is the only source of absolute
+  links (QR verification, password reset). Request headers never shape a link.
+- **Proxy headers are opt-in.** `X-Forwarded-Proto` and `X-Forwarded-For` count
+  only from the addresses in `TRUSTED_PROXIES`. The same client address is used
+  for rate limits and the audit log.
+- **Fail closed in production.** An unsafe production configuration (an http
+  public address, http CORS origins, invalid settings) stops the API before
+  any route runs, instead of issuing insecure cookies or links.
+- **No redirects in the application.** An http→https redirect, if wanted, is
+  configured in Apache (example in `deploy/apache/`), so the application cannot
+  cause redirect loops. On an insecure page, the QR screen only offers a link
+  to the https address.
+- **Streamed export.** Memory stays flat (4 MB peak, measured from 0 to
+  50,000 rows): rows are formatted and flushed one chunk at a time. Keyset
+  paging inside a consistent snapshot gives a stable order with no duplicates
+  or gaps, even while records are added.
+- **Camera.** The scanner reports each step (preparing the decoder, asking
+  for the camera, scanning), asks for the rear camera without audio, and
+  releases every track when it is stopped, when the page is hidden or after a
+  30-second wait. Decoding stays on the device.
+- **Not implemented** (out of scope): Google sign-in, PWA, the Flutter app, and
+  any production HTTPS or SMTP configuration.

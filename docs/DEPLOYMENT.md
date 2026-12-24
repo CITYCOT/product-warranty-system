@@ -1,0 +1,136 @@
+# Deployment prerequisites, configuration, backup and rollback
+
+Phase 5D. This document lists what a real deployment needs and in which order.
+**None of it was carried out during Phase 5D.** No production server, HTTPS
+certificate, SMTP account, scheduled task or real database was configured or
+changed. All tests ran against the disposable `test` database.
+
+## 1. Prerequisites
+
+| Item | Requirement | How to check |
+|---|---|---|
+| PHP | 8.2 with `pdo_mysql`, `json`, sessions, `openssl`; `mbstring` recommended | `php -m` |
+| Database | MariaDB 10.4+ or MySQL 8, utf8mb4 | `SELECT VERSION();` |
+| Web server | Apache 2.4 with `mod_rewrite` and `.htaccess` overrides for the project; `mod_ssl` for HTTPS; `mod_headers` recommended | `httpd.exe -M` |
+| HTTPS | A certificate for the public host name (a public CA such as Let's Encrypt for production; a private CA only for LAN testing, [HTTPS_SETUP.md](HTTPS_SETUP.md)) | Browser shows no warning |
+| Email | An SMTP provider account; SPF, DKIM and DMARC records for the sender domain | Provider's domain check |
+| Composer | `composer install` in the project folder (creates the git-ignored `vendor/` with PHPMailer). Only SMTP needs it | `vendor/autoload.php` exists |
+| Scheduler | Windows Task Scheduler (or cron) for reminders, the email outbox and clean-up | Task history |
+| Database account | A dedicated MySQL user with only `SELECT, INSERT, UPDATE, DELETE` on the Dammaanad database (plus `CREATE`/`ALTER` only while migrating), not `root`, with a password | `SHOW GRANTS` |
+| Backups | A tested way to back up and restore the database | Section 5 |
+
+## 2. Configuration
+
+Set these as environment variables of the Apache process and of the scheduled
+tasks: system variables, or `SetEnv` in the virtual host (example:
+[deploy/apache/dammaanad-ssl.conf.example](../deploy/apache/dammaanad-ssl.conf.example)).
+Never put them in a file inside the web root or in Git.
+
+| Variable | Production value |
+|---|---|
+| `APP_ENV` | `production` |
+| `APP_PUBLIC_URL` | `https://<host>/lab3` (or wherever the project is served). Required to be https |
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | The dedicated database account |
+| `SESSION_COOKIE_SECURE` | `auto` (production always sets `Secure`) or `always` |
+| `TRUSTED_PROXIES` | Only when a reverse proxy or load balancer is in front: its IP addresses |
+| `CORS_ALLOWED_ORIGINS` | Leave unset (same-origin web app). If set, https origins only |
+| `HSTS_MAX_AGE` | Start at `300`; raise to `31536000` once every page works over https |
+| `BUSINESS_TIMEZONE` | `Africa/Mogadishu` unless the business is elsewhere |
+| `MAIL_TRANSPORT` | `smtp` (the only transport production accepts) |
+| `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME`, `SMTP_*` | See [README.md, "Email configuration"](../README.md#email-configuration) |
+| `NOTIFICATION_POLL_SECONDS` | `60` (default) |
+
+Then check, without serving any request:
+
+```text
+C:\xampp\php\php.exe cli\check_config.php --db
+C:\xampp\php\php.exe cli\notifications.php status
+```
+
+`check_config.php` exits with 1 and names each blocking problem (for example
+"Production requires an https APP_PUBLIC_URL"). Its warnings flag a `root`
+database user, an empty database password, a localhost public address and a
+missing HSTS setting. The API itself refuses to run with a blocking problem
+(500 `CONFIGURATION_ERROR`, details in the PHP error log).
+
+## 3. Email
+
+- Development uses `MAIL_TRANSPORT=capture`, which writes `.eml` files to a
+  private folder and sends nothing.
+- Production requires `smtp` with TLS (`starttls` or `smtps`). The
+  certificate and host name are always verified.
+- Preview every template, in English and Somali, without sending:
+  `php cli\mail_preview.php C:\Temp\dammaanad-previews`.
+- Before go-live, send one real test message to a mailbox you control. Check
+  that the sender passes SPF, DKIM and DMARC, and that the reset link opens
+  the https site.
+
+All variables: [README.md, "Email configuration"](../README.md#email-configuration).
+
+## 4. Reminders and email processing (scheduled tasks)
+
+`cli/notifications.php run` creates the expiry reminders (30, 7 and 1 day
+before, and on the last day) and delivers queued emails. `cli/maintenance.php`
+removes expired data. They run only from the command line. Nothing registers a
+task automatically: create the tasks by hand, as shown in
+[README.md, "Reminders and email processing"](../README.md#reminders-and-email-processing).
+The tasks need the same environment variables as Apache. First run
+`notifications.php reminders --dry-run` to see what would be sent.
+
+## 5. Database: backup, migrations and rollback
+
+Back up **before** any migration or deployment, and keep the backup outside the
+web root:
+
+```text
+C:\xampp\mysql\bin\mysqldump.exe --single-transaction --routines --triggers -u <user> -p dammaanad_db > D:\backups\dammaanad_db_YYYYMMDD.sql
+```
+
+Prove that the backup restores **into a scratch database**, never over the
+live one:
+
+```text
+C:\xampp\mysql\bin\mysql.exe -u <user> -p -e "CREATE DATABASE dammaanad_restore_check CHARACTER SET utf8mb4"
+C:\xampp\mysql\bin\mysql.exe -u <user> -p dammaanad_restore_check < D:\backups\dammaanad_db_YYYYMMDD.sql
+```
+
+Then compare the row counts of the main tables, and drop the scratch database.
+
+Migrations (`database/migrations/001`–`006`) are additive and run in order.
+Each file starts with a read-only preflight section: read its results before
+running the rest. Full procedure:
+[database/migrations/README.md](../database/migrations/README.md). Phase 5D
+adds **no** migration: the export, HTTPS settings and notice changes need no
+schema change.
+
+The read-only integrity audit (`database/integrity_audit.sql`) can be run
+before and after a migration. It reports problems and changes nothing.
+
+Rollback options, from least to most drastic:
+
+1. **Configuration.** Restore the previous environment variables or virtual
+   host, then restart Apache.
+2. **Code.** Redeploy the previous release. Phase 5D's code works with the
+   Phase 5C schema, so no database step is needed.
+3. **Migration.** Use the commented rollback section at the end of the
+   migration file.
+4. **Data.** Restore the backup taken just before the change. Restoring loses
+   anything written since then.
+
+## 6. Recommended deployment sequence
+
+1. Back up the database and the current code; test the restore (section 5).
+2. Install the prerequisites (section 1), including `composer install`.
+3. Apply any outstanding migrations, after their preflight checks.
+4. Configure HTTPS in Apache with a public certificate. Keep
+   `HSTS_MAX_AGE=0` for now.
+5. Set the environment variables (section 2) and run
+   `cli\check_config.php --db` until it reports READY.
+6. Restart Apache. Check `https://<host>/lab3/api/v1/health` and sign in.
+7. Send one real test email (section 3).
+8. Create the scheduled tasks (section 4) after a `--dry-run`.
+9. Follow [MANUAL_VERIFICATION.md](MANUAL_VERIFICATION.md), including the
+   phone checks in [QR_PHYSICAL_TESTING.md](QR_PHYSICAL_TESTING.md).
+10. Raise `HSTS_MAX_AGE` in steps once everything works over https.
+11. Keep the backup and the previous release until the system has run
+    correctly for an agreed period.

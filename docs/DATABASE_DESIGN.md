@@ -186,6 +186,9 @@ history. Its composite index supports chronological history retrieval.
 | `replacement_product_item_id` | BIGINT UNSIGNED | nullable, UQ (migration 001), FK → `product_items.id`, update cascade/delete restrict |
 | `replacement_warranty_id` | BIGINT UNSIGNED | nullable, UQ, FK → `warranties.id`; the warranty created for the replacement unit (migration 001) |
 | `finalized_at` | DATETIME | nullable |
+| `approved_on` | DATE | nullable (migration 004); business date of the approval |
+| `approval_expires_on` | DATE | nullable (migration 004); the original warranty's expiry on the approval day |
+| `approval_remaining_days` | SMALLINT UNSIGNED | nullable (migration 004); coverage days left at approval, inclusive. The new unit receives exactly this many days from its issue day |
 | `created_at` | DATETIME | NN, default current timestamp |
 | `updated_at` | DATETIME | NN, automatic update timestamp |
 
@@ -207,6 +210,7 @@ is not enforceable with these simple CHECK constraints.
 | `entity_id` | BIGINT UNSIGNED | nullable; polymorphic reference, intentionally no FK |
 | `occurred_at` | DATETIME | NN, default current timestamp |
 | `ip_address` | VARCHAR(45) | nullable; IPv4/IPv6 text |
+| `details` | TEXT | nullable (migration 004); small JSON object with the facts of the event, for example a replacement's coverage calculation. Never passwords, tokens or other secrets |
 
 The polymorphic entity reference avoids a misleading foreign key spanning
 multiple entity tables. Indexes support actor/time and entity/time audit
@@ -223,6 +227,68 @@ Audit actions added in Phase 2: `auth.login_failed`,
 `warranty.registered_by_transfer` and `qr.verification_failed` (no warranty
 id, no token). The rate limits count these rows; no separate throttle table
 exists.
+
+Audit actions added in Phase 5C: `auth.recovery_requested` (entity id empty
+when the address has no eligible account), `auth.password_recovered` (details
+`{method: "recovery_link"}`), `auth.recovery_delivery_failed`,
+`auth.reset_failed` (counted by the per-IP throttle), and the coverage facts
+in `details` on `replacement.approved`, `replacement.finalized` and
+`warranty.registered_by_transfer`.
+
+### Phase 5C tables (migrations 005 and 006)
+
+`users.preferred_language` CHAR(2) NOT NULL DEFAULT `en` sets the language of
+emails (`en` or `so`). The screen language is still chosen per device.
+
+**`password_reset_tokens`**: one row per recovery email.
+
+| Column | Type | Constraints / purpose |
+|---|---|---|
+| `id` | BIGINT UNSIGNED | PK |
+| `user_id` | BIGINT UNSIGNED | NN, FK → `users.id`, delete cascade |
+| `token_hash` | CHAR(64) | NN, UQ; SHA-256 of the token (the token itself is only in the email) |
+| `created_at`, `expires_at` | DATETIME | NN; CHECK `expires_at > created_at` |
+| `used_at`, `invalidated_at` | DATETIME | nullable; single use, and superseded or cancelled links |
+| `requested_ip` | VARCHAR(45) | nullable |
+
+**`notifications`**: one row per recipient and event.
+
+| Column | Type | Constraints / purpose |
+|---|---|---|
+| `id` | BIGINT UNSIGNED | PK |
+| `user_id` | BIGINT UNSIGNED | NN, FK → `users.id`, delete cascade |
+| `audience_role` | VARCHAR(32) | nullable; the role the notice was written for (NULL for personal notices). Listed only while the account still has that role |
+| `category` | ENUM | security, account, system, warranty, reminder, claim, repair, replacement |
+| `type` | VARCHAR(60) | e.g. `claim.submitted`, `warranty.expiry_reminder` |
+| `event_key` | VARCHAR(160) | NN; UQ with `user_id`, so a retry or a repeated reminder run cannot duplicate a notice |
+| `entity_type`, `entity_id` | VARCHAR(40), BIGINT UNSIGNED | nullable; the record the notice links to |
+| `params` | TEXT | JSON (CHECK `JSON_VALID`); values for the text, which the web app writes in English or Somali |
+| `created_at`, `read_at` | DATETIME | read state per notice |
+
+**`notification_preferences`**: PK (`user_id`, `category`, `channel`).
+`channel` is `in_app` or `email`, and `enabled` is 0 or 1. A missing row means
+the default: in-app on, and email on for a customer's own records. Security
+notices are mandatory, so they have no row.
+
+**`email_outbox`**: emails waiting for `cli/notifications.php outbox`.
+
+- `event_key` is unique, so a retry never queues a message twice.
+- `status` is pending, sending, sent, failed or cancelled.
+- Retries use `attempts`, `next_attempt_at` (back-off) and `locked_until` (no
+  concurrent sending).
+- `last_error` is sanitised and holds no credentials. `message_id` stays the
+  same across attempts.
+- Password recovery links are sent at once and never stored here.
+
+**`warranty_reminders`**: PK (`warranty_id`, `offset_days`, `expires_on`), plus
+the `business_date` it was created for. Each reminder is sent once per expiry
+date. If a warranty's expiry changes, the new date is reminded afresh.
+
+Retention (`cli/maintenance.php`):
+
+- read notifications older than `NOTIFICATION_RETENTION_DAYS` (180);
+- sent or cancelled outbox rows older than `OUTBOX_RETENTION_DAYS` (90);
+- reset tokens older than `PASSWORD_RESET_RETENTION_DAYS` (30).
 
 ## Relationships and cardinalities
 
@@ -317,6 +383,9 @@ statement):
 | 1 | `001_warranty_transfer_links.sql` | `warranties.transferred_from_warranty_id`, `warranties.transferred_at`, `replacements.replacement_warranty_id`, unique keys, foreign keys, `uq_replacements_item` | Finalization returns 503; everything else works |
 | 2 | `002_user_password_change_flag.sql` | `users.password_change_required` | `passwordChangeRequired` is always false |
 | 3 | `003_audit_throttle_index.sql` | `audit_logs` index for rate limits | Same behaviour, slower counts on large logs |
+| 4 | `004_replacement_coverage_audit_details.sql` | `replacements.approved_on`, `approval_expires_on`, `approval_remaining_days`; `audit_logs.details` | Finalization returns 503 `MIGRATION_REQUIRED` (it never falls back to the old calculation); approvals record no snapshot |
+| 5 | `005_password_recovery.sql` | `password_reset_tokens` | Recovery endpoints return 503; sign-in unaffected |
+| 6 | `006_notifications.sql` | `users.preferred_language`, `notifications`, `notification_preferences`, `email_outbox`, `warranty_reminders` | Notification endpoints return 503 and the bell stays hidden; workflows unaffected |
 
 Each file starts with read-only preflight queries (selected database, current
 columns, duplicate checks) and ends with commented rollback statements.

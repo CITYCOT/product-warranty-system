@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/schema.php';
+require_once __DIR__ . '/clock.php';
 
 function readJsonBody(): array
 {
@@ -136,9 +137,10 @@ function conflictFrom(PDOException $exception): bool
 
 /**
  * Derived warranty status. Precedence: revoked, then transferred (coverage moved
- * to a replacement item), then the coverage dates.
+ * to a replacement item), then the coverage dates, compared with today's
+ * business date (BUSINESS_TIMEZONE) unless $today is given.
  */
-function warrantyStatus(string $expiresOn, ?string $revokedAt, ?string $transferredAt = null): string
+function warrantyStatus(string $expiresOn, ?string $revokedAt, ?string $transferredAt = null, ?string $today = null): string
 {
     if ($revokedAt !== null) {
         return 'revoked';
@@ -147,11 +149,10 @@ function warrantyStatus(string $expiresOn, ?string $revokedAt, ?string $transfer
         return 'transferred';
     }
 
-    $today = new DateTimeImmutable('today');
-    $expiry = new DateTimeImmutable($expiresOn);
+    $todayDate = $today ?? businessToday();
     $active = WARRANTY_DATE_BOUNDARY === 'inclusive'
-        ? $expiry >= $today
-        : $expiry > $today;
+        ? $expiresOn >= $todayDate
+        : $expiresOn > $todayDate;
     return $active ? 'active' : 'expired';
 }
 
@@ -194,7 +195,8 @@ function warrantyStatusSql(string $alias, string $status, string $field = 'categ
     $comparison = WARRANTY_DATE_BOUNDARY === 'inclusive'
         ? ($status === 'active' ? '>=' : '<')
         : ($status === 'active' ? '>' : '<=');
-    return $alias . '.revoked_at IS NULL' . $notTransferred . ' AND ' . $alias . '.expires_on ' . $comparison . ' UTC_DATE()';
+    // Business date (BUSINESS_TIMEZONE), not the database server's UTC date.
+    return $alias . '.revoked_at IS NULL' . $notTransferred . ' AND ' . $alias . '.expires_on ' . $comparison . ' ' . sqlBusinessToday();
 }
 
 /** Applies a "status" query filter for warranty lists. */
