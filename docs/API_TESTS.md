@@ -918,3 +918,48 @@ See the table in [web/README.md](../web/README.md) ("Phase 5D changes"):
 - print 28 (Edge) and 21 (Firefox);
 - keyboard 92; data audit 11; business rules 115;
 - export measurements all passing.
+
+## Phase 5E: human-verified Postman Desktop run (24 December 2026)
+
+The user ran the collection in Postman Desktop and verified the results.
+The assistant did not repeat this run.
+
+| Item | Result |
+|---|---|
+| Collection | `postman/Dammaanad.postman_collection.json`: 133 requests, 137 tests |
+| Result | **137 passed, 0 failed, 0 skipped, 0 errors** |
+| Duration | 32.377 s; average response time 148 ms |
+| Server | PHP built-in server on `127.0.0.1:8088` (loopback only), running `tests/api_router.php` behind a guard that refuses every request unless the server is bound to `dammaanad_test` |
+| Database | `dammaanad_test`, with migrations 001–006 installed. Never `dammaanad_db` |
+| Email | Capture only, to a private folder outside XAMPP and the repository. Nothing was captured during the run |
+
+In the automated replay (`tests/postman_replay.php`), "session cookie is
+HttpOnly" is skipped, because browsers hide `Set-Cookie` from scripts.
+Postman Desktop can read it, so here all 137 tests ran.
+
+**Before the run.** The assistant checked read-only:
+
+- the five collection accounts existed, were active and had the expected
+  roles;
+- the role-test account had no role;
+- no account required a password change;
+- there was no recent sign-in or recovery activity, so no rate limit applied;
+- health answered 200.
+
+**After the run.** The assistant checked read-only:
+
+- **Accounts:** all five accounts kept their roles. The role-test account
+  has no role again (assigned, then revoked).
+- **Passwords:** the audit log records no password change or reset for any
+  account. The weak and wrong-password requests were rejected, as designed.
+- **Preferences:** the customer's notification preferences are back to the
+  defaults.
+- **Records added:** as designed, the collection added its own records: 1
+  customer, 1 product, 2 product items, 2 warranties (registration and
+  transfer), 1 claim, 1 repair, 1 replacement, and 47 audit entries. It also
+  revoked its own replacement warranty.
+- **Deletions:** no existing record was deleted.
+- **Server:** stopped afterwards; port 8088 is free.
+
+Earlier human-reported Postman Desktop runs in this file used the 108- and
+109-request versions of the collection.

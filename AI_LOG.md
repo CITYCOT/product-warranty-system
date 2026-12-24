@@ -1121,3 +1121,73 @@ No assertion was removed or loosened.
   VoiceOver); Chrome and Safari.
 - **Somali.** A native-speaker review of `docs/SOMALI_REVIEW.md`.
 - **Spreadsheets.** Opening exports in Excel, LibreOffice and Google Sheets.
+
+## Lab 06 — Phase 5E: human-verified Postman Desktop run (2026-12-24)
+
+### Trigger
+
+The user asked for an isolated server for a manual Postman Desktop run:
+
+- address `http://127.0.0.1:8088/lab3/api/v1`;
+- database `dammaanad_test` only, never `dammaanad_db`;
+- no changes to existing records or passwords;
+- no commits.
+
+### What the assistant did
+
+- **Checked before the run (read-only):**
+  - port 8088 was free;
+  - the collection has 133 requests and 137 `pm.test()` calls;
+  - migrations 001–006 are installed in `dammaanad_test`;
+  - the five accounts exist with the expected roles, and the role-test
+    account has no role;
+  - no account requires a password change;
+  - there was no recent sign-in or recovery activity.
+- **Started the server:** the PHP built-in server on `127.0.0.1:8088` only,
+  running `tests/api_router.php` (API paths only).
+  - A guard router, kept outside the repository, answers 503 unless the
+    server is bound to `dammaanad_test`. It was tested with no database
+    setting and with `dammaanad_db`, and refused both.
+  - Email used capture into a private folder outside XAMPP and the
+    repository.
+- **Stopped the server** after the run, and checked the result (below).
+
+### Problems found and fixed during setup
+
+1. **The first guard did not work.** It used `auto_prepend_file`, which the
+   PHP built-in server does not apply to router scripts.
+   - It was found while testing the guard: a throwaway server on another
+     port, started without `DB_NAME`, fell back to the default
+     `dammaanad_db`.
+   - **One health-check request (a read-only connection test) reached
+     `dammaanad_db`.** Nothing was written.
+   - The guard now runs inside the router itself.
+2. **Every request failed with 500 at first.** Git Bash rewrote
+   `APP_BASE_PATH=/lab3` into a Windows path before starting PHP.
+   `APP_BASE_PATH` is now left at its default, and path rewriting is turned
+   off. Nothing was written while it was failing.
+
+### Human-verified results
+
+Reported by the user from Postman Desktop:
+
+- 133 requests;
+- **137 tests passed, 0 failed, 0 skipped, 0 errors**;
+- duration 32.377 s; average response time 148 ms.
+
+### Verification after the run (assistant, read-only)
+
+- **Accounts:** all five kept their roles. The role-test account has no role
+  again. All are active, and none requires a password change.
+- **Passwords:** no password change or reset is recorded for any account.
+- **Preferences:** the customer's notification preferences are back to the
+  defaults.
+- **Records added:** as designed, the collection added its own records (1
+  customer, 1 product, 2 product items, 2 warranties, 1 claim, 1 repair, 1
+  replacement, and 47 audit entries) and revoked its own replacement
+  warranty. No existing record was deleted.
+- **Email:** none was captured.
+- **Server:** stopped; port 8088 is free.
+
+Recorded in `docs/API_TESTS.md` ("Phase 5E: human-verified Postman Desktop
+run").
