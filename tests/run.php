@@ -210,6 +210,106 @@ check('emails load no external resources (images, styles, scripts)', ($probeOut[
 $templateResults = $probeOut['templates'] ?? [];
 check('all 8 templates render in English and Somali', count($templateResults) === 16 && array_filter($templateResults, static fn (string $r): bool => !str_ends_with($r, ':ok')) === [], json_encode($templateResults));
 
+// Phase 5E: local mail capture folder. Checked before anything is created, and
+// command-line runs (the notification worker) protect the web server's document
+// root too, derived from APP_BASE_PATH. Separate processes: the folder is fixed
+// when config.php loads.
+$capTag = bin2hex(random_bytes(4));
+$capProject = realpath(dirname(__DIR__));
+$capDocRoot = dirname($capProject);
+$capValid = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dmd-cap-' . $capTag . DIRECTORY_SEPARATOR . 'inbox';
+$capFakeRoot = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dmd-cap-' . $capTag . '-webroot';
+$capLink = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dmd-cap-' . $capTag . '-link';
+@mkdir($capFakeRoot);
+$capJunction = DIRECTORY_SEPARATOR === '\\';
+if ($capJunction) {
+    exec('cmd /c mklink /J ' . escapeshellarg($capLink) . ' ' . escapeshellarg($capProject . DIRECTORY_SEPARATOR . 'tests') . ' >NUL 2>&1', $ignored, $linkCode);
+    $capJunction = $linkCode === 0 && is_dir($capLink);
+}
+$capTestsBefore = count(scandir(__DIR__));
+$capProbe = <<<'PHP'
+require 'api/config/config.php';
+require 'api/helpers/mailer.php';
+$project = realpath('.');
+$docRoot = dirname($project);
+$tag = getenv('CAP_TAG');
+$r = [
+    'roots' => mailCaptureForbiddenRoots() === [$project, $docRoot],
+    'project' => mailCaptureDirectoryProblem($project . DIRECTORY_SEPARATOR . 'cap-probe-' . $tag),
+    'docroot' => mailCaptureDirectoryProblem($docRoot . DIRECTORY_SEPARATOR . 'cap-probe-' . $tag . DIRECTORY_SEPARATOR . 'mail'),
+    'docrootCase' => mailCaptureDirectoryProblem(strtoupper($docRoot) . DIRECTORY_SEPARATOR . 'cap-probe-' . $tag),
+    'relative' => mailCaptureDirectoryProblem('captured-mail'),
+    'dotdot' => mailCaptureDirectoryProblem(sys_get_temp_dir() . DIRECTORY_SEPARATOR . '..' . DIRECTORY_SEPARATOR . 'cap-probe-' . $tag),
+    'valid' => mailCaptureDirectoryProblem(MAIL_CAPTURE_DIR),
+    'config' => mailConfigurationError(),
+];
+$_SERVER['DOCUMENT_ROOT'] = getenv('CAP_FAKE_ROOT');
+$r['serverRoot'] = mailCaptureDirectoryProblem(getenv('CAP_FAKE_ROOT') . DIRECTORY_SEPARATOR . 'mail');
+$_SERVER['DOCUMENT_ROOT'] = '';
+$link = getenv('CAP_LINK');
+$r['junction'] = $link !== '' ? [mailCaptureDirectoryProblem($link), mailCaptureDirectoryProblem($link . DIRECTORY_SEPARATOR . 'new-sub')] : null;
+try {
+    deliverMail(new MailMessage('probe@example.test', 'Probe', 'Capture probe', '<p>probe</p>', 'probe', mailMessageId('cap-probe-' . $tag), 'en'));
+    $r['delivered'] = count(glob(MAIL_CAPTURE_DIR . DIRECTORY_SEPARATOR . '*.eml') ?: []);
+} catch (Throwable $e) {
+    $r['delivered'] = 'error: ' . $e->getMessage();
+}
+$r['created'] = is_dir($project . DIRECTORY_SEPARATOR . 'cap-probe-' . $tag) || is_dir($docRoot . DIRECTORY_SEPARATOR . 'cap-probe-' . $tag);
+echo json_encode($r);
+PHP;
+$capRefusedProbe = <<<'PHP'
+require 'api/config/config.php';
+require 'api/helpers/mailer.php';
+$r = ['config' => mailConfigurationError()];
+try {
+    deliverMail(new MailMessage('probe@example.test', 'Probe', 'Capture probe', '<p>probe</p>', 'probe', mailMessageId('cap-refused'), 'en'));
+    $r['deliver'] = 'delivered';
+} catch (MailDeliveryException $e) {
+    $r['deliver'] = 'refused: ' . $e->getMessage();
+}
+$r['created'] = is_dir(MAIL_CAPTURE_DIR);
+echo json_encode($r);
+PHP;
+$capRun = static function (string $code, array $extra): array {
+    $env = array_merge(getenv(), ['APP_ENV' => 'test', 'MAIL_TRANSPORT' => 'capture', 'APP_BASE_PATH' => '/' . basename(dirname(__DIR__))], $extra);
+    $process = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__), $env);
+    $out = (string) stream_get_contents($pipes[1]);
+    $err = (string) stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($process);
+    return json_decode($out, true) ?? ['error' => trim($out . ' ' . $err)];
+};
+$cap = $capRun($capProbe, ['MAIL_CAPTURE_DIR' => $capValid, 'CAP_TAG' => $capTag, 'CAP_FAKE_ROOT' => $capFakeRoot, 'CAP_LINK' => $capJunction ? $capLink : '']);
+$capOutside = 'MAIL_CAPTURE_DIR must be outside the project and the web server document root.';
+check('capture: the document root is derived from APP_BASE_PATH for command-line runs', ($cap['roots'] ?? false) === true, json_encode($cap['error'] ?? null));
+check('capture: a folder inside the project is refused', ($cap['project'] ?? null) === $capOutside);
+check('capture: a folder elsewhere in the document root is refused from the command line (worker)', ($cap['docroot'] ?? null) === $capOutside && ($cap['docrootCase'] ?? null) === $capOutside);
+check('capture: relative paths and ".." parts are refused', str_contains((string) ($cap['relative'] ?? ''), 'absolute') && str_contains((string) ($cap['dotdot'] ?? ''), 'absolute'));
+check('capture: a document root reported by the web server is protected', ($cap['serverRoot'] ?? null) === $capOutside);
+if ($capJunction) {
+    check('capture: a junction pointing into the project is refused', ($cap['junction'][0] ?? null) === $capOutside && ($cap['junction'][1] ?? null) === $capOutside);
+} else {
+    echo "  SKIP  capture junction check (needs Windows mklink /J)\n";
+    $skipped++;
+}
+check('capture: a private folder outside both is accepted, created and receives the message', array_key_exists('valid', $cap) && $cap['valid'] === null && array_key_exists('config', $cap) && $cap['config'] === null && ($cap['delivered'] ?? 0) === 1, json_encode($cap['delivered'] ?? null));
+check('capture: refused paths leave no folder behind', ($cap['created'] ?? true) === false && count(scandir(__DIR__)) === $capTestsBefore);
+$capBad = $capDocRoot . DIRECTORY_SEPARATOR . 'cap-probe-' . $capTag . '-refused';
+$capRefused = $capRun($capRefusedProbe, ['MAIL_CAPTURE_DIR' => $capBad]);
+check('capture: the configuration check reports the unusable folder, delivery is refused, nothing is created',
+    ($capRefused['config'] ?? null) === $capOutside && str_starts_with((string) ($capRefused['deliver'] ?? ''), 'refused:') && ($capRefused['created'] ?? true) === false && !is_dir($capBad),
+    json_encode($capRefused));
+foreach (glob($capValid . DIRECTORY_SEPARATOR . '*') ?: [] as $capFile) {
+    @unlink($capFile);
+}
+@rmdir($capValid);
+@rmdir(dirname($capValid));
+@rmdir($capFakeRoot);
+if ($capJunction) {
+    @rmdir($capLink); // removes the junction only, never its target
+}
+
 require_once __DIR__ . '/../api/helpers/security.php';
 $policyCode = static fn (mixed $password, string $email = ''): ?string => passwordPolicyErrors($password, $email)[0]['code'] ?? null;
 check('password required', $policyCode(null) === 'REQUIRED');

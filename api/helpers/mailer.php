@@ -62,6 +62,12 @@ function mailConfigurationError(): ?string
     if (filter_var(MAIL_FROM_ADDRESS, FILTER_VALIDATE_EMAIL) === false) {
         return 'MAIL_FROM_ADDRESS is not a valid email address.';
     }
+    if ($transport === 'capture') {
+        $captureProblem = mailCaptureDirectoryProblem(MAIL_CAPTURE_DIR);
+        if ($captureProblem !== null) {
+            return $captureProblem;
+        }
+    }
     if ($transport === 'smtp') {
         if (SMTP_HOST === '') {
             return 'SMTP_HOST is required for MAIL_TRANSPORT=smtp.';
@@ -122,23 +128,129 @@ function encodeMailHeader(string $value): string
     return preg_match('/[^\x20-\x7E]/', $value) === 1 ? '=?UTF-8?B?' . base64_encode($value) . '?=' : $value;
 }
 
+/**
+ * Folders that captured mail must never be written into: the project and the
+ * web server's document root (captured messages can hold recovery links, and a
+ * file there could be downloaded). The document root comes from the web server
+ * when it reports one; it is also derived from APP_BASE_PATH (the project is
+ * served at /lab3, so the document root is the folder above it). Command-line
+ * runs, such as the notification worker, therefore protect the same folders as
+ * web requests.
+ *
+ * @return list<string>
+ */
+function mailCaptureForbiddenRoots(): array
+{
+    $roots = [];
+    $project = realpath(dirname(__DIR__, 2));
+    if ($project !== false) {
+        $roots[] = $project;
+        $segments = array_values(array_filter(explode('/', trim(APP_BASE_PATH, '/')), static fn (string $s): bool => $s !== ''));
+        $documentRoot = $project;
+        foreach (array_reverse($segments) as $segment) {
+            if (strcasecmp(basename($documentRoot), $segment) !== 0) {
+                $documentRoot = null;
+                break;
+            }
+            $documentRoot = dirname($documentRoot);
+        }
+        if ($documentRoot !== null && $segments !== []) {
+            $roots[] = $documentRoot;
+        }
+    }
+    $serverRoot = (string) ($_SERVER['DOCUMENT_ROOT'] ?? '');
+    if ($serverRoot !== '' && ($real = realpath($serverRoot)) !== false) {
+        $roots[] = $real;
+    }
+    return array_values(array_unique($roots));
+}
+
+/** True when the path is one of the forbidden roots or inside one (case-insensitive). */
+function mailCapturePathForbidden(string $path): bool
+{
+    $candidate = strtolower(rtrim($path, '\\/')) . DIRECTORY_SEPARATOR;
+    foreach (mailCaptureForbiddenRoots() as $root) {
+        if (str_starts_with($candidate, strtolower(rtrim($root, '\\/')) . DIRECTORY_SEPARATOR)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * The absolute, normalised form of a capture folder that may not exist yet,
+ * without creating anything: the nearest existing parent is resolved (links,
+ * junctions and short names included) and the missing part appended. Null for
+ * a relative path or one with "." or ".." parts.
+ */
+function mailCaptureResolvedPath(string $directory): ?string
+{
+    $path = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, trim($directory));
+    $absolute = DIRECTORY_SEPARATOR === '\\'
+        ? preg_match('/^(?:[A-Za-z]:\\\\|\\\\\\\\[^\\\\]+\\\\[^\\\\]+)/', $path) === 1
+        : str_starts_with($path, '/');
+    if (!$absolute) {
+        return null;
+    }
+    foreach (explode(DIRECTORY_SEPARATOR, $path) as $part) {
+        if ($part === '.' || $part === '..') {
+            return null;
+        }
+    }
+    $missing = [];
+    $current = $path;
+    while (!file_exists($current)) {
+        $parent = dirname($current);
+        if ($parent === $current || $parent === '.' || $parent === '') {
+            return null;
+        }
+        $name = basename($current);
+        if ($name !== '') {
+            array_unshift($missing, $name);
+        }
+        $current = $parent;
+    }
+    $real = realpath($current);
+    if ($real === false || !is_dir($real)) {
+        return null;
+    }
+    $base = rtrim($real, '\\/');
+    if ($missing === []) {
+        // Keep a drive or file-system root absolute ("C:\\", "/"), never "C:".
+        return $base === '' || str_ends_with($base, ':') ? $base . DIRECTORY_SEPARATOR : $base;
+    }
+    return $base . DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, $missing);
+}
+
+/** Why the folder cannot be used for captured mail, or null when it can. Creates nothing. */
+function mailCaptureDirectoryProblem(string $directory): ?string
+{
+    $resolved = mailCaptureResolvedPath($directory);
+    if ($resolved === null) {
+        return 'MAIL_CAPTURE_DIR must be an absolute folder path without "." or ".." parts.';
+    }
+    if (mailCapturePathForbidden($resolved)) {
+        return 'MAIL_CAPTURE_DIR must be outside the project and the web server document root.';
+    }
+    return null;
+}
+
 /** Local capture: an .eml file per message in a private folder outside the web root. */
 function deliverByCapture(MailMessage $message): string
 {
-    $directory = MAIL_CAPTURE_DIR;
+    // Checked before anything is created, so a refused path leaves no folder behind.
+    $problem = mailCaptureDirectoryProblem(MAIL_CAPTURE_DIR);
+    if ($problem !== null) {
+        throw new MailDeliveryException($problem);
+    }
+    $directory = (string) mailCaptureResolvedPath(MAIL_CAPTURE_DIR);
     if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
         throw new MailDeliveryException('The mail capture folder could not be created.');
     }
+    // Checked again on the real folder: a link or junction created meanwhile
+    // could point into the project or the document root.
     $real = realpath($directory);
-    // Captured messages can contain recovery links: never inside the project or
-    // the web server's document root, where they could be downloaded.
-    $forbidden = array_filter([realpath(dirname(__DIR__, 2)), isset($_SERVER['DOCUMENT_ROOT']) ? realpath((string) $_SERVER['DOCUMENT_ROOT']) : false]);
-    foreach ($forbidden as $root) {
-        if ($real !== false && str_starts_with(strtolower($real) . DIRECTORY_SEPARATOR, strtolower($root) . DIRECTORY_SEPARATOR)) {
-            $real = false;
-        }
-    }
-    if ($real === false) {
+    if ($real === false || mailCapturePathForbidden($real)) {
         throw new MailDeliveryException('MAIL_CAPTURE_DIR must be outside the project and the web server document root.');
     }
     $boundary = 'dmd-' . bin2hex(random_bytes(12));
