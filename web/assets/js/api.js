@@ -56,7 +56,10 @@ async function sendRequest(path, options) {
         headers
     };
 
-    if (options.body !== undefined) {
+    if (options.body instanceof FormData) {
+        // Phase 6B image uploads: the browser sets the multipart boundary itself.
+        requestOptions.body = options.body;
+    } else if (options.body !== undefined) {
         headers.set("Content-Type", "application/json");
         requestOptions.body = JSON.stringify(options.body);
     }

@@ -14,6 +14,9 @@ require_once __DIR__ . '/helpers/clock.php';
 require_once __DIR__ . '/helpers/mailer.php';
 require_once __DIR__ . '/helpers/email_templates.php';
 require_once __DIR__ . '/helpers/notifications.php';
+require_once __DIR__ . '/helpers/catalog.php';
+require_once __DIR__ . '/helpers/inventory.php';
+require_once __DIR__ . '/helpers/images.php';
 require_once __DIR__ . '/middleware/auth.php';
 require_once __DIR__ . '/middleware/roles.php';
 require_once __DIR__ . '/controllers/AuthController.php';
@@ -30,6 +33,9 @@ require_once __DIR__ . '/controllers/ReportController.php';
 require_once __DIR__ . '/controllers/DashboardController.php';
 require_once __DIR__ . '/controllers/PasswordRecoveryController.php';
 require_once __DIR__ . '/controllers/NotificationController.php';
+require_once __DIR__ . '/controllers/CatalogController.php';
+require_once __DIR__ . '/controllers/ProductImageController.php';
+require_once __DIR__ . '/controllers/InventoryController.php';
 
 function applyCors(): void
 {
@@ -105,6 +111,24 @@ function allowedMethods(string $path): ?array
         '#^/reports/(?:warranties|summary)$#' => ['GET'],
         '#^/reports/warranties/export$#' => ['GET'],
         '#^/dashboard$#' => ['GET'],
+        // Phase 6B: catalog management and inventory.
+        '#^/catalog-admin/categories$#' => ['GET'],
+        '#^/catalog-admin/brands$#' => ['GET', 'POST'],
+        '#^/catalog-admin/brands/\d+$#' => ['PATCH'],
+        '#^/catalog-admin/products$#' => ['GET', 'POST'],
+        '#^/catalog-admin/products/\d+$#' => ['GET', 'PATCH'],
+        '#^/catalog-admin/products/\d+/(?:publish|unpublish|archive|restore|variants|images)$#' => ['POST'],
+        '#^/catalog-admin/products/\d+/images/order$#' => ['PUT'],
+        '#^/catalog-admin/variants/\d+$#' => ['PATCH'],
+        '#^/catalog-admin/images/\d+$#' => ['PATCH', 'DELETE'],
+        '#^/catalog-admin/images/\d+/file$#' => ['POST'],
+        '#^/inventory/summary$#' => ['GET'],
+        '#^/inventory/units$#' => ['GET', 'POST'],
+        '#^/inventory/units/\d+$#' => ['GET', 'PATCH'],
+        '#^/inventory/units/\d+/status$#' => ['POST'],
+        '#^/inventory/legacy-units$#' => ['GET'],
+        '#^/inventory/legacy-units/\d+$#' => ['GET'],
+        '#^/inventory/legacy-units/\d+/link$#' => ['POST'],
     ];
     foreach ($routes as $pattern => $methods) {
         if (preg_match($pattern, $path) === 1) {
@@ -343,6 +367,103 @@ function routeRequest(PDO $pdo, string $method, string $path): void
     }
     if ($path === '/dashboard' && $method === 'GET') {
         (new DashboardController($pdo))->show();
+    }
+
+    // Phase 6B: catalog management (brands, products, variants, prices, images) and inventory.
+    if (str_starts_with($path, '/catalog-admin/')) {
+        $catalog = new CatalogController($pdo);
+        $images = new ProductImageController($pdo);
+        if ($path === '/catalog-admin/categories' && $method === 'GET') {
+            $catalog->categories();
+        }
+        if ($path === '/catalog-admin/brands') {
+            if ($method === 'GET') {
+                $catalog->brands();
+            }
+            if ($method === 'POST') {
+                $catalog->createBrand();
+            }
+        }
+        if (preg_match('#^/catalog-admin/brands/(\d+)$#', $path, $matches) && $method === 'PATCH') {
+            $catalog->updateBrand((int) $matches[1]);
+        }
+        if ($path === '/catalog-admin/products') {
+            if ($method === 'GET') {
+                $catalog->index();
+            }
+            if ($method === 'POST') {
+                $catalog->create();
+            }
+        }
+        if (preg_match('#^/catalog-admin/products/(\d+)$#', $path, $matches)) {
+            if ($method === 'GET') {
+                $catalog->show((int) $matches[1]);
+            }
+            if ($method === 'PATCH') {
+                $catalog->update((int) $matches[1]);
+            }
+        }
+        if (preg_match('#^/catalog-admin/products/(\d+)/(publish|unpublish|archive|restore)$#', $path, $matches) && $method === 'POST') {
+            $catalog->changeState((int) $matches[1], $matches[2]);
+        }
+        if (preg_match('#^/catalog-admin/products/(\d+)/variants$#', $path, $matches) && $method === 'POST') {
+            $catalog->createVariant((int) $matches[1]);
+        }
+        if (preg_match('#^/catalog-admin/variants/(\d+)$#', $path, $matches) && $method === 'PATCH') {
+            $catalog->updateVariant((int) $matches[1]);
+        }
+        if (preg_match('#^/catalog-admin/products/(\d+)/images$#', $path, $matches) && $method === 'POST') {
+            $images->upload((int) $matches[1]);
+        }
+        if (preg_match('#^/catalog-admin/products/(\d+)/images/order$#', $path, $matches) && $method === 'PUT') {
+            $images->reorder((int) $matches[1]);
+        }
+        if (preg_match('#^/catalog-admin/images/(\d+)$#', $path, $matches)) {
+            if ($method === 'PATCH') {
+                $images->update((int) $matches[1]);
+            }
+            if ($method === 'DELETE') {
+                $images->delete((int) $matches[1]);
+            }
+        }
+        if (preg_match('#^/catalog-admin/images/(\d+)/file$#', $path, $matches) && $method === 'POST') {
+            $images->replaceFile((int) $matches[1]);
+        }
+    }
+    if (str_starts_with($path, '/inventory/')) {
+        $inventory = new InventoryController($pdo);
+        if ($path === '/inventory/summary' && $method === 'GET') {
+            $inventory->summary();
+        }
+        if ($path === '/inventory/units') {
+            if ($method === 'GET') {
+                $inventory->index();
+            }
+            if ($method === 'POST') {
+                $inventory->create();
+            }
+        }
+        if (preg_match('#^/inventory/units/(\d+)$#', $path, $matches)) {
+            if ($method === 'GET') {
+                $inventory->show((int) $matches[1]);
+            }
+            if ($method === 'PATCH') {
+                $inventory->update((int) $matches[1]);
+            }
+        }
+        if (preg_match('#^/inventory/units/(\d+)/status$#', $path, $matches) && $method === 'POST') {
+            $inventory->changeStatus((int) $matches[1]);
+        }
+        // Older units registered before inventory tracking (managers link them to a variant).
+        if ($path === '/inventory/legacy-units' && $method === 'GET') {
+            $inventory->legacyIndex();
+        }
+        if (preg_match('#^/inventory/legacy-units/(\d+)$#', $path, $matches) && $method === 'GET') {
+            $inventory->legacyShow((int) $matches[1]);
+        }
+        if (preg_match('#^/inventory/legacy-units/(\d+)/link$#', $path, $matches) && $method === 'POST') {
+            $inventory->linkLegacy((int) $matches[1]);
+        }
     }
 
     $allowed = allowedMethods($path);

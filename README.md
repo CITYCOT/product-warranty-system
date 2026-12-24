@@ -654,6 +654,117 @@ Not done in this phase:
 
 The manual steps are in [docs/MANUAL_VERIFICATION.md](docs/MANUAL_VERIFICATION.md).
 
+## Lab 06 Phase 6B — store catalog, inventory and product management
+
+What changed (no sales, checkout or payment yet):
+
+- **Database (migrations 007–009, additive):** categories, brands, catalog
+  fields on products, variants with exact DECIMAL prices, product photos,
+  serialized inventory units with primary and secondary IMEI (no identifier
+  can be used twice, in either slot), eight unit statuses and a full status
+  history. Existing products, units, warranties, claims, repairs and
+  replacements are unchanged; older units stay "untracked". Every migration
+  has a tested rollback. See
+  [database/migrations/README.md](database/migrations/README.md).
+- **API:** `/catalog-admin/*` (brands, products, variants, photos, publish,
+  unpublish, archive, restore) and `/inventory/*` (summary, units, status
+  changes, history). Stock is always counted from units. Products are
+  archived, never deleted. Every change is audited. See
+  [docs/API_DESIGN.md](docs/API_DESIGN.md) ("Phase 6B contract changes").
+- **Roles:** managers and administrators manage the catalog; staff read it.
+  Staff and managers receive units and change their status; administrators
+  read inventory. Acquisition cost is entered by managers and visible to
+  managers and administrators. Customers have no access. See
+  [docs/ROLE_PERMISSIONS.md](docs/ROLE_PERMISSIONS.md).
+- **Screens:** "Store catalog" and "Inventory", in English and Somali, light
+  and dark, from 360 px to 1920 px. See [web/README.md](web/README.md)
+  ("Phase 6B changes").
+- **Photos:** JPEG, PNG or WebP up to 5 MB, checked by content and size, then
+  re-encoded (large image and thumbnail, random file names). Originals and
+  embedded data are not kept. Needs the PHP `gd` extension; without it,
+  uploads answer 503 and everything else works.
+
+Seed data (run only on a database you mean to change; the protected
+databases are refused):
+
+```text
+php cli/catalog_seed.php plan                # dry run: the 47 store models
+php cli/catalog_seed.php plan --apply        # drafts without specifications or prices
+php cli/catalog_seed.php fixtures --apply    # small fictional set with demo prices and units
+```
+
+The plan holds only names, brands, categories and SKUs (35 smartphones, 12
+laptops). Specifications, variants and verified prices come from
+manufacturer sources in Phase 6C. Running the seed again creates nothing
+twice.
+
+New configuration (`api/config/config.php`, environment variables):
+`PRODUCT_IMAGE_DIR`, `PRODUCT_IMAGE_URL`, `PRODUCT_IMAGE_MAX_BYTES`,
+`PRODUCT_IMAGE_MAX_PIXELS`, `STAFF_DISCOUNT_LIMIT_PERCENT` (kept for the
+sales phase). Hosting notes: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md),
+section 7.
+
+| Check (disposable `test` database, synthetic data) | Result |
+|---|---|
+| `php -l` | 68 files, 0 errors |
+| `tests/run.php` | 183 passed, 0 failed (124 before) |
+| `tests/api_integration.php` (includes Phase 6B and the migration upgrade and rollback test) | 731 passed, 0 failed (477 before) |
+| `tests/frontend.html` | 291 passed in Edge, 291 in Firefox (265 before) |
+| `tests/postman_replay.php` | 137 tests: 136 passed, 1 skipped (HttpOnly cookie not readable in a browser), 0 failed |
+| `tests/keyboard_check.php` / `tests/print_check.php` | 92 passed / Edge 28, Firefox 21 passed |
+| `tests/data_audit.php` | 11 passed |
+| `tests/e2e_replay.php` | 2101 passed, 0 failed, 0 integrity findings, in Edge and in Firefox (1901 before; new group `phase6b`: 173) |
+
+Details: [docs/API_TESTS.md](docs/API_TESTS.md) ("Phase 6B verification").
+
+Not done in this phase: the full catalog content (verified specifications,
+prices and photos), the public storefront, reservations, orders, returns and
+payments, deployment to LXI, and a native-speaker Somali review.
+
+### Phase 6B final corrections
+
+- **Stock badges:** "Low stock" now uses only variants that have units,
+  each against its own level. A separate badge, "Some variants unavailable"
+  / "Noocyada qaar waa dhammaadeen", appears when units remain but some
+  variants are sold out. New filter `stock=partial`.
+- **Somali:** the catalog and inventory wording was revised ("qalab" for a
+  unit, plus the agreed terms such as "Ku dabaq" and "Kaydku wuu yar
+  yahay").
+- **IMEI integrity:** optional migration 010 (`product_item_imeis` and three
+  triggers) makes the database refuse an IMEI used in the other IMEI column
+  of another unit. It needs the `TRIGGER` privilege; without it, the
+  application check still applies. See
+  [database/migrations/README.md](database/migrations/README.md).
+- **Older units:** managers link units registered before stock tracking,
+  one at a time, with a confirmation and a reason. A unit with warranty or
+  replacement history is linked as sold or replaced, never as stock. Each
+  link is audited. Administrators can view these units; staff and customers
+  cannot see them.
+- **Sessions:** an unknown session cookie now gets `401` without a cookie,
+  so a late request can no longer sign out a newer session.
+- **Tests and cleanup:** new correction, print and layout checks; test
+  processes remove only the temp files and servers they created.
+
+| Check (disposable `test` database, synthetic data) | Result |
+|---|---|
+| `php -l` | 69 files, 0 errors |
+| `tests/run.php` | 183 passed, 0 failed |
+| `tests/api_integration.php` (Phase 6B, final corrections, migrations 001–010 and the upgrade and rollback test) | 799 passed, 0 failed (731 before the corrections) |
+| `tests/frontend.html` | 300 passed in Edge, 300 in Firefox (291 before) |
+| `tests/postman_replay.php` | 137 tests: 136 passed, 1 skipped (HttpOnly cookie not readable in a browser), 0 failed |
+| `tests/keyboard_check.php` | 92 passed |
+| `tests/print_check.php` | Edge 42, Firefox 30 passed (28 and 21 before; new: product page and unit record) |
+| `tests/data_audit.php` | 11 passed |
+| `tests/e2e_replay.php` | 2343 passed, 0 failed, 0 integrity findings, 0 PHP warnings, in Edge and in Firefox (2101 before; group `phase6b`: 415, was 173) |
+
+Details: [docs/API_TESTS.md](docs/API_TESTS.md) ("Phase 6B final corrections").
+
+Finalization (25 December 2026): migration 010 can now be rerun safely after
+an interruption or a restore without triggers. It stops before any change
+when an IMEI is used in both columns, and its verification is exact in both
+directions. API integration: 816 passed, 0 failed (17 new checks). See
+`docs/API_TESTS.md` ("Phase 6B finalization").
+
 ## Lab 05 testing report — human-reported, 2026-12-22
 
 - All **56 Postman requests** reportedly returned their expected HTTP status

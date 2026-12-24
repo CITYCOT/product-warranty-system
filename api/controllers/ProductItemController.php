@@ -5,6 +5,8 @@ require_once __DIR__ . '/../helpers/response.php';
 require_once __DIR__ . '/../helpers/validation.php';
 require_once __DIR__ . '/../middleware/roles.php';
 require_once __DIR__ . '/../helpers/business_rules.php';
+require_once __DIR__ . '/../helpers/catalog.php';
+require_once __DIR__ . '/../helpers/inventory.php';
 
 /*
  * Physical product units (serial number / IMEI).
@@ -16,6 +18,11 @@ require_once __DIR__ . '/../helpers/business_rules.php';
  * eligibility.warrantyRegistration  no current coverage (a new warranty may still
  *                                   be refused if its dates overlap a later one)
  * eligibility.replacement           in stock (never registered or issued)
+ *
+ * Phase 6B: units received on the inventory screen also carry a stock status
+ * (stockStatus; null for untracked units). A tracked unit can be registered
+ * to a warranty only while in_stock, sold or replaced, and issued as a
+ * replacement only while in_stock. Units registered here stay untracked.
  */
 final class ProductItemController
 {
@@ -51,6 +58,11 @@ final class ProductItemController
         if ($imei !== null) {
             $checks[] = 'imei = :imei';
             $params['imei'] = $imei;
+            if (inventoryEnabled($this->pdo)) {
+                // Phase 6B: an IMEI may not repeat a dual-SIM unit's second IMEI either.
+                $checks[] = 'secondary_imei = :imei2';
+                $params['imei2'] = $imei;
+            }
         }
         $duplicate = $this->pdo->prepare(
             'SELECT id FROM product_items WHERE ' . implode(' OR ', $checks) . ' LIMIT 1'
@@ -61,6 +73,10 @@ final class ProductItemController
         }
 
         $id = runTransaction($this->pdo, function () use ($productId, $serial, $imei, $actor): int {
+            if (inventoryEnabled($this->pdo)) {
+                // Same check under locks, so a concurrent registration cannot slip in between.
+                assertIdentifiersFree($this->pdo, $serial, $imei, null, null);
+            }
             $statement = $this->pdo->prepare(
                 'INSERT INTO product_items (product_id, serial_number, imei)
                  VALUES (:product_id, :serial, :imei)'
@@ -151,7 +167,13 @@ final class ProductItemController
             if (preg_match('/^[0-9]{15}$/D', $imei) !== 1) {
                 validateFields([['field' => 'imei', 'code' => 'INVALID_FORMAT', 'message' => 'IMEI must contain exactly 15 digits.']]);
             }
-            $filters[] = 'pi.imei = :imei';
+            if (inventoryEnabled($this->pdo)) {
+                // Phase 6B: dual-SIM phones are found by either IMEI.
+                $filters[] = '(pi.imei = :imei OR pi.secondary_imei = :imei2)';
+                $params['imei2'] = $imei;
+            } else {
+                $filters[] = 'pi.imei = :imei';
+            }
             $params['imei'] = $imei;
         }
         if (isset($_GET['serialNumber']) && $_GET['serialNumber'] !== '') {
@@ -178,6 +200,9 @@ final class ProductItemController
             $filters[] = '(' . $hasWarranty . ' OR ' . $issued . ') AND NOT ' . $current;
         } elseif ($availability === 'eligible_for_warranty') {
             $filters[] = 'NOT ' . $current;
+            if (inventoryEnabled($this->pdo)) {
+                $filters[] = "(pi.stock_status IS NULL OR pi.stock_status IN ('" . implode("', '", INVENTORY_WARRANTY_STATUSES) . "'))";
+            }
         }
         $where = $filters === [] ? '' : ' WHERE ' . implode(' AND ', $filters);
         $from = ' FROM product_items pi JOIN products p ON p.id = pi.product_id';
@@ -197,7 +222,8 @@ final class ProductItemController
                 (SELECT COUNT(*) FROM warranties aw WHERE aw.product_item_id = pi.id) AS warranty_count,
                 (SELECT cw.id FROM warranties cw WHERE cw.product_item_id = pi.id AND ' . warrantyActiveSql('cw') . '
                  ORDER BY cw.id DESC LIMIT 1) AS current_warranty_id,
-                EXISTS (SELECT 1 FROM replacements ar WHERE ar.replacement_product_item_id = pi.id) AS issued_as_replacement';
+                EXISTS (SELECT 1 FROM replacements ar WHERE ar.replacement_product_item_id = pi.id) AS issued_as_replacement'
+            . (inventoryEnabled($this->pdo) ? ', pi.stock_status, pi.secondary_imei, pi.color, pi.variant_id' : '');
     }
 
     private function present(array $row): array
@@ -207,6 +233,9 @@ final class ProductItemController
         $current = $row['current_warranty_id'] === null ? null : (int) $row['current_warranty_id'];
         $availability = $current !== null ? 'under_warranty'
             : (($hasWarranty || $issued) ? 'previously_registered' : 'in_stock');
+        $stockStatus = $row['stock_status'] ?? null;
+        $warrantyEligible = $current === null && ($stockStatus === null || in_array($stockStatus, INVENTORY_WARRANTY_STATUSES, true));
+        $replacementEligible = !$hasWarranty && !$issued && ($stockStatus === null || $stockStatus === 'in_stock');
         return [
             'id' => (int) $row['id'],
             'productId' => (int) $row['product_id'],
@@ -221,9 +250,14 @@ final class ProductItemController
             'currentWarrantyId' => $current,
             'issuedAsReplacement' => $issued,
             'eligibility' => [
-                'warrantyRegistration' => $current === null,
-                'replacement' => !$hasWarranty && !$issued,
+                'warrantyRegistration' => $warrantyEligible,
+                'replacement' => $replacementEligible,
             ],
+            // Phase 6B inventory (null for units registered before inventory tracking).
+            'stockStatus' => $stockStatus,
+            'secondaryImei' => $row['secondary_imei'] ?? null,
+            'color' => $row['color'] ?? null,
+            'variantId' => isset($row['variant_id']) ? (int) $row['variant_id'] : null,
         ];
     }
 

@@ -143,3 +143,38 @@ measurement windows must be agreed before acceptance.
   NFR-04–NFR-07 define observable pass criteria. All targets require
   agreement before testing.
 - **Evidence:** No requirement is represented as client-approved or tested.
+
+## 8. Approved scope change: store foundation (Lab 06 Phase 6B, 24 December 2026)
+
+The product owner approved extending the system toward a store for
+Dammaanad Electronics (online and in-store sales, USD, new, used and
+refurbished devices, English and Somali, light and dark). Warranty
+management remains the core purpose. The work is split into phases; Phase 6B
+delivers only the database, inventory and product-management foundation.
+This changes section 2 for the items below; the rest of "Future Commercial
+Possibilities" still needs separate approval.
+
+| ID | Priority | Requirement | Status in Phase 6B |
+|---|---|---|---|
+| FR-17 | Must | Managers and administrators shall maintain a store catalog: brands, six categories, products with display name, unique SKU and web address, English and Somali descriptions, structured specifications, release year, standard warranty and coverage summary, featured flag and publication. Products are archived, never deleted. | Implemented |
+| FR-18 | Must | Each product shall have variants (condition new, used or refurbished; RAM; storage; processor option) with a unique SKU, original and optional sale price in USD (exact decimals), the computed discount and a low-stock level. | Implemented; prices marked as demonstration prices |
+| FR-19 | Must | Staff and managers shall receive serialized units (serial number, IMEI, optional second IMEI, colour, condition through the variant, acquisition details) with no duplicate identifier, including between first and second IMEIs. | Implemented |
+| FR-20 | Must | Each unit shall have one of eight stock statuses (in stock, reserved, sold, returned, under repair, replaced, damaged, unavailable) with safe transitions, a reason for manual changes and a full history. Stock shall be counted from the units, not stored as a number. | Implemented; reserved, sold, returned set only by workflows |
+| FR-21 | Should | Products shall have a gallery of up to 12 photos (JPEG, PNG or WebP, checked by content, re-encoded, thumbnails, main photo, order, descriptions in both languages). | Implemented; needs GD on the server |
+| FR-22 | Must | Warranty registration and replacement finalization shall keep tracked stock correct (a registered unit becomes sold; an issued replacement becomes replaced) without changing the warranty, claim, repair and replacement rules. | Implemented |
+| FR-23 | Should | A repeatable seed shall load the 47 approved store models (more phones than laptops) without inventing manufacturer specifications or prices, plus a small fictional fixture set. | Implemented (names and SKUs only); verified specifications are Phase 6C |
+| FR-24 | Must | Stock shall be shown as in stock, low stock, out of stock and, separately, "some variants unavailable" when units are available but some active variants have none; low stock uses each variant's own low-stock level. | Implemented (final corrections) |
+| FR-25 | Should | A manager shall be able to link a unit registered before stock tracking to a variant, after an explicit confirmation and with a reason. A unit with warranty or replacement history is never made available stock, and no warranty, owner, claim, repair or replacement changes. Each link is recorded in the unit history and the audit log. | Implemented (final corrections) |
+
+Not in Phase 6B (later phases, already approved as direction): public
+storefront and landing page, cart, checkout, orders, 24-hour reservations,
+pickup and neighbourhood delivery fees, demonstration payment, printable
+receipts, 7-day returns, staff discount enforcement at sale time (the 5%
+limit is stored and tested as a rule), sales reports and revenue after
+confirmed payment and handover, account linking for buyers. No payment
+gateway or financial credential is in scope.
+
+Constraints recorded for this scope: PHP 8.4 and MariaDB shared hosting (LXI)
+with a 5 GB storage limit, no background services or frameworks; photos are
+stored as compressed WebP (about 1200 px and 400 px thumbnails); no
+hotlinked or downloaded third-party images.

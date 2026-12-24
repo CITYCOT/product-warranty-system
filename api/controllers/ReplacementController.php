@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../helpers/response.php';
 require_once __DIR__ . '/../helpers/validation.php';
 require_once __DIR__ . '/../helpers/business_rules.php';
+require_once __DIR__ . '/../helpers/inventory.php';
 require_once __DIR__ . '/../helpers/security.php';
 require_once __DIR__ . '/../middleware/roles.php';
 require_once __DIR__ . '/RepairController.php';
@@ -180,11 +181,17 @@ final class ReplacementController
             // Finalization resolves the claim, so no repair of it may still be open.
             assertNoOpenRepairBeforeFinalization($this->pdo, (int) $claim['id']);
 
-            $itemQuery = $this->pdo->prepare('SELECT id, product_id FROM product_items WHERE id = :id FOR UPDATE');
+            $tracked = inventoryEnabled($this->pdo);
+            $itemQuery = $this->pdo->prepare('SELECT id, product_id' . ($tracked ? ', stock_status' : '') . ' FROM product_items WHERE id = :id FOR UPDATE');
             $itemQuery->execute(['id' => $itemId]);
             $item = $itemQuery->fetch();
             if (!$item) {
                 apiError(404, 'NOT_FOUND', 'The replacement product item was not found.');
+            }
+            // Phase 6B: a tracked inventory unit must be in stock to be issued.
+            $stockStatus = $tracked ? ($item['stock_status'] ?? null) : null;
+            if ($stockStatus !== null && $stockStatus !== 'in_stock') {
+                apiError(409, 'REPLACEMENT_ITEM_UNAVAILABLE', 'The selected unit is not in stock (inventory status: ' . $stockStatus . ').');
             }
             if ((int) $item['id'] === (int) $replacement['original_item_id']) {
                 validateFields([['field' => 'replacementProductItemId', 'code' => 'INVALID_VALUE', 'message' => 'Replacement item must differ from the original item.']]);
@@ -226,6 +233,9 @@ final class ReplacementController
                 'original_id' => $originalWarrantyId,
             ]);
             $newWarrantyId = (int) $this->pdo->lastInsertId();
+            if ($stockStatus === 'in_stock') {
+                changeInventoryStatus($this->pdo, $itemId, 'in_stock', 'replaced', 'replacement_issued', null, $actorId, ['warrantyId' => $newWarrantyId]);
+            }
 
             $markOriginal = $this->pdo->prepare(
                 'UPDATE warranties SET transferred_at = UTC_TIMESTAMP()

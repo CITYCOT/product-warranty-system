@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../helpers/response.php';
 require_once __DIR__ . '/../helpers/validation.php';
+require_once __DIR__ . '/../helpers/schema.php';
 require_once __DIR__ . '/../middleware/roles.php';
 
 final class ProductController
@@ -99,10 +100,21 @@ final class ProductController
         }
 
         runTransaction($this->pdo, function () use ($productId, $data, $actor): void {
-            $exists = $this->pdo->prepare('SELECT id FROM products WHERE id = :id FOR UPDATE');
+            $linked = catalogEnabled($this->pdo);
+            $exists = $this->pdo->prepare('SELECT id, brand, category' . ($linked ? ', brand_id, category_id' : '') . ' FROM products WHERE id = :id FOR UPDATE');
             $exists->execute(['id' => $productId]);
-            if (!$exists->fetchColumn()) {
+            $current = $exists->fetch();
+            if (!$current) {
                 apiError(404, 'NOT_FOUND', 'The requested product was not found.');
+            }
+            // Phase 6B: the brand and category of a catalog product follow its
+            // linked brand and category, which are changed in catalog management.
+            foreach (['brand' => 'brand_id', 'category' => 'category_id'] as $text => $link) {
+                if ($linked && ($current[$link] ?? null) !== null && array_key_exists($text, $data) && $data[$text] !== $current[$text]) {
+                    apiError(409, 'CATALOG_MANAGED', 'This product is managed in the store catalog. Change its brand and category there.', [
+                        ['field' => $text, 'code' => 'CATALOG_MANAGED', 'message' => 'Edit this field in catalog management.'],
+                    ]);
+                }
             }
             $assignments = [];
             foreach (array_keys($data) as $column) {

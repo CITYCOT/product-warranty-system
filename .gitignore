@@ -65,3 +65,6 @@ coverage/
 # Local archives and database backups (keep backups outside the project; migrations stay tracked)
 /Dammaanad-Phase3.zip.zip
 *_backup.sql
+
+# Phase 6B: product images uploaded through the catalog (web/uploads/.htaccess stays tracked)
+/web/uploads/products/

@@ -88,10 +88,34 @@ async function csrfToken() {
     const me = await apiCall("GET", "/me");
     return me.json?.data?.csrfToken ?? "";
 }
+/**
+ * Phase 6B (Firefox flake): waits until the app in the test frame has no API
+ * request in flight. A request that left the frame before a session switch
+ * and is answered after it carries the old session cookie; the server's reply
+ * for that stale session (an expiring Set-Cookie) would then remove the new
+ * session's cookie. `requireStarted` also waits for the page's first request
+ * (the app publishes the count once api.js has run). Bounded; never throws.
+ */
+async function frameIdle({ requireStarted = false, timeout = 10000 } = {}) {
+    if (!frame) return true;
+    let idlePolls = 0;
+    const ok = await waitFor(() => {
+        let pending;
+        try { pending = frame.contentDocument?.documentElement?.dataset.pendingRequests; } catch { return true; }
+        const idle = pending === "0" || (!requireStarted && pending === undefined);
+        idlePolls = idle ? idlePolls + 1 : 0;
+        return idlePolls >= 2;
+    }, timeout, 50);
+    return Boolean(ok);
+}
 async function apiSignIn(account, password = account.password) {
+    await frameIdle();
     await apiSignOut();
     const result = await apiCall("POST", "/auth/session", { email: account.email, password });
-    return result.status === 200;
+    if (result.status !== 200) return false;
+    // The session must really be this account's (no stale reply replaced it).
+    const me = await apiCall("GET", "/me");
+    return me.status === 200 && me.json?.data?.email === account.email;
 }
 async function apiSignOut() {
     const token = await csrfToken();
@@ -318,7 +342,11 @@ async function formSignIn(account, password = account.password) {
     setValue($("#email"), account.email);
     setValue($("#password"), password);
     click($("#loginSubmit"));
-    return waitForNavigation((href) => !href.includes("page=login"), 15000);
+    const arrived = await waitForNavigation((href) => !href.includes("page=login"), 15000);
+    // Phase 6B: return only when the signed-in page has finished its requests,
+    // so a following apiSignIn cannot race a request still in flight.
+    if (arrived) await frameIdle({ requireStarted: true, timeout: 20000 });
+    return arrived;
 }
 const tokenFromPanel = (panel) => (panel?.querySelector(".verification-code-value")?.textContent ?? "").replace(/\s+/g, "");
 async function verifyToken(token) {
@@ -350,16 +378,16 @@ function effectiveBackground(element) {
 }
 
 const navExpectations = {
-    admin: ["customers", "products", "warranty-lookup", "claims", "repairs", "replacements", "reports", "qr-verification", "users-and-roles", "settings", "profile"],
-    manager: ["customers", "products", "warranty-registration", "warranty-lookup", "qr-verification", "claims", "repairs", "replacements", "reports", "settings", "profile"],
-    staff: ["customers", "products", "warranty-registration", "warranty-lookup", "qr-verification", "claims", "repairs", "replacements", "settings", "profile"],
+    admin: ["customers", "products", "warranty-lookup", "claims", "repairs", "replacements", "catalog", "inventory", "reports", "qr-verification", "users-and-roles", "settings", "profile"],
+    manager: ["customers", "products", "warranty-registration", "warranty-lookup", "qr-verification", "claims", "repairs", "replacements", "catalog", "inventory", "reports", "settings", "profile"],
+    staff: ["customers", "products", "warranty-registration", "warranty-lookup", "qr-verification", "claims", "repairs", "replacements", "catalog", "inventory", "settings", "profile"],
     customer: ["my-warranties", "submit-claim", "claim-tracking", "repairs", "replacements", "qr-verification", "settings", "profile"]
 };
 const forbiddenModules = {
     admin: ["warranty-registration", "my-warranties", "submit-claim"],
     manager: ["users-and-roles", "my-warranties"],
     staff: ["reports", "users-and-roles", "my-warranties"],
-    customer: ["customers", "products", "claims", "reports", "users-and-roles", "warranty-registration", "warranty-lookup"]
+    customer: ["customers", "products", "claims", "reports", "users-and-roles", "warranty-registration", "warranty-lookup", "catalog", "inventory"]
 };
 
 /* -------------------------------------------------------------- fixtures */
@@ -1128,7 +1156,7 @@ const groups = {
         const originalCustomerPassword = accounts.customer.password;
         await formSignIn(accounts.customer);
         // Give the customer a warranty through staff so the screens have data.
-        await apiSignIn(accounts.staff);
+        check("staff fixture session replaces the customer's form session", await apiSignIn(accounts.staff));
         const products = await apiAs("GET", "/products?q=PH-E2E");
         let productId = products.json?.data?.[0]?.id;
         if (!productId) {
@@ -2218,6 +2246,296 @@ const groups = {
         click($('#productItemCreateForm button[type="submit"]'));
         check("valid IMEI registers the unit", Boolean(await waitForText("registered and in stock")));
         noErrors("IMEI form");
+    },
+
+    /* Phase 6B: store catalog and inventory screens. The catalog plan and the
+       fictional "Sample ..." fixtures are loaded by tests/e2e_replay.php. */
+    async phase6b() {
+        const productName = `Sample Mobile E2E ${RUN_NAME}`;
+        const productSku = `PH-6B-${RUN.toUpperCase()}`;
+        const variantSku = `${productSku}-N-8-256`;
+        const unitImei = luhnImei(`356${RUN_DIGITS.slice(1)}`);
+        const noOverflow = () => doc().documentElement.scrollWidth <= win().innerWidth + 1;
+
+        // Manager: catalog list, filters, demonstration-price notice.
+        check("manager signs in", Boolean(await formSignIn(accounts.manager)));
+        await openModule("catalog");
+        await waitFor(() => $$("#catalogResults tbody tr").length > 0, 20000);
+        check("catalog list shows the fixture products", /Nova Phone/.test(text("#catalogResults")) && /Book 14/.test(text("#catalogResults")), text("#catalogResults").slice(0, 160));
+        const listed = Number(/· (\d+) records/.exec(text("#catalogResults .pagination-bar"))?.[1] ?? 0);
+        check("catalog list pages through the planned models and fixtures (20 per page)", $$("#catalogResults tbody tr").length === 20 && listed >= 51, text("#catalogResults .pagination-bar"));
+        check("demonstration prices are announced", /demonstration prices/i.test(text(".catalog-notice")));
+        check("rows show status and stock badges", Boolean($("#catalogResults .catalog-status")) && Boolean($("#catalogResults .stock-band")));
+        setValue($("#catalogFilter-status"), "published");
+        click($('#catalogFilterForm button[type="submit"]'));
+        await moduleReady();
+        await waitFor(() => $$("#catalogResults tbody tr").length === 3, 10000);
+        const publishedRows = $$("#catalogResults tbody tr");
+        check("published filter: the three published fixtures", publishedRows.length === 3 && publishedRows.every((row) => /Published/.test(row.textContent)), String(publishedRows.length));
+        check("Nova Phone shows its lowest selling price and stock", /from \$219\.00/.test(publishedRows.find((row) => /Nova Phone/.test(row.textContent))?.textContent ?? ""));
+        setValue($("#catalogFilter-stock"), "low");
+        click($('#catalogFilterForm button[type="submit"]'));
+        await moduleReady();
+        await sleep(200);
+        check("low-stock filter lists products with a variant at or below its low-stock level", $$("#catalogResults tbody tr").length >= 1 && $$("#catalogResults tbody tr").every((row) => /Low stock/.test(row.textContent)), text("#catalogResults").slice(0, 120));
+        // Phase 6B final corrections: mixed availability is a separate indicator.
+        setValue($("#catalogFilter-stock"), "partial");
+        click($('#catalogFilterForm button[type="submit"]'));
+        await moduleReady();
+        await sleep(200);
+        const partialRows = $$("#catalogResults tbody tr");
+        const novaRow = partialRows.find((row) => /Nova Phone/.test(row.textContent));
+        const bandText = (row) => (row ? [...row.querySelectorAll(".stock-band")].map((badge) => badge.textContent).join(" | ") : "no row");
+        check("'some variants unavailable' filter lists Nova Phone (one variant sold out)", Boolean(novaRow) && partialRows.every((row) => /Some variants unavailable/.test(row.textContent)), text("#catalogResults").slice(0, 160));
+        check("Nova Phone: low-stock band with the available count and the separate indicator", bandText(novaRow) === "Low stock · 5 | Some variants unavailable", bandText(novaRow));
+        setValue($("#catalogFilter-stock"), "available");
+        click($('#catalogFilterForm button[type="submit"]'));
+        await moduleReady();
+        await sleep(200);
+        const liteRow = $$("#catalogResults tbody tr").find((row) => /Lite Phone/.test(row.textContent));
+        check("a product whose only variant is above its level shows just 'In stock' with the count", bandText(liteRow) === "In stock · 3", bandText(liteRow));
+        noErrors("catalog list");
+        noRawData("catalog list");
+
+        // Manager: create a draft product through the form.
+        click($("#catalogCreate > summary"));
+        const brandSelect = $("#catalogCreate-brandId");
+        const sampleBrand = Array.from(brandSelect.options).find((option) => option.textContent === "Sample Mobile");
+        setValue(brandSelect, sampleBrand?.value ?? "");
+        setValue($("#catalogCreate-categoryId"), Array.from($("#catalogCreate-categoryId").options).find((option) => option.textContent === "Smartphones")?.value ?? "");
+        setValue($("#catalogCreate-model"), `E2E ${RUN_NAME}`);
+        setValue($("#catalogCreate-sku"), productSku);
+        setValue($("#catalogCreate-descriptionEn"), "Fictional phone created by the browser tests.");
+        click($('#catalogCreateForm button[type="submit"]'));
+        const created = await waitForNavigation((href) => /module=catalog&id=\d+/.test(href), 15000);
+        await moduleReady();
+        check("creating a product opens its editor", Boolean(created) && text(".catalog-header-card h2") === productName, text(".catalog-header-card h2"));
+        check("new product is a draft without stock", /Draft/.test(text(".catalog-header-card .badge-stack")) && /No active variant/.test(text(".catalog-header-card .badge-stack")));
+        const productId = new URL(win().location.href).searchParams.get("id");
+
+        // Variant with a sale price: the editor previews the discount.
+        click($("#addVariantButton"));
+        await waitFor(() => $("#variantForm"), 5000);
+        setValue($("#variantForm-sku"), variantSku);
+        setValue($("#variantForm-ramGb"), "8");
+        setValue($("#variantForm-storageGb"), "256");
+        setValue($("#variantForm-listPrice"), "499.99");
+        setValue($("#variantForm-salePrice"), "449.99");
+        check("variant form previews the discount", /\$50\.00 \(10%\)/.test(text(".variant-discount-preview")), text(".variant-discount-preview"));
+        click($('#variantForm button[type="submit"]'));
+        await waitForToast("Variant added");
+        await moduleReady();
+        check("variant row shows the sale price, original price and discount", /\$449\.99 \(was \$499\.99, 10% off\)/.test(text("#catalogVariants")), text("#catalogVariants").slice(0, 200));
+        check("variant row shows the label", /8 GB RAM · 256 GB · New/.test(text("#catalogVariants")));
+        // A sale price above the price is refused with a translated message on the field.
+        click(buttonByText("Edit", $("#catalogVariants tbody")));
+        await waitFor(() => $("#variantForm"), 5000);
+        setValue($("#variantForm-salePrice"), "600");
+        click($('#variantForm button[type="submit"]'));
+        await waitFor(() => $("#variantForm .inline-error"), 10000);
+        check("sale price above the price is explained, not shown as a code", /lower than the original price/.test(text("#variantForm .inline-error")) && !/SALE_PRICE_NOT_LOWER|VALIDATION_FAILED/.test(text("#variantForm")), text("#variantForm .inline-error"));
+        check("the sale price field is marked invalid", $("#variantForm-salePrice")?.getAttribute("aria-invalid") === "true");
+        click(buttonByText("Cancel", $("#variantForm")));
+
+        // Photo upload: a synthetic picture drawn in the page, never a downloaded image.
+        const canvas = doc().createElement("canvas");
+        canvas.width = 640;
+        canvas.height = 480;
+        const context = canvas.getContext("2d");
+        context.fillStyle = "#0b1f3a";
+        context.fillRect(0, 0, 640, 480);
+        context.fillStyle = "#10b981";
+        context.fillRect(220, 60, 200, 360);
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+        const file = new (win().File)([blob], "synthetic-test.png", { type: "image/png" });
+        const transfer = new (win().DataTransfer)();
+        transfer.items.add(file);
+        $("#imageUpload-image").files = transfer.files;
+        setValue($("#imageUpload-altEn"), "Synthetic test picture in navy and teal");
+        setValue($("#imageUpload-altSo"), "Sawir tijaabo ah oo buluug iyo cagaar ah");
+        click($('#imageUploadForm button[type="submit"]'));
+        await waitForToast("Photo added", 20000);
+        await moduleReady();
+        // Thumbnails load lazily: bring the gallery into view as a person would.
+        $("#catalogGallery")?.scrollIntoView({ block: "center" });
+        const galleryImage = await waitFor(() => $(".gallery-item img")?.complete && $(".gallery-item img").naturalWidth > 0 && $(".gallery-item img"), 15000);
+        check("uploaded photo appears in the gallery as the main photo", Boolean(galleryImage) && galleryImage.naturalWidth === 400 && /Main photo/.test(text(".gallery-item")), `${galleryImage?.naturalWidth}`);
+        check("the photo has its description as alternative text", galleryImage?.alt === "Synthetic test picture in navy and teal");
+        check("the product header uses the photo instead of the illustration", /\/uploads\/products\/[a-f0-9]{32}-thumb\.(webp|jpg)$/.test($(".catalog-header-card img")?.src ?? ""), $(".catalog-header-card img")?.src);
+        // Wrong file type is refused before upload.
+        const textFile = new (win().File)(["not an image"], "notes.txt", { type: "text/plain" });
+        const transfer2 = new (win().DataTransfer)();
+        transfer2.items.add(textFile);
+        $("#imageUpload-image").files = transfer2.files;
+        setValue($("#imageUpload-altEn"), "Not a picture");
+        click($('#imageUploadForm button[type="submit"]'));
+        await sleep(200);
+        check("a non-image file is refused in the form", /JPEG, PNG or WebP/.test(text("#imageUpload-image-error")));
+
+        // Publish.
+        await clickButton("Publish");
+        await waitForToast("Product updated");
+        await moduleReady();
+        check("product publishes once complete", /Published/.test(text(".catalog-header-card .badge-stack")));
+        noErrors("catalog editor");
+        noRawData("catalog editor");
+
+        // Staff: catalog is read-only; inventory receives units.
+        check("staff signs in", Boolean(await formSignIn(accounts.staff)));
+        await openModule("catalog", `&id=${productId}`);
+        check("staff see the catalog read-only", !$("#catalogDetailsForm") && !$("#addVariantButton") && !$("#imageUploadForm") && !buttonByText("Publish") && Boolean($(".detail-grid")));
+        check("staff are offered Receive stock", Boolean(buttonByText("Receive stock")));
+        await openModule("inventory", `&product=${productId}`);
+        await waitFor(() => $("#receiveUnit")?.open && $("#receiveUnit-variantId")?.value, 15000);
+        check("receive form opens with the product and its only variant chosen", $("#receiveUnit-productId").value === productId && Boolean($("#receiveUnit-variantId").value));
+        check("staff do not see the acquisition cost field", !$("#receiveUnit-acquisitionCost"));
+        setValue($("#receiveUnit-imei"), unitImei);
+        setValue($("#receiveUnit-color"), "Graphite");
+        click($('#receiveUnitForm button[type="submit"]'));
+        const unitOpened = await waitForNavigation((href) => /module=inventory&id=\d+/.test(href), 15000);
+        await moduleReady();
+        check("receiving a unit opens its record, in stock", Boolean(unitOpened) && /In stock/.test(text("#moduleView .record-header")), text("#moduleView .record-header"));
+        check("the unit history records the receipt", /Received into stock/.test(text("#unitHistory")) && /Farah Staff/.test(text("#unitHistory")));
+        const unitId = new URL(win().location.href).searchParams.get("id");
+        setValue($("#unitStatus-status"), "damaged");
+        setValue($("#unitStatus-reason"), "Screen cracked during unpacking.");
+        click($('#unitStatusForm button[type="submit"]'));
+        await waitForToast("Status changed");
+        await moduleReady();
+        check("staff change the status with a reason", /Damaged/.test(text("#moduleView .record-header")) && /Screen cracked during unpacking/.test(text("#unitHistory")));
+        check("only allowed next statuses are offered", Array.from($("#unitStatus-status")?.options ?? []).map((option) => option.value).filter(Boolean).join(",") === "under_repair,unavailable");
+        noErrors("inventory unit");
+        noRawData("inventory unit");
+        // The same IMEI cannot be received twice.
+        await openModule("inventory", `&product=${productId}`);
+        await waitFor(() => $("#receiveUnit-variantId")?.value, 15000);
+        setValue($("#receiveUnit-imei"), unitImei);
+        click($('#receiveUnitForm button[type="submit"]'));
+        await waitFor(() => $("#receiveUnitForm .inline-error"), 10000);
+        check("a duplicate IMEI is explained", /already registered/.test(text("#receiveUnitForm .inline-error")), text("#receiveUnitForm .inline-error"));
+        await waitFor(() => $$("#inventoryResults tbody tr").length > 0, 10000);
+        check("inventory summary and lists render", $$(".inventory-metrics .metric-card").length === 4 && Boolean($("#inventoryLowStock")) && $$("#inventoryResults tbody tr").length >= 1);
+        noErrors("inventory list");
+        noRawData("inventory list");
+
+        // Administrator: catalog editable, inventory read-only with costs visible.
+        check("administrator signs in", Boolean(await formSignIn(accounts.admin)));
+        await openModule("inventory");
+        check("administrators cannot receive units", !$("#receiveUnit"));
+        await openModule("inventory", `&id=${unitId}`);
+        check("administrators cannot change unit status", !$("#unitStatusForm") && !$("#unitDetails"));
+        check("administrators see the acquisition cost row", /Acquisition cost/.test(text(".detail-grid")));
+        await openModule("catalog", `&id=${productId}`);
+        check("administrators manage the catalog", Boolean($("#catalogDetailsForm")) && Boolean(buttonByText("Unpublish")));
+        noErrors("administrator catalog");
+
+        // Phase 6B final corrections: older (untracked) units. Staff register
+        // three through the older product-item API (one sold with a warranty);
+        // the manager links two of them; administrators only read.
+        check("staff session for older units", await apiSignIn(accounts.staff));
+        const legacyStamp = Date.now().toString(36).toUpperCase();
+        const legacyIds = {};
+        for (const tag of ["PLAIN", "SOLD", "KEEP"]) {
+            const created = await apiAs("POST", `/products/${productId}/items`, { serialNumber: `SN-E2E-${tag}-${legacyStamp}` });
+            legacyIds[tag] = created.json?.data?.id;
+        }
+        const legacyToday = new Date().toISOString().slice(0, 10);
+        const legacySale = await apiAs("POST", "/warranties", { customerId: accounts.customer.customerId, productItemId: legacyIds.SOLD, purchaseDate: legacyToday, coverageStart: legacyToday, coverageDurationDays: 365 });
+        check("setup: three older units, one sold with a warranty", Object.values(legacyIds).every(Boolean) && legacySale.status === 201, `${JSON.stringify(legacyIds)} ${legacySale.status}`);
+        check("manager session for older units", await apiSignIn(accounts.manager));
+        await openModule("inventory");
+        await waitFor(() => $$("#legacyResults tbody tr").length > 0, 15000);
+        // Other groups also leave older units, so search for this group's units (by its stamp).
+        setValue($("#legacyFilter-q"), legacyStamp);
+        $("#legacyFilterForm").requestSubmit();
+        await waitFor(() => $$("#legacyResults tbody tr").length > 0 && $$("#legacyResults tbody tr").every((row) => row.textContent.includes(legacyStamp)), 15000);
+        check("the older-unit search finds exactly this group's three units", $$("#legacyResults tbody tr").length === 3, text("#legacyResults").slice(0, 200));
+        const soldLegacyRow = $$("#legacyResults tbody tr").find((row) => row.textContent.includes(`SN-E2E-SOLD-${legacyStamp}`));
+        check("managers see the older units; the sold one is proposed as sold, from its warranty history",
+            Boolean(soldLegacyRow) && /Sold/.test(soldLegacyRow?.textContent ?? "") && /Warranty history: 1 \(1 active\)/.test(soldLegacyRow?.textContent ?? ""), soldLegacyRow?.textContent ?? "no row");
+        await openModule("inventory", `&legacy=${legacyIds.SOLD}`);
+        check("a unit with warranty history has no status choice", Boolean($("#legacyLinkForm")) && !$("#legacyLink-status") && /Sold/.test(text(".legacy-fixed-status")), text("#legacyLinkCard").slice(0, 160));
+        check("the product's only variant is chosen", Boolean($("#legacyLink-variantId")?.value));
+        setValue($("#legacyLink-reason"), "Older sale, linked for the records.");
+        click($('#legacyLinkForm button[type="submit"]'));
+        await waitFor(() => $("#legacyLinkForm .inline-error"), 10000);
+        check("linking needs explicit confirmation", /checked the device and its history/.test(text("#legacyLinkForm .inline-error")), text("#legacyLinkForm .inline-error"));
+        click($("#legacyLink-confirm"));
+        click($('#legacyLinkForm button[type="submit"]'));
+        const soldLinked = await waitForNavigation((href) => /module=inventory&id=\d+/.test(href), 15000);
+        await moduleReady();
+        check("the sold unit is linked as sold and the history says why", Boolean(soldLinked) && /Sold/.test(text("#moduleView .record-header"))
+            && /Linked to a variant \(older unit\)/.test(text("#unitHistory")) && /warranty history/.test(text("#unitHistory")), text("#unitHistory").slice(0, 200));
+        check("a sold unit offers no manual status change", !$("#unitStatusForm"));
+        await openModule("inventory", `&legacy=${legacyIds.PLAIN}`);
+        check("a unit without history offers only the everyday statuses",
+            Array.from($("#legacyLink-status")?.options ?? []).map((option) => option.value).filter(Boolean).join(",") === "in_stock,unavailable,damaged,under_repair");
+        setValue($("#legacyLink-status"), "in_stock");
+        setValue($("#legacyLink-reason"), "Sealed box found in the store room.");
+        click($("#legacyLink-confirm"));
+        click($('#legacyLinkForm button[type="submit"]'));
+        const plainLinked = await waitForNavigation((href) => /module=inventory&id=\d+/.test(href), 15000);
+        await moduleReady();
+        check("the manager links a unit without history as in stock", Boolean(plainLinked) && /In stock/.test(text("#moduleView .record-header")) && /manager chose the starting status/.test(text("#unitHistory")));
+        noErrors("older unit link");
+        noRawData("older unit link");
+        check("administrator session for older units", await apiSignIn(accounts.admin));
+        await openModule("inventory", `&legacy=${legacyIds.KEEP}`);
+        check("administrators see an older unit but cannot link it", Boolean($("#legacyUnitCard")) && !$("#legacyLinkForm") && /Only a manager/.test(text("#legacyLinkCard")));
+
+        // Customer: no catalog management or inventory through the API.
+        check("customer session", await apiSignIn(accounts.customer));
+        check("customer is refused the catalog and inventory APIs", (await apiAs("GET", "/catalog-admin/products")).status === 403 && (await apiAs("GET", "/inventory/units")).status === 403);
+
+        // Layout: five screens, six widths, English light and Somali dark.
+        check("manager session for layout checks", await apiSignIn(accounts.manager));
+        const screens = [["catalog list", "catalog", ""], ["catalog editor", "catalog", `&id=${productId}`], ["inventory", "inventory", ""], ["unit", "inventory", `&id=${unitId}`], ["older unit", "inventory", `&legacy=${legacyIds.KEEP}`]];
+        for (const [language, theme] of [["en", "light"], ["so", "dark"]]) {
+            localStorage.setItem("dammaanad-language", language);
+            localStorage.setItem("dammaanad-theme", theme);
+            for (const width of [360, 390, 412, 768, 1366, 1920]) {
+                for (const [name, module, extra] of screens) {
+                    await openModule(module, extra, width);
+                    const label = `${name} ${width}px ${language} ${theme}`;
+                    check(`${label}: no horizontal overflow`, noOverflow(), `${doc().documentElement.scrollWidth} > ${win().innerWidth}`);
+                    // Phase 6B final corrections: long (Somali) labels and identifiers stay readable.
+                    const cutOff = $$("#moduleView .button, #moduleView .status-badge, #moduleView .metric-label, #moduleView .module-card-title, #moduleView th, #moduleView .form-field label, #moduleView summary")
+                        .filter((element) => element.offsetParent !== null && element.scrollWidth > element.clientWidth + 2 && win().getComputedStyle(element).overflow !== "visible" && win().getComputedStyle(element).textOverflow !== "ellipsis");
+                    check(`${label}: no label, button or badge is cut off`, cutOff.length === 0, cutOff.slice(0, 3).map((element) => element.textContent.trim().slice(0, 30)).join(" | "));
+                    // ...nor sticks out past its card, where the card would clip it (a table that
+                    // scrolls sideways is exempt: its content can be scrolled into view).
+                    const escaping = $$("#moduleView .button, #moduleView .status-badge, #moduleView .identifier")
+                        .filter((element) => {
+                            if (element.offsetParent === null) return false;
+                            const region = element.closest(".table-region");
+                            if (region && region.scrollWidth > region.clientWidth + 1) return false;
+                            const card = element.closest(".surface-card");
+                            const limit = card ? card.getBoundingClientRect().right : win().innerWidth;
+                            return element.getBoundingClientRect().right > limit + 0.5;
+                        });
+                    check(`${label}: no button, badge or identifier extends past its card`, escaping.length === 0, escaping.slice(0, 3).map((element) => element.textContent.trim().slice(0, 30)).join(" | "));
+                    const identifiers = $$("#moduleView .identifier").filter((element) => element.offsetParent !== null);
+                    const hiddenIdentifiers = identifiers.filter((element) => {
+                        const box = element.getBoundingClientRect();
+                        const region = element.closest(".table-region");
+                        const scrolls = region && region.scrollWidth > region.clientWidth + 1;
+                        const clipped = element.scrollWidth > element.clientWidth + 1 && win().getComputedStyle(element).overflow !== "visible";
+                        return clipped || (!scrolls && (box.right > win().innerWidth + 0.5 || box.left < -0.5));
+                    });
+                    check(`${label}: identifiers are fully visible`, hiddenIdentifiers.length === 0, hiddenIdentifiers.slice(0, 2).map((element) => element.textContent).join(" | "));
+                    if (name === "unit") check(`${label}: the full 15-digit IMEI is shown`, identifiers.some((element) => /^\d{15}$/.test(element.textContent.replace(/\s/g, ""))));
+                    if (width === 360 || width === 1920) {
+                        check(`${label}: language and theme applied`, doc().documentElement.lang === language && (doc().documentElement.dataset.theme ?? "light") === theme);
+                        if (language === "so") check(`${label}: Somali screen title`, /Alaabta dukaanka|Kaydka bakhaarka/.test(text("#moduleView h1")), text("#moduleView h1"));
+                        noErrors(label);
+                        noRawData(label);
+                    }
+                }
+            }
+        }
+        localStorage.removeItem("dammaanad-language");
+        localStorage.removeItem("dammaanad-theme");
+        await apiSignOut();
     }
 };
 

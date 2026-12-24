@@ -386,6 +386,10 @@ statement):
 | 4 | `004_replacement_coverage_audit_details.sql` | `replacements.approved_on`, `approval_expires_on`, `approval_remaining_days`; `audit_logs.details` | Finalization returns 503 `MIGRATION_REQUIRED` (it never falls back to the old calculation); approvals record no snapshot |
 | 5 | `005_password_recovery.sql` | `password_reset_tokens` | Recovery endpoints return 503; sign-in unaffected |
 | 6 | `006_notifications.sql` | `users.preferred_language`, `notifications`, `notification_preferences`, `email_outbox`, `warranty_reminders` | Notification endpoints return 503 and the bell stays hidden; workflows unaffected |
+| 7 | `007_catalog_foundation.sql` | `catalog_categories`, `brands`, catalog columns on `products` | Catalog and inventory endpoints return 503; everything else works |
+| 8 | `008_product_variants_images.sql` | `product_variants`, `product_images` | Same as 7 |
+| 9 | `009_inventory_units.sql` | Inventory columns on `product_items`, `inventory_events` | Same as 7; warranty and replacement work as before (units untracked) |
+| 10 | `010_imei_registry.sql` (optional) | `product_item_imeis` and three triggers on `product_items` | Everything works; a duplicate IMEI across the two IMEI columns is then refused only by the application, not by the database |
 
 Each file starts with read-only preflight queries (selected database, current
 columns, duplicate checks) and ends with commented rollback statements.
@@ -395,6 +399,10 @@ administrator dashboard reports which migrations are applied
 (`system.migrations`). The demonstration data cleanup
 (`database/demo_data_cleanup.sql`) is separate and independent of the
 migrations.
+
+Phase 6B (007–010) depend on each other in that order; their rollback
+sections drop the catalog and inventory additions and must run in reverse
+order (010, 009, 008, 007). See "Phase 6B catalog and inventory tables" below.
 
 ## Database verification scenarios
 
@@ -434,3 +442,157 @@ scope policy, performance) remain manual. The scenarios:
 14. Exercise transaction rollback when warranty/QR persistence or claim
     status/history persistence fails.
 15. Verify backups and an actual restore against NFR-08's proposed RPO/RTO.
+
+## Phase 6B catalog and inventory tables (migrations 007–009)
+
+Added for the future store (Lab 06 Phase 6B). Warranty management stays the
+core: no foreign key into `warranties`, `claims`, `repairs` or `replacements`
+changed, and every existing row keeps its values.
+
+### `catalog_categories` (007)
+
+`id`, `slug` (unique, lower-case letters, digits and dashes: CHECK),
+`name_en`, `name_so`, `sort_order`, `is_active`. Reference rows inserted with
+`INSERT IGNORE`: smartphones, laptops, tablets, televisions, audio,
+accessories, each with its Somali name.
+
+### `brands` (007)
+
+`id`, `name` (unique), `slug` (unique, CHECK), `is_active`, timestamps.
+
+### `products` (007 adds)
+
+| Column | Type | Rule |
+|---|---|---|
+| `brand_id`, `category_id` | INT NULL | FK `RESTRICT` to `brands` and `catalog_categories` |
+| `name` | VARCHAR(160) NULL | Display name (defaults to brand and model in the API) |
+| `slug` | VARCHAR(160) NULL | Unique web address (`uq_products_slug`, CHECK on format) |
+| `description_en`, `description_so` | TEXT NULL | |
+| `specifications` | TEXT NULL | `JSON_VALID` CHECK; named text values only (API) |
+| `release_year` | SMALLINT NULL | CHECK 2000–2100 |
+| `warranty_days` | SMALLINT NULL | CHECK 1–3650 (variants may override) |
+| `warranty_summary_en`, `warranty_summary_so` | VARCHAR(500) NULL | |
+| `is_published`, `is_featured` | TINYINT(1) default 0 | CHECK 0/1 |
+| `published_at`, `archived_at` | DATETIME NULL | |
+
+`chk_products_publishable`: a published product must not be archived and must
+have a slug, name, brand and category. The existing `sku` (unique), `brand`,
+`model`, `category` and `description` columns are kept; the API keeps `brand`
+and `category` text in step with the linked records, so warranty screens,
+reports and exports show the same names as before. Indexes:
+`idx_products_catalog (is_published, archived_at)`, `idx_products_featured`,
+`idx_products_brand_id`, `idx_products_category_id`.
+
+### `product_variants` (008)
+
+One sellable configuration of a product: `product_id` (FK `RESTRICT`), `sku`
+(unique, and the API also keeps it distinct from product SKUs),
+`item_condition` (`new`, `used`, `refurbished`), `ram_gb`, `storage_gb`,
+`processor`, `config_key` (generated, STORED) with
+`UNIQUE (product_id, config_key)` so the same configuration cannot be entered
+twice, `list_price DECIMAL(10,2)` (> 0), `sale_price DECIMAL(10,2) NULL`
+(> 0 and < list price: CHECK), `price_is_demo` (default 1), `warranty_days`
+(override), `low_stock_threshold` (0–1000, default 2), `is_active`.
+`UNIQUE (id, product_id)` supports the composite key from `product_items`.
+
+### `product_images` (008)
+
+Metadata only; files live in `PRODUCT_IMAGE_DIR` (default
+`web/uploads/products/`, ignored by Git). `file_name` and `thumb_file_name`
+(unique, random), `mime_type` (`image/webp` or `image/jpeg`: CHECK), `width`,
+`height`, `byte_size`, `alt_en` (required), `alt_so`, `sort_order`,
+`is_primary`, `primary_product_id` (generated: the product id when primary,
+otherwise NULL) with a UNIQUE index, so a product can never have two primary
+images, `source_note`, `uploaded_by` (FK `SET NULL`).
+
+### `product_items` (009 adds)
+
+`variant_id` (composite FK `(variant_id, product_id)` →
+`product_variants (id, product_id)`, so a unit's variant always belongs to its
+own product), `secondary_imei CHAR(15)` (unique; CHECK: 15 digits, needs a
+first IMEI, differs from it), `color`, `stock_status` (`in_stock`,
+`reserved`, `sold`, `returned`, `under_repair`, `replaced`, `damaged`,
+`unavailable`), `acquired_on`, `acquisition_source` (`supplier`,
+`trade_in`, `customer_return`, `other`), `acquisition_cost DECIMAL(10,2)`
+(≥ 0), `supplier_reference`, `notes`, `status_changed_at`.
+
+`chk_product_items_tracking`: `variant_id` and `stock_status` are both set
+(tracked unit) or both NULL (untracked: units that existed before 009 or are
+registered on the old product screen). Stock is never a stored number: the
+available quantity of a variant is the count of its units with
+`stock_status = 'in_stock'`. Indexes: `idx_product_items_variant_status`,
+`idx_product_items_status`, `idx_product_items_variant_product`.
+
+The API also checks that an IMEI is not used as either IMEI of another unit
+(a unique key cannot compare two columns); the check locks the matching rows
+in the same transaction as the insert.
+
+### `product_item_imeis` (010, optional; final corrections)
+
+The unique keys `uq_product_items_imei` and `uq_product_items_secondary_imei`
+each cover one column, so on their own they allow IMEI X as the first IMEI of
+unit A and the second IMEI of unit B. The application check prevents that for
+everything written through the API, but not for a script, a manual SQL
+statement or a future program. Migration 010 closes the gap in the database:
+
+- `product_item_imeis`: `imei CHAR(15)` primary key, `product_item_id` (FK
+  `CASCADE`), `slot` (`primary`, `secondary`), unique
+  `(product_item_id, slot)`. One row per IMEI in use, whichever column holds it.
+- Triggers on `product_items`: `trg_product_items_imeis_insert` (AFTER
+  INSERT) registers the new unit's IMEIs; `..._update_release` (AFTER UPDATE)
+  removes the slots whose value changed; `..._update_claim` (AFTER UPDATE,
+  `FOLLOWS` the release trigger) registers the new values. Because the
+  release runs first, swapping a unit's own two IMEIs works.
+- A second unit trying to use a registered IMEI, in either column, fails the
+  primary key (error 1062). The trigger error undoes the whole statement, so
+  nothing is half-written. Two simultaneous registrations of the same IMEI in
+  different columns are serialized by the primary key: one waits, the other
+  fails.
+- Section B runs in this order:
+  1. a conflict guard that stops before any change if an IMEI is used in
+     both columns (error 1242, "Subquery returns more than 1 row"; section
+     A.2 lists the rows);
+  2. the privilege probe;
+  3. the table;
+  4. the triggers, created before the registry is filled so that no write
+     can be missed;
+  5. removal of registry rows that no longer match their unit (registry rows
+     only);
+  6. registration of the IMEIs in use.
+- The verification at the end compares the registry with `product_items` in
+  both directions (unit, slot and value), not only by count.
+- Section B is repeatable. After an interruption, or after restoring a
+  backup without triggers, it is run again and repairs the registry.
+
+Hosting: creating triggers needs the `TRIGGER` privilege; with binary logging
+on and without `SUPER`, MariaDB also needs `log_bin_trust_function_creators`.
+A missing privilege stops the script at the probe, before anything is
+changed. 010 is optional:
+- the application never depends on the registry;
+- its own locked check refuses cross-column duplicates with or without 010
+  (tested with the triggers removed);
+- `system.migrations` reports 010 as applied only when the table and all
+  three triggers exist.
+
+Remaining limitations: the registry covers IMEIs only (serial numbers have
+only their own unique key, like before). Without the triggers (010 not
+applied, or a restore without triggers), the database does not protect
+against cross-column duplicates until 010 is run again. Writes through the
+API stay protected by the application check, but manual SQL is not.
+
+### `inventory_events` (009)
+
+History of a unit: `product_item_id` (FK `RESTRICT`), `event_type`
+(`received`, `status_changed`, `details_updated`, `warranty_registered`,
+`replacement_issued`, `legacy_linked`: an older unit linked by a manager,
+added in the final corrections), `from_status`, `to_status`, `reason`, `details`
+(JSON: changed field names, related warranty id), `actor_user_id` (FK
+`SET NULL`), `created_at`. Rows are only ever added.
+
+### Relationships added
+
+- `brands` 1 — N `products`; `catalog_categories` 1 — N `products`
+- `products` 1 — N `product_variants`; `products` 1 — N `product_images`
+- `product_variants` 1 — N `product_items` (tracked units only)
+- `product_items` 1 — N `inventory_events`; `users` 1 — N `inventory_events`
+  and `product_images` (actor / uploader)

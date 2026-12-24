@@ -58,6 +58,20 @@ if (getenv('E2E_WEB') === '1' && !str_starts_with($path, '/lab3/api/v1')) {
         readfile($file);
         exit;
     }
+    // Phase 6B: product images uploaded during the run (PRODUCT_IMAGE_DIR is a
+    // temporary folder); only the generated file names the API writes.
+    if (preg_match('#^/lab3/web/uploads/products/([a-f0-9]{32}(?:-thumb)?\.(webp|jpg))$#D', $path, $image) === 1) {
+        $file = rtrim((string) getenv('PRODUCT_IMAGE_DIR'), '\\/') . DIRECTORY_SEPARATOR . $image[1];
+        if (getenv('PRODUCT_IMAGE_DIR') !== false && is_file($file)) {
+            header('Content-Type: ' . ($image[2] === 'webp' ? 'image/webp' : 'image/jpeg'));
+            header('Cache-Control: no-store');
+            header('X-Content-Type-Options: nosniff');
+            readfile($file);
+            exit;
+        }
+        http_response_code(404);
+        exit;
+    }
     if ($path === '/__e2e_env') {
         header('Content-Type: application/json');
         header('Cache-Control: no-store');

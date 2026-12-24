@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../helpers/response.php';
 require_once __DIR__ . '/../helpers/validation.php';
 require_once __DIR__ . '/../helpers/business_rules.php';
+require_once __DIR__ . '/../helpers/inventory.php';
 require_once __DIR__ . '/../helpers/security.php';
 require_once __DIR__ . '/../middleware/roles.php';
 require_once __DIR__ . '/../helpers/workflow_notifications.php';
@@ -51,10 +52,20 @@ final class WarrantyController
             $tokenHash
         ): int {
             // Lock the physical item so two registrations for it cannot overlap.
-            $item = $this->pdo->prepare('SELECT id FROM product_items WHERE id = :id FOR UPDATE');
+            $tracked = inventoryEnabled($this->pdo);
+            $item = $this->pdo->prepare('SELECT id' . ($tracked ? ', stock_status' : '') . ' FROM product_items WHERE id = :id FOR UPDATE');
             $item->execute(['id' => $itemId]);
-            if (!$item->fetchColumn()) {
+            $itemRow = $item->fetch();
+            if (!$itemRow) {
                 apiError(404, 'NOT_FOUND', 'The requested product item was not found.');
+            }
+            // Phase 6B: a tracked inventory unit that is reserved, damaged, under
+            // repair, unavailable or returned is not in a state to be handed to a customer.
+            $stockStatus = $tracked ? ($itemRow['stock_status'] ?? null) : null;
+            if ($stockStatus !== null && !in_array($stockStatus, INVENTORY_WARRANTY_STATUSES, true)) {
+                apiError(409, 'UNIT_NOT_AVAILABLE', 'This unit is not available for sale in inventory, so a warranty cannot be registered for it.', [
+                    ['field' => 'productItemId', 'code' => 'UNIT_NOT_AVAILABLE', 'message' => 'Inventory status: ' . $stockStatus . '.'],
+                ]);
             }
             assertNoOverlappingWarranty($this->pdo, $itemId, $coverageStart, $expiresOn);
 
@@ -78,6 +89,10 @@ final class WarrantyController
                 'token_hash' => $tokenHash,
             ]);
             $id = (int) $this->pdo->lastInsertId();
+            if ($stockStatus === 'in_stock') {
+                // Registering the warranty records that the unit left the store.
+                changeInventoryStatus($this->pdo, $itemId, 'in_stock', 'sold', 'warranty_registered', null, (int) $actor['id'], ['warrantyId' => $id]);
+            }
             writeAudit($this->pdo, (int) $actor['id'], 'warranty.registered', 'warranty', $id);
             notifyWarrantyRegistered($this->pdo, $id, (int) $actor['id']);
             return $id;

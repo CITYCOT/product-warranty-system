@@ -286,7 +286,11 @@ function migrationLabel(key) {
         "003_audit_throttle_index": localText("Sign-in protection index", "Tusmada ilaalinta gelitaanka"),
         "004_replacement_coverage_audit_details": localText("Replacement coverage and audit details", "Daboolista beddelka iyo faahfaahinta diiwaanka"),
         "005_password_recovery": localText("Password recovery", "Soo celinta furaha sirta"),
-        "006_notifications": localText("Notifications, email and reminders", "Ogeysiisyada, iimaylka iyo xusuusinta")
+        "006_notifications": localText("Notifications, email and reminders", "Ogeysiisyada, iimaylka iyo xusuusinta"),
+        "007_catalog_foundation": localText("Store catalog, brands and categories", "Liiska dukaanka, summadaha iyo qaybaha"),
+        "008_product_variants_images": localText("Product variants, prices and images", "Noocyada alaabta, qiimayaasha iyo sawirrada"),
+        "009_inventory_units": localText("Inventory units and stock history", "Qalabka kaydka iyo taariikhdiisa"),
+        "010_imei_registry": localText("IMEI uniqueness in both SIM slots (database)", "IMEI aan soo noqnoqon labada SIM (kaydka xogta)")
     };
     return labels[key] ?? key;
 }

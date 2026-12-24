@@ -48,6 +48,13 @@ if (PHP_SAPI !== 'cli') {
  * claim wording per role, sidebar, dashboard cards, phone identifiers and the
  * phone bottom bar), across four roles, both languages and both themes.
  *
+ * Phase 6B adds the phase6b group: store catalog and inventory screens for
+ * the four roles (create, variants and prices, photo upload, publication,
+ * receiving units, status changes, read-only views, refused access), in both
+ * languages and themes at 360-1920 px. The catalog plan and the fictional
+ * fixture set (cli/catalog_seed.php) are loaded into the test database, and
+ * uploaded photos go to a temporary folder removed afterwards.
+ *
  * Groups are independent (Phase 5B): each creates its own records, so any
  * subset runs in any order, e.g.  tests\e2e_replay.php manager,staff
  *
@@ -78,6 +85,14 @@ runSqlScript((string) file_get_contents($root . '/database/database.sql'), $db, 
 runSqlScript((string) file_get_contents($root . '/database/seed.sql'), $db, $mysqlCli);
 // Phase 5C: database/seed.sql now contains the reviewed corrections itself
 // (tests/data_audit.php proves it has no integrity findings).
+// Phase 6B: the 47-model catalog plan (drafts) and the fictional fixtures.
+foreach (['plan', 'fixtures'] as $seedSet) {
+    [$seedCode, , $seedError] = runCliTool($php, $root, $db, ['cli/catalog_seed.php', $seedSet, '--apply', '--json']);
+    if ($seedCode !== 0) {
+        fwrite(STDERR, "Catalog seed ({$seedSet}) failed: " . trim($seedError) . "\n");
+        exit(1);
+    }
+}
 
 $roles = array_column($pdo->query('SELECT id, name FROM roles')->fetchAll(), 'id', 'name');
 $accounts = [
@@ -109,41 +124,69 @@ foreach ($accounts as $key => [$roleId, $name, $email]) {
 
 $port = (int) (getenv('TEST_API_PORT') ?: random_int(19000, 19999));
 $base = 'http://127.0.0.1:' . $port . '/lab3';
-$envFile = tempnam(sys_get_temp_dir(), 'dmde2e');
+$envFile = createTestTempFile('dmde2e');
 file_put_contents($envFile, json_encode(['accounts' => $env, 'base' => $base]));
 
 // Phase 5C: emails go to a private capture folder in the temp directory
 // (removed afterwards); the recovery group reads its reset link from there.
 $mailDir = testMailDirectory();
-[$server, $serverLog] = startServer($php, $root, $db, $port, ['E2E_WEB' => '1', 'E2E_ENV_FILE' => $envFile, 'MAIL_TRANSPORT' => 'capture', 'MAIL_CAPTURE_DIR' => $mailDir,
+// Phase 6B: uploaded product photos go to a private temporary folder.
+$imageDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dmdimg-' . bin2hex(random_bytes(5));
+mkdir($imageDir, 0700, true);
+[$server, $serverLog] = startServer($php, $root, $db, $port, ['E2E_WEB' => '1', 'E2E_ENV_FILE' => $envFile, 'MAIL_TRANSPORT' => 'capture', 'MAIL_CAPTURE_DIR' => $mailDir, 'PRODUCT_IMAGE_DIR' => $imageDir,
     // Virtual time in headless Edge would fire the bell's 60-second timer back to back.
     'NOTIFICATION_POLL_SECONDS' => '0']);
-$cleanup = static function () use (&$server, $pdo, $envFile, $mailDir): void {
+$cleanup = static function () use (&$server, $pdo, $envFile, $mailDir, $imageDir): void {
     if ($server !== null) {
         stopServer($server);
         $server = null;
     }
-    @unlink($envFile);
+    removeTestTempFile($envFile);
     removeTestMailDirectory($mailDir);
+    if (preg_match('/dmdimg-[a-f0-9]{10}$/', $imageDir) === 1 && is_dir($imageDir)) {
+        array_map('unlink', glob($imageDir . DIRECTORY_SEPARATOR . '*') ?: []);
+        @rmdir($imageDir);
+    }
     dropSchemaTables($pdo);
 };
 register_shutdown_function($cleanup);
 
 if ($serve) {
     $serveFile = getenv('E2E_SERVE_FILE') ?: sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dammaanad-e2e-accounts.json';
+    $serveFileIsNew = !file_exists($serveFile);
     file_put_contents($serveFile, json_encode(['base' => $base, 'accounts' => $env], JSON_PRETTY_PRINT));
+    if ($serveFileIsNew) {
+        // Created by this run (it holds the disposable accounts' passwords): removed at exit.
+        registerTestTempFile($serveFile);
+    }
     echo "Serving {$base}/web/ (accounts in {$serveFile}). Press Ctrl+C to stop.\n";
-    while (true) {
-        sleep(5);
+    // Ctrl+C (or Ctrl+Break) ends the loop, so the cleanup runs: server,
+    // database tables, mail folder, photo folder and the files above.
+    $stopRequested = false;
+    if (function_exists('sapi_windows_set_ctrl_handler')) {
+        sapi_windows_set_ctrl_handler(static function () use (&$stopRequested): void {
+            $stopRequested = true;
+        });
+    } elseif (function_exists('pcntl_async_signals') && function_exists('pcntl_signal')) {
+        pcntl_async_signals(true);
+        foreach ([SIGINT, SIGTERM] as $signal) {
+            pcntl_signal($signal, static function () use (&$stopRequested): void {
+                $stopRequested = true;
+            });
+        }
+    }
+    while (!$stopRequested) {
+        sleep(1);
         if (!is_resource($server) || !(proc_get_status($server)['running'] ?? false)) {
             break;
         }
     }
+    echo "Stopping and cleaning up.\n";
     exit(0);
 }
 
 $groups = $argv[1] ?? '';
-$groups = $groups !== '' && $groups[0] !== '-' ? explode(',', $groups) : ['public', 'roles', 'shell', 'staff', 'manager', 'replacement', 'admin', 'customer', 'responsive', 'recovery', 'notifications', 'phase5d', 'phase5e'];
+$groups = $groups !== '' && $groups[0] !== '-' ? explode(',', $groups) : ['public', 'roles', 'shell', 'staff', 'manager', 'replacement', 'admin', 'customer', 'responsive', 'recovery', 'notifications', 'phase5d', 'phase5e', 'phase6b'];
 $allOk = true;
 $total = ['passed' => 0, 'failed' => 0];
 if ($browser === 'firefox') {
@@ -225,7 +268,10 @@ $allOk = $allOk && $findings === [];
 
 $serverText = (string) @file_get_contents($serverLog);
 $phpErrors = preg_match_all('/PHP (Fatal|Warning|Notice|Deprecated|Parse)/', $serverText);
-@unlink($serverLog);
+// Stop the server before removing its log: Windows cannot delete an open file.
+stopServer($server);
+$server = null;
+removeTestTempFile($serverLog);
 echo "\nE2E total: {$total['passed']} passed, {$total['failed']} failed; API server PHP errors/warnings: {$phpErrors}\n";
 $cleanup();
 exit($allOk && $phpErrors === 0 ? 0 : 1);

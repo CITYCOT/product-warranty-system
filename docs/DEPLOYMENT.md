@@ -134,3 +134,48 @@ Rollback options, from least to most drastic:
 10. Raise `HSTS_MAX_AGE` in steps once everything works over https.
 11. Keep the backup and the previous release until the system has run
     correctly for an agreed period.
+
+## 7. Phase 6B: catalog photos and inventory
+
+- **PHP extensions:** `gd` with WebP support for product photos (JPEG
+  output is used where WebP is missing), `fileinfo` for content checks, and
+  optionally `exif` (photos taken sideways are turned upright). Without `gd`
+  every upload answers `503 IMAGE_PROCESSING_UNAVAILABLE` and the rest of the
+  system keeps working. The local XAMPP `php.ini` leaves `gd` disabled; the
+  automated tests load it with a command-line flag only. Enable it on the
+  hosting control panel (PHP 8.4 extensions) before using photos.
+- **Upload limits:** `upload_max_filesize` and `post_max_size` of at least
+  6 MB (photos are limited to 5 MB by `PRODUCT_IMAGE_MAX_BYTES`), and a
+  `memory_limit` of at least 128 MB (a 16-megapixel picture is decoded in
+  memory once; `PRODUCT_IMAGE_MAX_PIXELS` is checked before decoding).
+- **Photo folder:** `web/uploads/products/` (or `PRODUCT_IMAGE_DIR`) must be
+  writable by PHP and is not in Git. `web/uploads/.htaccess` serves only the
+  generated `*.webp` and `*.jpg` names, never lists the folder and never runs
+  scripts there. Set `PRODUCT_IMAGE_URL` when the folder is served from
+  another address. Include the folder in file backups: the database holds
+  only the photo records.
+- **Storage (5 GB hosting limit):** each photo is stored once as a large
+  image (longest side 1200 px) and a 400 px thumbnail; originals are not
+  kept. Estimate (not measured with real product photos): a few hundred KB
+  per photo pair as WebP, so 47 products with 6 photos each would need well
+  under 200 MB. Check the folder size after the first real uploads.
+- **Configuration:** `STAFF_DISCOUNT_LIMIT_PERCENT` (default 5, used from the
+  sales phase), `PRODUCT_IMAGE_DIR`, `PRODUCT_IMAGE_URL`,
+  `PRODUCT_IMAGE_MAX_BYTES`, `PRODUCT_IMAGE_MAX_PIXELS` (see
+  `api/config/config.php`).
+- **Migrations:** apply 007, 008 and 009 in order after a backup (see
+  [database/migrations/README.md](../database/migrations/README.md)).
+  Then 010 (optional, final corrections): it creates triggers, so first run
+  its section A and confirm that the hosting database user may create
+  triggers (`TRIGGER` privilege; with binary logging on and no `SUPER`, the
+  provider must set `log_bin_trust_function_creators`). Section B stops
+  before any change if an IMEI is used in both columns (error 1242) or if
+  the privilege is missing; in the second case skip 010 and keep relying on
+  the application check. Restore backups with their triggers (the default
+  for mysqldump and phpMyAdmin exports). After a restore without triggers,
+  or an interrupted run, run 010 section B again: it repairs the registry,
+  and its last two queries must return no rows.
+  Optionally run `php cli/catalog_seed.php plan` (dry run) and then with
+  `--apply`. The seed refuses `dammaanad_db` unless
+  `--confirm-database=dammaanad_db` is given on purpose.
+- No scheduled task or background service is needed for Phase 6B.

@@ -1055,3 +1055,233 @@ passed in this phase.
 - The new Somali sentences (staff claim explanations, the rejected-claim
   wording and the two short labels) still need a native-speaker review
   (`docs/SOMALI_REVIEW.md`).
+
+## Phase 6B verification: store catalog and inventory (24 December 2026)
+
+Every result below was produced by the assistant on the disposable `test`
+database with synthetic data only; `dammaanad_db` and `dammaanad_test` were
+not used. The test helpers refuse both names.
+
+### New integration checks (`tests/phase6b_integration.php`, run by `tests/api_integration.php`)
+
+- **Permissions:** catalog and inventory routes for all four roles, without a
+  session (401) and without a CSRF token (403), including uploads.
+- **Brands and products:** creation, duplicate names, validation limits,
+  slugs, specification keys, editing; the legacy product form refuses
+  catalog-managed products (`CATALOG_MANAGED`).
+- **Variants and prices:** exact decimal handling ("529.00" and "476.10" give
+  a 10% discount), sale price not lower than the list price, zero or negative
+  prices, too many decimals, duplicate SKUs, the last active variant; the
+  database CHECK constraints refuse the same values when written directly.
+- **Publication:** publishing an incomplete product lists what is missing;
+  unpublish, archive (no DELETE route: 405), restore as draft.
+- **Units and identifiers:** IMEI check digit, duplicate IMEI, duplicate serial
+  number, a secondary IMEI equal to another unit's primary IMEI (and the
+  reverse), and a secondary IMEI equal to the unit's own primary; the
+  database refuses the same duplicates when written directly.
+- **Stock:** bands derived from units (in stock, low stock, out of stock, not
+  for sale) and the inventory summary; no stored counters.
+- **Status changes:** every allowed and refused manual transition, the
+  required reason, history rows, `returned` decided by managers only, older
+  untracked units refused (`UNIT_NOT_TRACKED`), acquisition cost hidden from
+  staff.
+- **Workflow integration:** registering a warranty marks the unit `sold`;
+  finalizing a replacement marks the replacement unit `replaced`; a unit
+  under warranty cannot be returned to stock (`UNIT_UNDER_WARRANTY`).
+- **Photos:** JPEG, PNG and WebP accepted and re-encoded; first photo becomes
+  the main photo; a PNG with an appended script (polyglot) is re-encoded
+  without it; GIF, SVG, text and oversized or undersized files refused;
+  missing file; reorder, edit, replace, remove (the next photo becomes main);
+  the 12-photo limit; files removed from disk. A second server without `gd`
+  answers `503 IMAGE_PROCESSING_UNAVAILABLE`.
+- **Concurrency:** two connections receiving the same IMEI: the second waits
+  for the lock and is refused.
+- **Seed tool:** dry run writes nothing; the plan applied twice (2 existing
+  products reused, 45 created, nothing on the second run); fixtures applied
+  twice (4 products, 5 variants, 10 units, 3 published); audit rows; the
+  protected database refused with exit code 2.
+- **No PHP warnings** in the server log of the Phase 6B section.
+
+### Migration checks (`tests/phase6b_migrations.php`)
+
+Starting from the schema and seed of commit `c0815da`: 007–009 applied twice
+leave every existing row unchanged (data hash), the older units untracked,
+nothing published and warranty links intact; the documented rollback for
+009, 008 and 007 returns exactly the earlier schema fingerprint and data;
+re-applying gives the same schema as a fresh `database/database.sql`.
+
+### Results (final code, one sequential run)
+
+| Suite | Result | Before Phase 6B (c0815da) |
+|---|---|---|
+| `php -l` | 68 files, 0 errors | 59 files |
+| `tests/run.php` (business rules) | 183 passed, 0 failed | 124 |
+| `tests/api_integration.php` (includes 5C, 5D, 6B and migrations) | 731 passed, 0 failed | 477 |
+| `tests/frontend.html` | 291 passed in Edge 159, 291 in Firefox 162 | 265 |
+| `tests/postman_replay.php` | 133 requests, 137 tests: 136 passed, 1 skipped (HttpOnly cookie not readable in a browser), 0 failed | same |
+| `tests/keyboard_check.php` | 92 passed, 0 failed | 92 |
+| `tests/print_check.php` | Edge 28 passed, Firefox 21 passed, 0 failed | same |
+| `tests/data_audit.php` | 11 passed, 0 failed | 11 |
+| `tests/e2e_replay.php`, headless Edge | 2101 passed, 0 failed; 0 integrity findings; 0 PHP warnings | 1901 |
+| `tests/e2e_replay.php`, headless Firefox | 2101 passed, 0 failed; 0 integrity findings; 0 PHP warnings | 1901 |
+
+E2E detail: the new `phase6b` group has 173 checks; the twelve earlier groups
+have 1173 (1146 before: navigation checks for the two new screens in `roles`
+and the confirmed account switch in `customer`); `phase5e` is unchanged at
+755.
+
+### Intermittent Firefox failure (`customer` group)
+
+The Phase 5E note recorded one Firefox run where staff fixture registration
+in the `customer` group did not return 201. A scratch script reproduced a
+mechanism that explains it, against the PHP test server:
+
+1. the customer signs in (200);
+2. the test signs in as staff in the same cookie jar; `GET /me` answers 200;
+3. a late request still carrying the customer's old session cookie arrives;
+   it answers 401 and sends `Set-Cookie: DAMMAANADSESSID=deleted` (expired);
+4. the browser drops the cookie, and the next staff request answers 401.
+
+The runner's sign-in helpers now wait until the test frame has no requests in
+progress, sign out, sign in, and confirm the account through `GET /me`; the
+`customer` group checks that the staff session replaced the customer's. The
+original intermittent failure was not caught again, so this is the most
+likely cause rather than a proven one. The application's authentication code
+was not changed (see the Phase 6C recommendations).
+
+### Not tested here
+
+- `gd` on the LXI hosting (locally loaded with a command-line flag only).
+- Real product photos and their storage size.
+- Safari, iOS and real Android devices.
+- Print layout of the new catalog and inventory screens (print styles hide
+  the editing tools; `tests/print_check.php` covers the earlier screens).
+  Covered since the final corrections below.
+
+## Phase 6B final corrections: verification (24–25 December 2026)
+
+### New checks (`tests/phase6b_corrections.php`, run by `tests/api_integration.php`)
+
+- **Mixed availability:**
+  - one variant with units, another sold out: the available count, band
+    `in_stock` or `low_stock` by the remaining variant's own level, and
+    `someVariantsUnavailable: true`;
+  - variant bands on their own thresholds;
+  - the list and the product page agree;
+  - the indicator clears when every variant has units again;
+  - two active variants and no units: `out_of_stock`, without the indicator;
+  - no active variant: `not_for_sale`, without the indicator;
+  - the `low`, `partial`, `out` and `available` filters.
+- **IMEI registry (migration 010), directly in SQL:**
+  - cross-column duplicates refused in both directions, on insert and on
+    update (error 1062);
+  - a unit's own two IMEIs can be swapped;
+  - a released IMEI can be reused;
+  - the registry always equals the IMEIs in use;
+  - two connections registering the same IMEI at the same time, one as a
+    first and one as a second IMEI (and reversed): the second waits and is
+    refused after the first commits, or succeeds if the first rolls back;
+  - the API still answers 409 `DUPLICATE_IDENTIFIER` first.
+- **Older units:**
+  - roles: the list is refused to staff and customers; linking is refused
+    to administrators and staff, and without the CSRF token;
+  - search;
+  - the status taken from history (sold, issued as replacement) or chosen by
+    the manager when there is none, never a workflow status;
+  - `CONFIRMATION_REQUIRED`, a missing status, `VARIANT_MISMATCH`,
+    `LEGACY_STATUS_FIXED`, and `UNIT_ALREADY_TRACKED` for a second link;
+  - the history event and audit entry;
+  - the warranty's customer and status, and the replacement record,
+    unchanged; no warranty added or removed;
+  - stock changes only for the unit linked as in stock;
+  - a linked unit leaves the list.
+- **Sessions:**
+  - a stale or made-up session cookie answers 401 with no `Set-Cookie`, and
+    so does a request without a cookie;
+  - a signed-in staff session survives a late request carrying an old
+    cookie;
+  - a known session without a user still gets an expiring cookie;
+  - signing out still clears the cookie.
+- **Cleanup:** the temporary TLS certificate is removed after the TLS check.
+- **Migrations (`tests/phase6b_migrations.php`):**
+  - 007–010 applied twice on the `c0815da` schema and data;
+  - the registry holds exactly the IMEIs in use, with its three triggers;
+  - the result equals a fresh `database.sql` (triggers included in the
+    fingerprint);
+  - the rollback (010, 009, 008, 007) restores the exact earlier schema and
+    data;
+  - the migrations re-apply after the rollback.
+
+### Results (final code, one sequential run)
+
+| Check (disposable `test` database, synthetic data) | Result |
+|---|---|
+| `php -l` | 69 files, 0 errors |
+| `tests/run.php` | 183 passed, 0 failed |
+| `tests/api_integration.php` (Phase 6B, final corrections, migrations 001–010 and the upgrade and rollback test) | 799 passed, 0 failed (731 before the corrections) |
+| `tests/frontend.html` | 300 passed in Edge, 300 in Firefox (291 before) |
+| `tests/postman_replay.php` | 137 tests: 136 passed, 1 skipped (HttpOnly cookie not readable in a browser), 0 failed |
+| `tests/keyboard_check.php` | 92 passed |
+| `tests/print_check.php` | Edge 42, Firefox 30 passed (28 and 21 before; new: product page and unit record) |
+| `tests/data_audit.php` | 11 passed |
+| `tests/e2e_replay.php` | 2343 passed, 0 failed, 0 integrity findings, 0 PHP warnings, in Edge and in Firefox (2101 before; group `phase6b`: 415, was 173) |
+
+The E2E groups add:
+- mixed-stock badges and filters;
+- the older-unit flow for manager and administrator, with search;
+- at every width and in both languages, on five Phase 6B screens: checks
+  that no label is cut off, that no button, badge or identifier extends past
+  its card, and that identifiers are fully visible.
+
+The "extends past its card" check failed on the code before the CSS fix,
+with the Somali "Noocyada qaar waa dhammaadeen" badge at 360 and 768 px.
+In the full Edge run it then found a long synthetic serial number running
+past its card in the inventory table at 360 px (Firefox wrapped it). Both
+were fixed in CSS, and the full E2E suite was rerun in both browsers.
+
+### Notes
+
+- The final run started shortly after local midnight, so the two date fixes
+  (business date instead of the UTC or PHP date) were exercised in the window
+  where they matter.
+- Temp folder: the `dmd*` listing before and after the final run is
+  identical, and no PHP process remains.
+
+## Phase 6B finalization: migration 010 review (25 December 2026)
+
+The working tree was compared with the reviewed package
+(`Dammaanad-Phase6B-Final-Review.zip`): the full diff was byte-identical.
+
+Migration 010 was then reviewed and changed. The table and the triggers are
+the same, so the schema is unchanged. What changed in section B:
+- a conflict guard stops it before any change when an IMEI is used in both
+  columns;
+- triggers are created before the registry is filled;
+- rows of the registry that no longer match their unit are removed, so a
+  rerun repairs the registry;
+- the verification compares both directions exactly.
+
+New checks in `tests/phase6b_corrections.php` and
+`tests/phase6b_migrations.php`:
+- every registry comparison is exact in both directions (unit, slot and
+  value), replacing the earlier count-based check;
+- **Restore without triggers:** with the triggers removed, the dashboard
+  reports 010 as not applied, and the API still refuses cross-column
+  duplicates in both directions (inventory and the older unit screen);
+- writes made meanwhile are detected (three unregistered IMEIs, one stale
+  row);
+- **Conflict:** an IMEI in both columns makes the rerun stop at the guard
+  (error 1242) with no trigger created and the registry untouched;
+- once resolved, the rerun succeeds, repairs the registry exactly and the
+  database refuses duplicates again;
+- **Interrupted run:** one trigger missing is reported as not applied and
+  completed by a rerun; a further rerun changes nothing;
+- section B order (guard, probe, then the first change) and that section B
+  never writes to `product_items`.
+
+The earlier migration would have failed the rerun case: its backfill kept
+the stale row, so registering the reused IMEI would have hit a duplicate
+key.
+
+Result: `tests/api_integration.php` 816 passed, 0 failed (799 before; 17 new
+checks).

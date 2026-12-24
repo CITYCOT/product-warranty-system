@@ -1,0 +1,176 @@
+{
+  "description": "Synthetic fixture set for functional testing (Phase 6B). Every brand, model, specification, price and identifier here is fictional; nothing describes a real product. IMEIs use the reserved test range 00 and have valid check digits. Prices are demonstration prices in USD.",
+  "brands": [
+    "Sample Mobile",
+    "Sample Computing"
+  ],
+  "products": [
+    {
+      "sku": "FX-PH-NOVA",
+      "brand": "Sample Mobile",
+      "model": "Nova Phone",
+      "category": "smartphones",
+      "publish": true,
+      "featured": true,
+      "releaseYear": 2025,
+      "warrantyDays": 365,
+      "descriptionEn": "Fictional sample smartphone used to test the catalog. Not a real product.",
+      "descriptionSo": "Taleefan tusaale ah oo khayaali ah, loo isticmaalo tijaabinta liiska. Alaab dhab ah maaha.",
+      "warrantySummaryEn": "Sample coverage: manufacturing faults for 12 months.",
+      "warrantySummarySo": "Daboolis tusaale ah: cilladaha warshadda 12 bilood.",
+      "specifications": {
+        "processor": "Sample octa-core processor (fictional)",
+        "display": "6.5-inch sample display (fictional)",
+        "battery": "5000 mAh (fictional)",
+        "rearCamera": "50 MP sample camera (fictional)",
+        "frontCamera": "16 MP (fictional)",
+        "operatingSystem": "Android (sample)"
+      },
+      "variants": [
+        {
+          "sku": "FX-PH-NOVA-N-6-128",
+          "condition": "new",
+          "ramGb": 6,
+          "storageGb": 128,
+          "listPrice": "299.00",
+          "salePrice": "279.00",
+          "lowStockThreshold": 2,
+          "units": [
+            {
+              "imei": "001606000000011",
+              "secondaryImei": "001606000000029",
+              "color": "Midnight blue"
+            },
+            {
+              "imei": "001606000000037",
+              "secondaryImei": "001606000000045",
+              "color": "Midnight blue"
+            },
+            {
+              "imei": "001606000000052",
+              "color": "Silver"
+            },
+            {
+              "imei": "001606000000060",
+              "color": "Silver"
+            }
+          ]
+        },
+        {
+          "sku": "FX-PH-NOVA-R-6-128",
+          "condition": "refurbished",
+          "ramGb": 6,
+          "storageGb": 128,
+          "listPrice": "219.00",
+          "lowStockThreshold": 2,
+          "units": [
+            {
+              "imei": "001606000000078",
+              "color": "Silver"
+            }
+          ]
+        },
+        {
+          "sku": "FX-PH-NOVA-N-8-256",
+          "condition": "new",
+          "ramGb": 8,
+          "storageGb": 256,
+          "listPrice": "349.00",
+          "lowStockThreshold": 2,
+          "units": []
+        }
+      ]
+    },
+    {
+      "sku": "FX-PH-LITE",
+      "brand": "Sample Mobile",
+      "model": "Lite Phone",
+      "category": "smartphones",
+      "publish": true,
+      "featured": false,
+      "releaseYear": 2023,
+      "warrantyDays": 180,
+      "descriptionEn": "Fictional sample used smartphone for catalog tests. Not a real product.",
+      "descriptionSo": "Taleefan la isticmaalay oo tusaale khayaali ah. Alaab dhab ah maaha.",
+      "specifications": {
+        "display": "6.1-inch sample display (fictional)",
+        "battery": "4000 mAh (fictional)",
+        "operatingSystem": "Android (sample)"
+      },
+      "variants": [
+        {
+          "sku": "FX-PH-LITE-U-4-64",
+          "condition": "used",
+          "ramGb": 4,
+          "storageGb": 64,
+          "listPrice": "99.00",
+          "lowStockThreshold": 1,
+          "units": [
+            {
+              "imei": "001606000000110",
+              "color": "Black"
+            },
+            {
+              "imei": "001606000000128",
+              "color": "Black"
+            },
+            {
+              "imei": "001606000000136",
+              "color": "White"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sku": "FX-LT-BOOK14",
+      "brand": "Sample Computing",
+      "model": "Book 14",
+      "category": "laptops",
+      "publish": true,
+      "featured": true,
+      "releaseYear": 2024,
+      "warrantyDays": 365,
+      "descriptionEn": "Fictional sample laptop for catalog tests. Not a real product.",
+      "descriptionSo": "Laabtoob tusaale ah oo khayaali ah. Alaab dhab ah maaha.",
+      "specifications": {
+        "processor": "Sample 8-core processor (fictional)",
+        "display": "14-inch sample display (fictional)",
+        "battery": "56 Wh (fictional)",
+        "operatingSystem": "Sample OS"
+      },
+      "variants": [
+        {
+          "sku": "FX-LT-BOOK14-N-16-512",
+          "condition": "new",
+          "ramGb": 16,
+          "storageGb": 512,
+          "processor": "Sample 8-core",
+          "listPrice": "899.00",
+          "salePrice": "849.00",
+          "lowStockThreshold": 1,
+          "units": [
+            {
+              "serialNumber": "FX-BOOK14-0001",
+              "color": "Graphite"
+            },
+            {
+              "serialNumber": "FX-BOOK14-0002",
+              "color": "Graphite"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sku": "FX-TB-TAB10",
+      "brand": "Sample Mobile",
+      "model": "Tab 10",
+      "category": "tablets",
+      "publish": false,
+      "featured": false,
+      "descriptionEn": "Fictional sample tablet left as an unpublished draft.",
+      "variants": []
+    }
+  ]
+}

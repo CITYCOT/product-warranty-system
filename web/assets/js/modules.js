@@ -3,6 +3,8 @@ import { renderWarrantyModule, renderQrVerification } from "./warranties.js";
 import { renderClaimModule, renderRepairModule, renderReplacementModule } from "./service.js";
 import { renderAdminModule } from "./admin.js";
 import { renderNotificationCentre } from "./notifications.js";
+import { renderCatalogModule } from "./catalog.js";
+import { renderInventoryModule } from "./inventory.js";
 import { errorMessage } from "./api.js";
 import { t } from "./i18n.js";
 import { localText, node } from "./module-ui.js";
@@ -28,7 +30,9 @@ const moduleTitles = {
     "submit-claim": ["Submit a claim", "Gudbi codsi"],
     "claim-tracking": ["Claim tracking", "La socodka codsiga"],
     profile: ["My profile", "Xogtayda"],
-    notifications: ["Notifications", "Ogeysiisyada"]
+    notifications: ["Notifications", "Ogeysiisyada"],
+    catalog: ["Store catalog", "Kaydka dukaanka"],
+    inventory: ["Inventory", "Kaydka bakhaarka"]
 };
 
 function captureFormState(root) {
@@ -74,6 +78,8 @@ export async function renderModule(module, user, options = {}) {
         } else if (module === "repairs") cleanup = await renderRepairModule(root, id, user);
         else if (module === "replacements") cleanup = await renderReplacementModule(root, id, user);
         else if (module === "notifications") cleanup = await renderNotificationCentre(root, user);
+        else if (module === "catalog") cleanup = await renderCatalogModule(root, id, user);
+        else if (module === "inventory") cleanup = await renderInventoryModule(root, id, user);
         else if (["reports", "users-and-roles", "settings", "profile"].includes(module)) {
             cleanup = await renderAdminModule(root, module, user, id);
         } else {

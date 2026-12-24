@@ -11,7 +11,10 @@ declare(strict_types=1);
  * The key and certificate exist in memory and a private temporary file only,
  * and are deleted on exit. No email is ever accepted.
  *
- * Usage: php tests/tls_sink.php <port> <seconds>
+ * Usage: php tests/tls_sink.php <port> <seconds> [certificate file]
+ * The optional certificate file is an empty file created by the caller in
+ * the temp folder; the caller removes it (the sink may be stopped from
+ * outside, when its own shutdown function does not run).
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -29,9 +32,20 @@ if ($cert === false || !openssl_x509_export($cert, $certPem) || !openssl_pkey_ex
     echo "setup-failed\n";
     exit(1);
 }
-$pemFile = tempnam(sys_get_temp_dir(), 'dmdtls');
+$given = (string) ($argv[3] ?? '');
+if ($given !== '') {
+    // Only an existing, empty dmd*.tmp file created by the caller with tempnam()
+    // (Windows keeps only the first three characters of the prefix).
+    if (!is_file($given) || filesize($given) !== 0 || preg_match('/^dmd\w*\.tmp$/i', basename($given)) !== 1) {
+        echo "setup-failed\n";
+        exit(1);
+    }
+    $pemFile = $given;
+} else {
+    $pemFile = tempnam(sys_get_temp_dir(), 'dmdtls');
+    register_shutdown_function(static fn () => @unlink($pemFile));
+}
 file_put_contents($pemFile, $certPem . $keyPem);
-register_shutdown_function(static fn () => @unlink($pemFile));
 
 $context = stream_context_create(['ssl' => ['local_cert' => $pemFile, 'verify_peer' => false, 'allow_self_signed' => true]]);
 $server = @stream_socket_server('tcp://127.0.0.1:' . $port, $errno, $errstr, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, $context);

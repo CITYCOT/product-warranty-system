@@ -93,6 +93,28 @@ define('NOTIFICATION_RETENTION_DAYS', max(30, (int) apiEnv('NOTIFICATION_RETENTI
 define('OUTBOX_RETENTION_DAYS', max(7, (int) apiEnv('OUTBOX_RETENTION_DAYS', '90')));
 define('PASSWORD_RESET_RETENTION_DAYS', max(1, (int) apiEnv('PASSWORD_RESET_RETENTION_DAYS', '30')));
 
+/*
+ * Store catalog and inventory (Phase 6B).
+ * STAFF_DISCOUNT_LIMIT_PERCENT  approved store policy (5): larger discounts
+ *                               need a manager (used by the sales phases).
+ * PRODUCT_IMAGE_DIR / _URL      where re-encoded product images are written
+ *                               and the address they are served from. The
+ *                               default folder web/uploads/products is
+ *                               ignored by Git; web/uploads/.htaccess serves
+ *                               only .webp and .jpg files from it.
+ * PRODUCT_IMAGE_MAX_BYTES       largest accepted upload (default 5 MB; the
+ *                               server's upload_max_filesize and post_max_size
+ *                               must be at least this large).
+ * PRODUCT_IMAGE_MAX_PIXELS      largest accepted picture area, checked before
+ *                               decoding so a huge image cannot exhaust memory.
+ */
+define('STAFF_DISCOUNT_LIMIT_PERCENT', min(100, max(0, (int) apiEnv('STAFF_DISCOUNT_LIMIT_PERCENT', '5'))));
+define('PRODUCT_IMAGE_DIR', rtrim((string) apiEnv('PRODUCT_IMAGE_DIR', dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'web' . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'products'), '\\/'));
+define('PRODUCT_IMAGE_URL', rtrim((string) apiEnv('PRODUCT_IMAGE_URL', APP_BASE_PATH . '/web/uploads/products'), '/'));
+define('PRODUCT_IMAGE_MAX_BYTES', min(10485760, max(262144, (int) apiEnv('PRODUCT_IMAGE_MAX_BYTES', '5242880'))));
+define('PRODUCT_IMAGE_MAX_PIXELS', min(40000000, max(1000000, (int) apiEnv('PRODUCT_IMAGE_MAX_PIXELS', '16000000'))));
+define('PRODUCT_IMAGES_PER_PRODUCT', 12);
+
 date_default_timezone_set('UTC');
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');

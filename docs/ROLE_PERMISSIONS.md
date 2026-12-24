@@ -268,3 +268,63 @@ rejected" notice now goes to them alone, instead of to every staff member.
 
 No notice type was removed. Tests: `tests/phase5d_integration.php` ("Replacement
 decisions go to the staff member who asked").
+
+## Changes in Phase 6B: store catalog and inventory
+
+Phase 6B adds catalog management and serialized inventory. The existing rows
+of the matrix above are unchanged: the legacy product screen (`/products`) and
+unit registration keep their Phase 2 rules. The new capabilities follow the
+approved defaults: the administrator manages the catalog and prices; the
+manager oversees inventory, discounts and returns; staff handle stock in the
+store. Customers have no access to either area (`403 FORBIDDEN`), and the
+public storefront (`/catalog/*`) is reserved for Phase 6C.
+
+| Capability | Customer | Staff | Manager | Administrator |
+|---|---|---|---|---|
+| Catalog: list, view, categories, brands (`GET /catalog-admin/*`) | No | Yes (read-only) | Yes | Yes |
+| Catalog: create and edit products, brands, specifications, descriptions | No | No | Yes | Yes |
+| Catalog: variants and prices (original price, sale price) | No | No | Yes | Yes |
+| Catalog: publish, unpublish, feature, archive, restore | No | No | Yes | Yes |
+| Catalog: photos (upload, replace, describe, order, main photo, remove) | No | No | Yes | Yes |
+| Inventory: summary, units, unit history (`GET /inventory/*`) | No | Yes | Yes | Yes (read-only) |
+| Inventory: receive units, edit unit details | No | Yes | Yes | No |
+| Inventory: manual status changes (in stock, unavailable, damaged, under repair) | No | Yes | Yes | No |
+| Inventory: decide on a returned unit | No | No | Yes | No |
+| Inventory: acquisition cost (enter) | No | No | Yes | No |
+| Inventory: acquisition cost (see) | No | No | Yes | Yes |
+| Inventory: move a unit to another variant of the same product (re-grade) | No | No | Yes | No |
+| Inventory: see and search units registered before stock tracking (`GET /inventory/legacy-units`) | No | No | Yes | Yes (read-only) |
+| Inventory: link such a unit to a variant (`POST /inventory/legacy-units/{id}/link`) | No | No | Yes | No |
+
+Notes:
+
+- The administrator does not receive stock or change unit status, in line with
+  the Phase 2 rule that administrators oversee operations without performing
+  them. The administrator sees the inventory and its costs.
+- Sold, reserved, replaced and returned are never set by hand. Warranty
+  registration marks an in-stock unit as sold; replacement finalization marks
+  the issued unit as replaced. Orders, reservations and returns belong to the
+  later sales phases.
+- A unit with an active warranty cannot be put back in stock
+  (`409 UNIT_UNDER_WARRANTY`).
+- Linking an older unit (final corrections) is a manager decision because it
+  decides whether a device counts as stock. The manager must confirm the
+  check (`confirm: true`) and give a reason. A unit with any warranty, or
+  issued as a replacement, is linked as sold or replaced; the manager cannot
+  make it stock. Warranties, owners, claims, repairs and replacements are not
+  changed. Each link is recorded in the unit's history (`legacy_linked`) and
+  in `audit_logs` (`inventory.legacy_unit_linked`). The list shows warranty
+  counts only, never customer names. Staff do not see the list, because its
+  only purpose is the linking decision.
+- Products are archived, never deleted (no `DELETE` route). Archiving keeps
+  units, warranties and history.
+- Every change is audited (`catalog.*` and `inventory.*` actions in
+  `audit_logs`); price changes record the old and new prices.
+- The 5% staff discount limit (`STAFF_DISCOUNT_LIMIT_PERCENT`) is stored as
+  configuration and tested as a rule (`discountRequiresManagerApproval`). It
+  takes effect with sales in a later phase; Phase 6B has no sale, checkout or
+  payment workflow.
+
+Tests: `tests/phase6b_integration.php` (role sections for every endpoint),
+`tests/e2e_runner.html` group `phase6b` (screens per role) and the `roles`
+group (navigation entries and refused screens for each role).

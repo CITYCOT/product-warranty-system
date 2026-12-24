@@ -1,0 +1,293 @@
+{
+  "description": "Dammaanad Electronics catalog plan (Phase 6B). 47 models: 35 smartphones and 12 laptops. Names, brands, categories and store SKUs only. Specifications, variants, prices and photographs are deliberately absent: they are added in Phase 6C from manufacturer sources, and every value must have a recorded source. Products are created as unpublished drafts. Existing products with the same SKU, or the same brand and model, are reused instead of duplicated.",
+  "notes": [
+    "The 11 'other smartphone' models (Google Pixel 8, Pixel 8a, Pixel 9; Xiaomi 14, Xiaomi 13T; Redmi Note 13, Redmi Note 13 Pro, Redmi 13C; Tecno Spark 20, Camon 30, Pova 6 Pro) are a proposal awaiting confirmation in Phase 6C.",
+    "Redmi models are listed under the brand Xiaomi, as in the existing catalog (product PH-RED-NOTE13).",
+    "ThinkPad T14 generation and the MacBook Pro screen size (14 or 16 inch) are chosen when the exact configuration is verified in Phase 6C."
+  ],
+  "verification": "pending",
+  "products": [
+    {
+      "brand": "Samsung",
+      "model": "Galaxy A06",
+      "sku": "PH-SAM-A06",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Samsung",
+      "model": "Galaxy A12",
+      "sku": "PH-SAM-A12",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Samsung",
+      "model": "Galaxy A15",
+      "sku": "PH-SAM-A15",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Samsung",
+      "model": "Galaxy A25",
+      "sku": "PH-SAM-A25",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Samsung",
+      "model": "Galaxy A35",
+      "sku": "PH-SAM-A35",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Samsung",
+      "model": "Galaxy A55",
+      "sku": "PH-SAM-A55",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Samsung",
+      "model": "Galaxy S21",
+      "sku": "PH-SAM-S21",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Samsung",
+      "model": "Galaxy S22",
+      "sku": "PH-SAM-S22",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Samsung",
+      "model": "Galaxy S23",
+      "sku": "PH-SAM-S23",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Samsung",
+      "model": "Galaxy S24",
+      "sku": "PH-SAM-S24",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Samsung",
+      "model": "Galaxy S24 Ultra",
+      "sku": "PH-SAM-S24U",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Samsung",
+      "model": "Galaxy S25 Ultra",
+      "sku": "PH-SAM-S25U",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Apple",
+      "model": "iPhone 11",
+      "sku": "PH-IPH-11",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Apple",
+      "model": "iPhone 12",
+      "sku": "PH-IPH-12",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Apple",
+      "model": "iPhone 13",
+      "sku": "PH-IPH-13",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Apple",
+      "model": "iPhone 13 Pro Max",
+      "sku": "PH-IPH-13PM",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Apple",
+      "model": "iPhone 14",
+      "sku": "PH-IPH-14",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Apple",
+      "model": "iPhone 14 Pro Max",
+      "sku": "PH-IPH-14PM",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Apple",
+      "model": "iPhone 15",
+      "sku": "PH-IPH-15",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Apple",
+      "model": "iPhone 15 Pro Max",
+      "sku": "PH-IPH-15PM",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Apple",
+      "model": "iPhone 16",
+      "sku": "PH-IPH-16",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Apple",
+      "model": "iPhone 16 Pro Max",
+      "sku": "PH-IPH-16PM",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Apple",
+      "model": "iPhone 17",
+      "sku": "PH-IPH-17",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Apple",
+      "model": "iPhone 17 Pro Max",
+      "sku": "PH-IPH-17PM",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Google",
+      "model": "Pixel 8",
+      "sku": "PH-GOO-PIX8",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Google",
+      "model": "Pixel 8a",
+      "sku": "PH-GOO-PIX8A",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Google",
+      "model": "Pixel 9",
+      "sku": "PH-GOO-PIX9",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Xiaomi",
+      "model": "Xiaomi 14",
+      "sku": "PH-XIA-14",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Xiaomi",
+      "model": "Xiaomi 13T",
+      "sku": "PH-XIA-13T",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Xiaomi",
+      "model": "Redmi Note 13",
+      "sku": "PH-RED-NOTE13",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Xiaomi",
+      "model": "Redmi Note 13 Pro",
+      "sku": "PH-RED-NOTE13P",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Xiaomi",
+      "model": "Redmi 13C",
+      "sku": "PH-RED-13C",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Tecno",
+      "model": "Spark 20",
+      "sku": "PH-TEC-SPARK20",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Tecno",
+      "model": "Camon 30",
+      "sku": "PH-TEC-CAMON30",
+      "category": "smartphones"
+    },
+    {
+      "brand": "Tecno",
+      "model": "Pova 6 Pro",
+      "sku": "PH-TEC-POVA6P",
+      "category": "smartphones"
+    },
+    {
+      "brand": "HP",
+      "model": "EliteBook 820 G3",
+      "sku": "LT-HP-EB820G3",
+      "category": "laptops"
+    },
+    {
+      "brand": "HP",
+      "model": "EliteBook 840 G7",
+      "sku": "LT-HP-EB840G7",
+      "category": "laptops"
+    },
+    {
+      "brand": "HP",
+      "model": "EliteBook 1040 G8",
+      "sku": "LT-HP-EB1040G8",
+      "category": "laptops"
+    },
+    {
+      "brand": "Dell",
+      "model": "Latitude 5420",
+      "sku": "LT-DEL-LAT5420",
+      "category": "laptops"
+    },
+    {
+      "brand": "Lenovo",
+      "model": "ThinkPad T14",
+      "sku": "LT-LEN-T14",
+      "category": "laptops"
+    },
+    {
+      "brand": "Apple",
+      "model": "MacBook Air M1",
+      "sku": "LT-APL-MBA-M1",
+      "category": "laptops"
+    },
+    {
+      "brand": "Apple",
+      "model": "MacBook Air M2",
+      "sku": "LT-APL-MBA-M2",
+      "category": "laptops"
+    },
+    {
+      "brand": "Apple",
+      "model": "MacBook Air M3",
+      "sku": "LT-APL-MBA-M3",
+      "category": "laptops"
+    },
+    {
+      "brand": "Apple",
+      "model": "MacBook Air M4",
+      "sku": "LT-APL-MBA-M4",
+      "category": "laptops"
+    },
+    {
+      "brand": "Apple",
+      "model": "MacBook Pro M1 Pro",
+      "sku": "LT-APL-MBP-M1PRO",
+      "category": "laptops"
+    },
+    {
+      "brand": "Apple",
+      "model": "MacBook Pro M2 Pro",
+      "sku": "LT-APL-MBP-M2PRO",
+      "category": "laptops"
+    },
+    {
+      "brand": "Apple",
+      "model": "MacBook Pro M3 Pro",
+      "sku": "LT-APL-MBP-M3PRO",
+      "category": "laptops"
+    }
+  ]
+}

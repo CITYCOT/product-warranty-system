@@ -17,7 +17,7 @@ if (PHP_SAPI !== 'cli') {
  *      "_test". The application database (dammaanad_db) is never opened.
  *   2. Drops only the Dammaanad tables inside that test database, loads the
  *      Lab 05 schema (pinned commit) and runs pre-migration checks.
- *   3. Applies database/migrations/001-006 and runs the full suite (Phase 2
+ *   3. Applies database/migrations/001-009 and runs the full suite (Phase 2
  *      onwards; Phase 5C adds recovery, notifications, email and reminders).
  *   4. Compares the migrated schema with a fresh database/database.sql install
  *      and loads database/seed.sql into the fresh schema.
@@ -64,12 +64,12 @@ final class Client
 
     public function __construct(private readonly string $base)
     {
-        $this->cookieFile = tempnam(sys_get_temp_dir(), 'dmd');
+        $this->cookieFile = createTestTempFile('dmdck');
     }
 
     public function __destruct()
     {
-        @unlink($this->cookieFile);
+        removeTestTempFile($this->cookieFile);
     }
 
     /** @return array{0:int,1:array|null} */
@@ -137,6 +137,37 @@ final class Client
         $status = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
         curl_close($curl);
         return [$status, is_string($raw) ? $raw : '', $headers];
+    }
+
+    /**
+     * Phase 6B: multipart/form-data POST (image uploads) with the session and
+     * CSRF header. $file is [local path, file name sent, content type] or null.
+     * @return array{0:int,1:array|null}
+     */
+    public function upload(string $path, array $fields, ?array $file, bool $withCsrf = true): array
+    {
+        $curl = curl_init($this->base . $path);
+        $headers = ['Accept: application/json'];
+        if ($withCsrf && $this->csrf !== null) {
+            $headers[] = 'X-CSRF-Token: ' . $this->csrf;
+        }
+        if ($file !== null) {
+            $fields['image'] = new CURLFile($file[0], $file[2], $file[1]);
+        }
+        curl_setopt_array($curl, [
+            CURLOPT_POST => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_COOKIEJAR => $this->cookieFile,
+            CURLOPT_COOKIEFILE => $this->cookieFile,
+            CURLOPT_POSTFIELDS => $fields,
+            CURLOPT_TIMEOUT => 60,
+        ]);
+        $raw = curl_exec($curl);
+        $status = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
+        curl_close($curl);
+        $decoded = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+        return [$status, is_array($decoded) ? $decoded : null];
     }
 
     public function login(string $email, string $password): array
@@ -247,7 +278,7 @@ try {
         [$s, $b] = $admin->request('POST', '/users', ['fullName' => 'Legacy Staff', 'email' => 'legacy.staff@integration.example.test', 'roleId' => 3]);
         check('A: account creation works without password flag column', $s === 201 && isset(d($b)['temporaryPassword']), (string) $s);
 
-        section('Migrations 001-006 on the Lab 05 schema (with data), applied twice');
+        section('Migrations 001-010 on the Lab 05 schema (with data), applied twice');
         foreach ([1, 2] as $run) {
             foreach (glob($root . '/database/migrations/0*.sql') as $file) {
                 runSqlScript((string) file_get_contents($file), $db, $mysqlCli);
@@ -256,7 +287,8 @@ try {
         check('Migrations applied twice without error', true);
         [$s, $b] = $admin->request('GET', '/dashboard');
         $migrations = d($b)['system']['migrations'] ?? [];
-        check('Dashboard reports all migrations applied', $s === 200 && !in_array(false, $migrations, true) && count($migrations) === 6, json_encode($migrations));
+        $migrationFiles = count(glob($root . '/database/migrations/0*.sql'));
+        check('Dashboard reports all migrations applied', $s === 200 && !in_array(false, $migrations, true) && count($migrations) === $migrationFiles && $migrationFiles === 10, json_encode($migrations));
         $migratedFingerprint = schemaFingerprint($pdo);
     }
 
@@ -525,7 +557,9 @@ try {
 
     // =======================================================================
     section('Warranties, duplicate coverage and QR reissue (B7)');
-    $today = gmdate('Y-m-d');
+    // The server's business date (BUSINESS_TIMEZONE, default Africa/Mogadishu), not the UTC
+    // date: between 21:00 and 24:00 UTC the two differ and coverage starts on the business date.
+    $today = (new DateTimeImmutable('now', new DateTimeZone(getenv('BUSINESS_TIMEZONE') ?: 'Africa/Mogadishu')))->format('Y-m-d');
     $warrantyBody = fn (int $customerId, int $itemId): array => [
         'customerId' => $customerId, 'productItemId' => $itemId, 'purchaseDate' => $today,
         'coverageStart' => $today, 'coverageDurationDays' => 365, 'receiptReference' => 'INT-RCPT-' . $itemId,
@@ -950,6 +984,12 @@ try {
     require __DIR__ . '/phase5c_integration.php';
     // Phase 5D: CSV export, HTTPS readiness, QR states, recipients (tests/phase5d_integration.php).
     require __DIR__ . '/phase5d_integration.php';
+    // Phase 6B: catalog, variants, prices, images, inventory and their links to
+    // warranties and replacements (tests/phase6b_integration.php).
+    require __DIR__ . '/phase6b_integration.php';
+    // Phase 6B final corrections: mixed stock, IMEI registry (010), linking
+    // older units, unknown session ids (tests/phase6b_corrections.php).
+    require __DIR__ . '/phase6b_corrections.php';
 
     // =======================================================================
     section('Throttling (run last: it blocks the test address)');
@@ -978,11 +1018,14 @@ try {
     if (isset($migratedFingerprint)) {
         dropSchemaTables($pdo);
         runSqlScript((string) file_get_contents($root . '/database/database.sql'), $db, $mysqlCli);
-        check('database/database.sql matches Lab 05 schema + migrations 001-006', schemaFingerprint($pdo) === $migratedFingerprint);
+        check('database/database.sql matches Lab 05 schema + migrations 001-009', schemaFingerprint($pdo) === $migratedFingerprint);
     }
     runSqlScript((string) file_get_contents($root . '/database/seed.sql'), $db, $mysqlCli);
     $seeded = (int) $pdo->query('SELECT COUNT(*) FROM warranties')->fetchColumn();
     check('database/seed.sql loads into the fresh schema', $seeded >= 10, (string) $seeded);
+
+    // Phase 6B: upgrading a Phase 5E database that holds data, and rolling back.
+    require __DIR__ . '/phase6b_migrations.php';
 } catch (Throwable $exception) {
     check('Unexpected error: ' . $exception->getMessage(), false);
 }
@@ -999,7 +1042,9 @@ if ($phpErrors > 0) {
         }
     }
 }
-@unlink($serverLog);
+// Stop the server before removing its log: Windows cannot delete an open file.
+stopServer($server);
+removeTestTempFile($serverLog);
 
 echo "\nIntegration result: {$passed} passed, {$failed} failed\n";
 if ($failures !== []) {

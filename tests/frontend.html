@@ -523,8 +523,62 @@
         applyLanguage("en");
         check("English bottom-bar labels keep the full wording", ["nav.myWarranties", "nav.submitClaim", "nav.claimTracking"].map((key) => t(`${key}Short`) === t(key)), [true, true, true]);
 
+        // Phase 6B: catalog and inventory display helpers.
+        {
+            const fmt = await import("../web/assets/js/catalog-format.js");
+            applyLanguage("en");
+            check("money: thousands separator and two decimals", [fmt.formatMoney("1234.5"), fmt.formatMoney("0.05"), fmt.formatMoney("100000.00"), fmt.formatMoney("499")], ["$1,234.50", "$0.05", "$100,000.00", "$499.00"]);
+            check("money: invalid values show a dash", [fmt.formatMoney(null), fmt.formatMoney(""), fmt.formatMoney("abc"), fmt.formatMoney("1.999")], ["—", "—", "—", "—"]);
+            check("discount preview: 10% of 499.99", fmt.previewDiscount("499.99", "449.99"), { amountCents: 5000, percent: 10 });
+            check("discount preview rounds the percent down", fmt.previewDiscount("1000.00", "900.10")?.percent, 9);
+            check("discount preview: no discount when sale is not lower or invalid", [fmt.previewDiscount("100", "100"), fmt.previewDiscount("100", "120"), fmt.previewDiscount("100", ""), fmt.previewDiscount("1.999", "1")], [null, null, null, null]);
+            check("price summary with a sale price", fmt.priceSummary({ price: "449.99", listPrice: "499.99", salePrice: "449.99", discountPercent: 10 }), "$449.99 (was $499.99, 10% off)");
+            check("price summary without a sale price", fmt.priceSummary({ price: "379.50", listPrice: "379.50", salePrice: null, discountPercent: 0 }), "$379.50");
+            check("eight inventory statuses with English labels", fmt.inventoryStatuses.map(fmt.inventoryStatusLabel), ["In stock", "Reserved", "Sold", "Returned", "Under repair", "Issued as replacement", "Damaged", "Unavailable"]);
+            const band = fmt.stockBandBadge("low_stock", 2);
+            check("stock band badge shows the band and the count", [band.textContent, band.classList.contains("band-low_stock")], ["Low stock · 2", true]);
+            check("unknown stock status gets a neutral badge", fmt.inventoryStatusBadge("lost").className, "status-badge stock-status stock-unknown");
+            // Phase 6B final corrections: product stock with mixed variant availability.
+            const mixedBadges = fmt.productStockBadges({ band: "in_stock", available: 3, activeVariants: 2, someVariantsUnavailable: true });
+            check("mixed availability: band with the count plus a separate indicator", mixedBadges.map((badge) => [badge.textContent, badge.className]),
+                [["In stock · 3", "status-badge stock-band band-in_stock"], ["Some variants unavailable", "status-badge stock-band band-partial"]]);
+            check("low stock with a sold-out variant keeps both badges", fmt.productStockBadges({ band: "low_stock", available: 2, activeVariants: 2, someVariantsUnavailable: true }).map((badge) => badge.textContent), ["Low stock · 2", "Some variants unavailable"]);
+            check("every variant available: no indicator", fmt.productStockBadges({ band: "in_stock", available: 9, activeVariants: 2, someVariantsUnavailable: false }).map((badge) => badge.textContent), ["In stock · 9"]);
+            check("out of stock never shows the indicator", fmt.productStockBadges({ band: "out_of_stock", available: 0, activeVariants: 2, someVariantsUnavailable: false }).map((badge) => badge.textContent), ["Out of stock · 0"]);
+            check("no active variant: band without a count", fmt.productStockBadges({ band: "not_for_sale", available: 0, activeVariants: 0, someVariantsUnavailable: false }).map((badge) => badge.textContent), ["No active variant"]);
+            check("the four stock presentations are distinct", new Set(["in_stock", "low_stock", "out_of_stock"].map((value) => fmt.stockBandLabel(value)).concat(fmt.someVariantsUnavailableBadge().textContent)).size, 4);
+            check("image check: type and size", [
+                fmt.imageFileProblem(null) !== "", fmt.imageFileProblem({ type: "image/gif", size: 10 }) !== "",
+                fmt.imageFileProblem({ type: "image/svg+xml", size: 10 }) !== "", fmt.imageFileProblem({ type: "image/png", size: 5 * 1024 * 1024 + 1 }) !== "",
+                fmt.imageFileProblem({ type: "image/webp", size: 2048 })
+            ], [true, true, true, true, ""]);
+            check("category name follows the language", fmt.categoryName({ categoryNameEn: "Smartphones", categoryNameSo: "Telefoonnada casriga ah" }), "Smartphones");
+            check("image description falls back to English", fmt.imageAlt({ altEn: "Front view", altSo: null }), "Front view");
+            applyLanguage("so");
+            check("Somali inventory status labels", [fmt.inventoryStatusLabel("in_stock"), fmt.inventoryStatusLabel("under_repair"), fmt.conditionLabel("refurbished")], ["Bakhaarka ku jira", "Dayactir ku jira", "Dib loo habeeyey"]);
+            check("Somali price summary", fmt.priceSummary({ price: "449.99", listPrice: "499.99", salePrice: "449.99", discountPercent: 10 }), "$449.99 (hore $499.99, 10% dhimis)");
+            check("Somali category and image description", [fmt.categoryName({ categoryNameEn: "Laptops", categoryNameSo: "Laabtoobyada" }), fmt.imageAlt({ altEn: "Front", altSo: "Hore" })], ["Laabtoobyada", "Hore"]);
+            check("Somali navigation labels for catalog and inventory", [t("nav.catalog"), t("nav.inventory")], ["Alaabta dukaanka", "Kaydka bakhaarka"]);
+            check("Somali stock wording (reviewed)", [fmt.stockBandLabel("in_stock"), fmt.stockBandLabel("low_stock"), fmt.stockBandLabel("out_of_stock"), fmt.someVariantsUnavailableBadge().textContent],
+                ["Waa la heli karaa", "Kaydku wuu yar yahay", "Kaydku wuu dhammaaday", "Noocyada qaar waa dhammaadeen"]);
+            check("Somali archived status no longer reads as \"saved\"", [fmt.productStatusLabel("archived"), fmt.inventoryStatusLabel("damaged")], ["Meel la dhigay", "Waxyeelloobay"]);
+            check("Somali legacy-link messages", [errorMessage(new ApiError(409, "LEGACY_STATUS_FIXED", ""), t), errorMessage(new ApiError(422, "VALIDATION_FAILED", "", [{ field: "confirm", code: "CONFIRMATION_REQUIRED" }]), t)],
+                [t("error.LEGACY_STATUS_FIXED"), "Xaqiiji inaad hubisay qalabka iyo taariikhdiisa."]);
+            applyLanguage("en");
+            check("Phase 6B error codes are translated", ["SKU_IN_USE", "PRODUCT_INCOMPLETE", "INVALID_TRANSITION", "MANAGER_REQUIRED", "UNIT_UNDER_WARRANTY", "IMAGE_LIMIT_REACHED", "IMAGE_PROCESSING_UNAVAILABLE", "UNSUPPORTED_IMAGE_TYPE", "IMAGE_TOO_LARGE", "UNIT_NOT_AVAILABLE", "UNIT_ALREADY_TRACKED", "LEGACY_STATUS_FIXED"].every((code) => hasTranslation(`error.${code}`)), true);
+            check("Phase 6B validation codes are translated", ["INVALID_PRICE", "SALE_PRICE_NOT_LOWER", "PRICE_TOO_HIGH", "SAME_AS_PRIMARY", "IMAGE_TOO_SMALL", "IMAGE_DIMENSIONS_TOO_LARGE", "UNKNOWN_SPECIFICATION", "INVALID_SLUG", "CONFIRMATION_REQUIRED"].every((code) => hasTranslation(`validation.code.${code}`)), true);
+            check("409 SKU_IN_USE message", errorMessage(new ApiError(409, "SKU_IN_USE", ""), t), "This SKU is already used by another product or variant.");
+            check("422 sale price detail message", errorMessage(new ApiError(422, "VALIDATION_FAILED", "", [{ field: "salePrice", code: "SALE_PRICE_NOT_LOWER" }]), t), t("validation.code.SALE_PRICE_NOT_LOWER"));
+            const { scopedField } = await import("../web/assets/js/catalog.js");
+            const one = scopedField("formA", { label: "SKU", name: "sku", help: "Unique" });
+            const two = scopedField("formB", { label: "SKU", name: "sku" });
+            check("scoped fields keep ids unique across forms and link label, help and error", [one.control.id, two.control.id, one.wrapper.querySelector("label").htmlFor, one.control.getAttribute("aria-describedby"), one.error.id], ["formA-sku", "formB-sku", "formA-sku", "formA-sku-help", "formA-sku-error"]);
+            const spec = scopedField("formA", { label: "Display", name: "specifications.display" });
+            check("specification fields keep the API name and get a safe id", [spec.control.name, spec.control.id], ["specifications.display", "formA-specifications-display"]);
+        }
+
         // Every screen module must link (a missing export breaks the whole app).
-        for (const path of ["dashboard.js", "modules.js", "records.js", "warranties.js", "service.js", "admin.js", "ui.js", "auth.js", "users.js", "profile.js", "reports.js", "pickers.js", "charts.js", "qr-code.js", "notifications.js", "recovery.js"]) {
+        for (const path of ["dashboard.js", "modules.js", "records.js", "warranties.js", "service.js", "admin.js", "ui.js", "auth.js", "users.js", "profile.js", "reports.js", "pickers.js", "charts.js", "qr-code.js", "notifications.js", "recovery.js", "catalog.js", "inventory.js", "catalog-format.js"]) {
             try {
                 await import(`../web/assets/js/${path}`);
                 check(`module loads: ${path}`, true, true);

@@ -49,6 +49,42 @@ function destroyApiSession(): void
     unset($GLOBALS['api_current_user']);
 }
 
+/**
+ * True when the request brought no session cookie, or one whose session the
+ * server no longer has (ended by sign-out, replaced at sign-in, or removed
+ * by garbage collection): strict mode then started a new, empty session
+ * under a fresh id.
+ */
+function apiSessionWasUnknown(): bool
+{
+    $presented = $_COOKIE[session_name()] ?? null;
+    return !is_string($presented) || $presented === '' || !hash_equals((string) session_id(), $presented);
+}
+
+/**
+ * Phase 6B final corrections: answers an unknown session without touching the
+ * browser's cookie. Removes the Set-Cookie for the fresh id that
+ * session_start() queued (other cookies are kept) and deletes the empty
+ * session. Sending an expiring cookie here would also remove a newer, valid
+ * session that the browser obtained while this request was in flight (a
+ * late request from before a sign-in carries the old id).
+ */
+function discardUnknownApiSession(): void
+{
+    $prefix = 'set-cookie: ' . strtolower(session_name()) . '=';
+    $kept = array_values(array_filter(
+        headers_list(),
+        static fn (string $header): bool => stripos($header, 'set-cookie:') === 0 && !str_starts_with(strtolower($header), $prefix)
+    ));
+    header_remove('Set-Cookie');
+    foreach ($kept as $header) {
+        header($header, false);
+    }
+    $_SESSION = [];
+    session_destroy();
+    unset($GLOBALS['api_current_user']);
+}
+
 function requireAuth(PDO $pdo): array
 {
     startApiSession();
@@ -60,7 +96,13 @@ function requireAuth(PDO $pdo): array
     if ($userId < 1 || $startedAt < 1 || $lastActivity < 1 ||
         ($now - $lastActivity) > SESSION_IDLE_TIMEOUT ||
         ($now - $startedAt) > SESSION_ABSOLUTE_TIMEOUT) {
-        destroyApiSession();
+        if (apiSessionWasUnknown()) {
+            // Nothing to end on the server: leave the browser's cookie alone.
+            discardUnknownApiSession();
+        } else {
+            // A known session that expired: end it and clear its cookie.
+            destroyApiSession();
+        }
         apiError(401, 'UNAUTHENTICATED', 'Authentication is required or has expired.');
     }
 

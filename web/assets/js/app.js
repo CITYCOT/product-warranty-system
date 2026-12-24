@@ -22,6 +22,9 @@ import {
 const navigation = {
     // Phase 2 permission policy (docs/ROLE_PERMISSIONS.md). Administrators get
     // read-only oversight screens; they do not register, decide or finalize.
+    // Phase 6B: catalog (managers and administrators edit, staff read) and
+    // inventory (staff and managers work, administrators read) follow the
+    // existing entries, so the four phone bottom-bar destinations stay the same.
     administrator: [
         ["grid", "nav.dashboard", null],
         ["users", "nav.customers", "customers"],
@@ -30,6 +33,8 @@ const navigation = {
         ["clipboard", "nav.claims", "claims"],
         ["wrench", "nav.repairs", "repairs"],
         ["arrows", "nav.replacements", "replacements"],
+        ["tag", "nav.catalog", "catalog"],
+        ["layers", "nav.inventory", "inventory"],
         ["chart", "nav.reports", "reports"],
         ["qr", "nav.qr", "qr-verification"],
         ["key", "nav.users", "users-and-roles"],
@@ -46,6 +51,8 @@ const navigation = {
         ["clipboard", "nav.claims", "claims"],
         ["wrench", "nav.repairs", "repairs"],
         ["arrows", "nav.replacements", "replacements"],
+        ["tag", "nav.catalog", "catalog"],
+        ["layers", "nav.inventory", "inventory"],
         ["chart", "nav.reports", "reports"],
         ["settings", "nav.settings", "settings"],
         ["id-card", "nav.profile", "profile"]
@@ -60,6 +67,8 @@ const navigation = {
         ["clipboard", "nav.claims", "claims"],
         ["wrench", "nav.repairs", "repairs"],
         ["arrows", "nav.replacements", "replacements"],
+        ["tag", "nav.catalog", "catalog"],
+        ["layers", "nav.inventory", "inventory"],
         ["settings", "nav.settings", "settings"],
         ["id-card", "nav.profile", "profile"]
     ],

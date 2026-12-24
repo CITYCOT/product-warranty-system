@@ -120,6 +120,59 @@ function notificationsEnabled(?PDO $pdo = null): bool
         && schemaColumnExists($pdo, 'users', 'preferred_language');
 }
 
+/** Migration 007: categories, brands and catalog columns on products (Phase 6B). */
+function catalogEnabled(?PDO $pdo = null): bool
+{
+    $pdo ??= schemaConnection();
+    return schemaTableExists($pdo, 'catalog_categories')
+        && schemaTableExists($pdo, 'brands')
+        && schemaColumnExists($pdo, 'products', 'slug')
+        && schemaColumnExists($pdo, 'products', 'archived_at');
+}
+
+/** Migration 008: product variants with prices, and product images (Phase 6B). */
+function variantsEnabled(?PDO $pdo = null): bool
+{
+    $pdo ??= schemaConnection();
+    return schemaTableExists($pdo, 'product_variants') && schemaTableExists($pdo, 'product_images');
+}
+
+/** Migration 009: serialized inventory units and their history (Phase 6B). */
+function inventoryEnabled(?PDO $pdo = null): bool
+{
+    $pdo ??= schemaConnection();
+    return schemaColumnExists($pdo, 'product_items', 'stock_status')
+        && schemaColumnExists($pdo, 'product_items', 'secondary_imei')
+        && schemaTableExists($pdo, 'inventory_events');
+}
+
+/**
+ * Migration 010 (optional): the database itself keeps every IMEI unique
+ * across both SIM slots (registry table kept in step by three triggers).
+ * Nothing depends on it; the API checks identifiers either way.
+ */
+function imeiRegistryEnabled(?PDO $pdo = null): bool
+{
+    $pdo ??= schemaConnection();
+    if (!schemaTableExists($pdo, 'product_item_imeis')) {
+        return false;
+    }
+    $statement = $pdo->query(
+        "SELECT COUNT(*) FROM information_schema.triggers
+         WHERE trigger_schema = DATABASE() AND event_object_table = 'product_items'
+           AND trigger_name IN ('trg_product_items_imeis_insert', 'trg_product_items_imeis_update_release', 'trg_product_items_imeis_update_claim')"
+    );
+    return (int) $statement->fetchColumn() === 3;
+}
+
+/** Catalog management needs all three Phase 6B migrations. */
+function requireCatalogSchema(PDO $pdo): void
+{
+    if (!catalogEnabled($pdo) || !variantsEnabled($pdo) || !inventoryEnabled($pdo)) {
+        apiError(503, 'MIGRATION_REQUIRED', 'Catalog and inventory management needs database migrations 007, 008 and 009.');
+    }
+}
+
 function requireSchemaFeature(bool $enabled, string $migration, string $feature): void
 {
     if (!$enabled) {
@@ -159,5 +212,9 @@ function schemaStatus(PDO $pdo): array
         '004_replacement_coverage_audit_details' => replacementCoverageEnabled($pdo) && auditDetailsEnabled($pdo),
         '005_password_recovery' => passwordRecoveryEnabled($pdo),
         '006_notifications' => notificationsEnabled($pdo),
+        '007_catalog_foundation' => catalogEnabled($pdo),
+        '008_product_variants_images' => variantsEnabled($pdo),
+        '009_inventory_units' => inventoryEnabled($pdo),
+        '010_imei_registry' => imeiRegistryEnabled($pdo),
     ];
 }

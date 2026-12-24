@@ -14,10 +14,12 @@ if (PHP_SAPI !== 'cli') {
  */
 
 const SCHEMA_TABLES = [
-    // Phase 5C tables first: they reference users and warranties.
+    // Phase 6B catalog and inventory tables (they reference products, product_items and users).
+    'product_item_imeis', 'inventory_events', 'product_images',
+    // Phase 5C tables: they reference users and warranties.
     'notifications', 'notification_preferences', 'email_outbox', 'warranty_reminders', 'password_reset_tokens',
     'audit_logs', 'replacements', 'repairs', 'claim_status_history', 'claims', 'warranties',
-    'product_items', 'products', 'customers', 'users', 'roles',
+    'product_items', 'product_variants', 'products', 'brands', 'catalog_categories', 'customers', 'users', 'roles',
 ];
 const LAB05_SCHEMA_COMMIT = 'bc02331';
 
@@ -41,6 +43,68 @@ if (in_array(strtolower($db['name']), ['dammaanad_db', 'dammaanad_test'], true))
     fwrite(STDERR, "Refusing to run: '{$db['name']}' is a protected database.\n");
     exit(2);
 }
+
+/*
+ * Phase 6B final corrections: temporary resources of this test process.
+ * Only files registered here are ever deleted, and only servers started here
+ * are stopped. At exit (after every other shutdown function) the servers are
+ * stopped first, so on Windows their log files are no longer open, and then
+ * the registered files are removed. Nothing else in the temp folder is
+ * touched. A process that is killed outright cannot run this; Ctrl+C in
+ * e2e_replay.php --serve is handled.
+ */
+function testResources(): stdClass
+{
+    static $resources = null;
+    return $resources ??= (object) ['files' => [], 'servers' => []];
+}
+
+/** Registers a file this process created, so it is removed at exit. */
+function registerTestTempFile(string $path): string
+{
+    testResources()->files[$path] = true;
+    return $path;
+}
+
+/** A new empty file in the temp folder, registered for removal. */
+function createTestTempFile(string $prefix): string
+{
+    $path = tempnam(sys_get_temp_dir(), $prefix);
+    if ($path === false) {
+        throw new RuntimeException('Could not create a temporary file.');
+    }
+    return registerTestTempFile($path);
+}
+
+/** Removes a registered file (retrying briefly while Windows releases it); unregistered paths are ignored. */
+function removeTestTempFile(string $path): void
+{
+    $resources = testResources();
+    if (!isset($resources->files[$path])) {
+        return;
+    }
+    for ($attempt = 0; $attempt < 20 && is_file($path) && !@unlink($path); $attempt++) {
+        usleep(100000);
+    }
+    if (!is_file($path)) {
+        unset($resources->files[$path]);
+    }
+}
+
+function cleanupTestResources(): void
+{
+    $resources = testResources();
+    foreach ($resources->servers as $process) {
+        stopServer($process);
+    }
+    foreach (array_keys($resources->files) as $path) {
+        removeTestTempFile($path);
+    }
+}
+// Registered from a shutdown function, so it runs after the suites' own ones.
+register_shutdown_function(static function (): void {
+    register_shutdown_function('cleanupTestResources');
+});
 
 
 function pdoTest(array $db): PDO
@@ -101,9 +165,11 @@ function schemaFingerprint(PDO $pdo): string
         "SELECT table_name, column_name, column_type, is_nullable, IFNULL(column_default, '-') FROM information_schema.columns WHERE table_schema = DATABASE() ORDER BY 1, 2",
         'SELECT DISTINCT table_name, index_name, non_unique FROM information_schema.statistics WHERE table_schema = DATABASE() ORDER BY 1, 2',
         'SELECT table_name, constraint_name, constraint_type FROM information_schema.table_constraints WHERE constraint_schema = DATABASE() ORDER BY 1, 2',
+        // Migration 010: triggers count as schema too (body compared with whitespace normalized).
+        'SELECT event_object_table, trigger_name, action_timing, event_manipulation, action_order, action_statement FROM information_schema.triggers WHERE trigger_schema = DATABASE() ORDER BY 1, 2',
     ] as $sql) {
         foreach ($pdo->query($sql)->fetchAll(PDO::FETCH_NUM) as $row) {
-            $parts[] = implode('|', $row);
+            $parts[] = (string) preg_replace('/\s+/', ' ', implode('|', $row));
         }
     }
     return implode("\n", $parts);
@@ -116,8 +182,28 @@ function newPassword(): string
 }
 
 
-function startServer(string $php, string $root, array $db, int $port, array $extraEnv = []): array
+/**
+ * PHP options for the test server that load the GD image extension when the
+ * local php.ini leaves it disabled (Phase 6B image uploads). Only a
+ * command-line flag for the test process; php.ini is not changed.
+ */
+function gdServerOptions(string $php): array
 {
+    if (extension_loaded('gd')) {
+        return [];
+    }
+    $extensionFile = dirname($php) . DIRECTORY_SEPARATOR . 'ext' . DIRECTORY_SEPARATOR . (PHP_OS_FAMILY === 'Windows' ? 'php_gd.dll' : 'gd.so');
+    return is_file($extensionFile) ? ['-d', 'extension=gd'] : [];
+}
+
+/**
+ * Starts the PHP built-in server for the API (and, with E2E_WEB=1, the web
+ * app). $phpOptions defaults to gdServerOptions(): image uploads work as on
+ * the hosting server; pass [] to test a server without GD.
+ */
+function startServer(string $php, string $root, array $db, int $port, array $extraEnv = [], ?array $phpOptions = null): array
+{
+    $phpOptions ??= gdServerOptions($php);
     $env = $extraEnv + getenv();
     $env['DB_NAME'] = $db['name'];
     $env['DB_HOST'] = $db['host'];
@@ -129,14 +215,17 @@ function startServer(string $php, string $root, array $db, int $port, array $ext
     $env['APP_ENV'] = $extraEnv['APP_ENV'] ?? 'test';
     $env['APP_PUBLIC_URL'] = $extraEnv['APP_PUBLIC_URL'] ?? 'http://127.0.0.1:' . $port . '/lab3';
     $env['QR_VERIFY_MAX_IP_FAILURES'] = $extraEnv['QR_VERIFY_MAX_IP_FAILURES'] ?? '5';
-    $logFile = tempnam(sys_get_temp_dir(), 'dmdsrv');
+    $logFile = createTestTempFile('dmdsrv');
     $process = proc_open(
-        [$php, '-S', '127.0.0.1:' . $port, $root . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'api_router.php'],
+        array_merge([$php], $phpOptions, ['-S', '127.0.0.1:' . $port, $root . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'api_router.php']),
         [0 => ['pipe', 'r'], 1 => ['file', $logFile, 'a'], 2 => ['file', $logFile, 'a']],
         $pipes,
         $root,
         $env
     );
+    if (is_resource($process)) {
+        testResources()->servers[(int) $process] = $process;
+    }
     for ($i = 0; $i < 50; $i++) {
         $socket = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
         if ($socket) {
@@ -216,6 +305,7 @@ function runCliTool(string $php, string $root, array $db, array $arguments, arra
 function stopServer($process): void
 {
     if (is_resource($process)) {
+        unset(testResources()->servers[(int) $process]);
         $status = proc_get_status($process);
         if (PHP_OS_FAMILY === 'Windows' && !empty($status['pid'])) {
             exec('taskkill /F /T /PID ' . (int) $status['pid'] . ' >NUL 2>&1');

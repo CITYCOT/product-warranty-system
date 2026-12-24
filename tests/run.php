@@ -340,6 +340,80 @@ check('verification URL keeps the token in the fragment', str_ends_with($qr['ver
     && !str_contains((string) parse_url($qr['verificationUrl'], PHP_URL_QUERY), $qrToken));
 check('LIKE patterns escape wildcards', likePattern('50%_off\\') === '%50\\%\\_off\\\\%');
 
+// Phase 6B: catalog prices, discounts, stock bands and inventory transitions.
+require_once __DIR__ . '/../api/helpers/catalog.php';
+check('price "499.99" is 49999 cents', parseMoneyCents('499.99', 'listPrice') === 49999);
+check('price "12.5" is 1250 cents', parseMoneyCents('12.5', 'listPrice') === 1250);
+check('whole-dollar integer price', parseMoneyCents(300, 'listPrice') === 30000);
+check('JSON float 279.5 is exactly 27950 cents', parseMoneyCents(279.5, 'listPrice') === 27950);
+check('JSON float 0.29 is exactly 29 cents (no binary rounding)', parseMoneyCents(0.29, 'listPrice') === 29);
+check('JSON float 19.99 is exactly 1999 cents', parseMoneyCents(19.99, 'listPrice') === 1999);
+check('price with surrounding spaces accepted', parseMoneyCents(' 10.00 ', 'listPrice') === 1000);
+expectCode('price with three decimals refused', 'VALIDATION_FAILED', static fn () => parseMoneyCents('1.999', 'listPrice'));
+expectCode('negative price refused', 'VALIDATION_FAILED', static fn () => parseMoneyCents('-1.00', 'listPrice'));
+expectCode('price in exponent form refused', 'VALIDATION_FAILED', static fn () => parseMoneyCents('1e3', 'listPrice'));
+expectCode('price with thousands separator refused', 'VALIDATION_FAILED', static fn () => parseMoneyCents('1,000.00', 'listPrice'));
+expectCode('boolean price refused', 'VALIDATION_FAILED', static fn () => parseMoneyCents(true, 'listPrice'));
+expectCode('zero price refused', 'VALIDATION_FAILED', static fn () => parseMoneyCents('0.00', 'listPrice'));
+check('zero accepted where allowed (acquisition cost)', parseMoneyCents('0', 'acquisitionCost', true, true) === 0);
+expectCode('price above 100000.00 refused', 'VALIDATION_FAILED', static fn () => parseMoneyCents('100000.01', 'listPrice'));
+check('price of exactly 100000.00 accepted', parseMoneyCents('100000.00', 'listPrice') === CATALOG_MAX_PRICE_CENTS);
+expectCode('missing required price refused', 'VALIDATION_FAILED', static fn () => parseMoneyCents(null, 'listPrice'));
+check('missing optional price is null', parseMoneyCents(null, 'salePrice', false) === null && parseMoneyCents('', 'salePrice', false) === null);
+check('cents to decimal string', centsToDecimal(49999) === '499.99' && centsToDecimal(5) === '0.05' && centsToDecimal(0) === '0.00' && centsToDecimal(null) === null);
+check('decimal string to cents', decimalToCents('499.00') === 49900 && decimalToCents('0.5') === 50 && decimalToCents(null) === null);
+check('10% discount on 499.99 -> 449.99', catalogDiscount(49999, 44999) === ['priceCents' => 44999, 'discountCents' => 5000, 'discountPercent' => 10]);
+check('discount percent is rounded down (9.99% shows 9%)', catalogDiscount(100000, 90010)['discountPercent'] === 9);
+check('no sale price: no discount', catalogDiscount(50000, null) === ['priceCents' => 50000, 'discountCents' => 0, 'discountPercent' => 0]);
+check('sale price not lower than price gives no discount', catalogDiscount(50000, 50000)['discountCents'] === 0);
+expectCode('sale price equal to the price refused', 'VALIDATION_FAILED', static fn () => assertValidSalePrice(1000, 1000));
+expectCode('sale price above the price refused', 'VALIDATION_FAILED', static fn () => assertValidSalePrice(1000, 1200));
+expectCode('lower sale price accepted', null, static fn () => assertValidSalePrice(1000, 999));
+check('staff discount of exactly 5% needs no manager', !discountRequiresManagerApproval(10000, 9500));
+check('staff discount of 5.01% needs a manager', discountRequiresManagerApproval(10000, 9499));
+check('staff discount limit is 5%', STAFF_DISCOUNT_LIMIT_PERCENT === 5);
+check('no discount needs no manager', !discountRequiresManagerApproval(10000, 10000) && !discountRequiresManagerApproval(10000, 12000));
+check('stock band: 0 units is out of stock', stockBand(0, 2) === 'out_of_stock');
+check('stock band: units up to the threshold are low stock', stockBand(1, 2) === 'low_stock' && stockBand(2, 2) === 'low_stock');
+check('stock band: above the threshold is in stock', stockBand(3, 2) === 'in_stock');
+check('stock band: threshold 0 never shows low stock', stockBand(1, 0) === 'in_stock');
+check('manual: in stock -> damaged allowed', inventoryManualTransitionAllowed('in_stock', 'damaged'));
+check('manual: damaged -> in stock goes through repair', !inventoryManualTransitionAllowed('damaged', 'in_stock') && inventoryManualTransitionAllowed('damaged', 'under_repair') && inventoryManualTransitionAllowed('under_repair', 'in_stock'));
+foreach (['reserved', 'sold', 'replaced', 'returned'] as $workflowStatus) {
+    $reachable = false;
+    foreach (INVENTORY_STATUSES as $from) {
+        $reachable = $reachable || inventoryManualTransitionAllowed($from, $workflowStatus);
+    }
+    check("manual changes never set {$workflowStatus}", !$reachable);
+}
+check('manual: sold, reserved and replaced units cannot be changed by hand', (INVENTORY_MANUAL_TRANSITIONS['sold'] ?? null) === null && (INVENTORY_MANUAL_TRANSITIONS['reserved'] ?? null) === null && (INVENTORY_MANUAL_TRANSITIONS['replaced'] ?? null) === null);
+check('system: in stock -> sold and -> replaced allowed', inventorySystemTransitionAllowed('in_stock', 'sold') && inventorySystemTransitionAllowed('in_stock', 'replaced'));
+check('system: sold -> in stock not allowed (returns go through "returned")', !inventorySystemTransitionAllowed('sold', 'in_stock') && inventorySystemTransitionAllowed('sold', 'returned'));
+check('returned units need a manager', inventoryTransitionRequiresManager('returned', 'in_stock') && !inventoryTransitionRequiresManager('damaged', 'under_repair'));
+check('every transition uses a known status', (static function (): bool {
+    foreach ([INVENTORY_MANUAL_TRANSITIONS, INVENTORY_SYSTEM_TRANSITIONS] as $map) {
+        foreach ($map as $from => $targets) {
+            if (!in_array($from, INVENTORY_STATUSES, true) || array_diff($targets, INVENTORY_STATUSES) !== []) {
+                return false;
+            }
+        }
+    }
+    return true;
+})());
+check('warranty registration statuses', INVENTORY_WARRANTY_STATUSES === ['in_stock', 'sold', 'replaced']);
+check('slug from a product name', catalogSlug('Samsung Galaxy S24 Ultra') === 'samsung-galaxy-s24-ultra');
+check('slug drops punctuation and repeated separators', catalogSlug('  Redmi Note 13 Pro+ (5G)!! ') === 'redmi-note-13-pro-5g');
+check('slug is cut at the length limit without a trailing dash', catalogSlug('abc def ghi', 7) === 'abc-def');
+check('valid slugs', validSlug('apple-iphone-13') && !validSlug('Apple-iPhone') && !validSlug('a--b') && !validSlug('-a') && !validSlug(''));
+check('specifications stored in a fixed order without empty values', normalizeSpecifications(['battery' => ' 5000 mAh ', 'display' => '6.7-inch', 'weight' => '']) === '{"display":"6.7-inch","battery":"5000 mAh"}');
+check('empty specifications are stored as nothing', normalizeSpecifications([]) === null && normalizeSpecifications(null) === null);
+expectCode('unknown specification refused', 'VALIDATION_FAILED', static fn () => normalizeSpecifications(['ram' => '8 GB']));
+expectCode('specifications as a list refused', 'VALIDATION_FAILED', static fn () => normalizeSpecifications(['a']));
+expectCode('non-text specification refused', 'VALIDATION_FAILED', static fn () => normalizeSpecifications(['battery' => 5000]));
+check('variant label: phone', variantLabel(8, 256, 'new') === '8 GB RAM · 256 GB · New');
+check('variant label: laptop with processor and 1 TB', variantLabel(16, 1024, 'refurbished', 'Intel Core i7') === 'Intel Core i7 · 16 GB RAM · 1 TB · Refurbished');
+check('variant label: condition only', variantLabel(null, null, 'used') === 'Used');
+
 // ---------------------------------------------------------------------------
 echo "\nPart 2 - database rules (temporary tables)\n";
 
@@ -386,7 +460,9 @@ if ($pdo instanceof PDO) {
             $pdo->exec("DELETE FROM `{$table}`");
         }
     };
-    $d = static fn (string $modifier): string => (new DateTimeImmutable('today'))->modify($modifier)->format('Y-m-d');
+    // Relative to the business date (BUSINESS_TIMEZONE), the "today" the rules compare against,
+    // so the boundary checks also hold between midnight in Mogadishu and midnight UTC.
+    $d = static fn (string $modifier): string => (new DateTimeImmutable(businessToday()))->modify($modifier)->format('Y-m-d');
 
     // Warranty overlap
     $reset();

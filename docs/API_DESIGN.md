@@ -725,3 +725,172 @@ QR verification (`POST /verification/qr`) still answers only `{codeRecognized,
 warrantyStatus, expiresOn}`, and `expiresOn` is null for a transferred
 warranty. A reissued, revoked, unknown or malformed code gets the same 404
 `QR_NOT_FOUND`.
+
+## Phase 6B contract changes (24 December 2026)
+
+Catalog management and serialized inventory. All new routes need a session;
+writes need the CSRF header like every other write. Customers get
+`403 FORBIDDEN` on all of them. Until migrations 007–009 are applied they
+answer `503 MIGRATION_REQUIRED`. Roles: [ROLE_PERMISSIONS.md](ROLE_PERMISSIONS.md#changes-in-phase-6b-store-catalog-and-inventory).
+The namespace is `/catalog-admin` because the public storefront (`/catalog`)
+is Phase 6C.
+
+### Money
+
+Prices are US dollars, stored as `DECIMAL(10,2)` and handled as whole cents in
+PHP (never floating point). Requests accept a JSON string (`"499.99"`) or
+number (`499.99`) with at most two decimals, from 0.01 to 100,000.00.
+Responses always use two-decimal strings. A variant's selling price (`price`)
+is its sale price when one is set, otherwise its original price
+(`listPrice`). The sale price must be lower than the original price
+(`422 SALE_PRICE_NOT_LOWER`); `discountPercent` is rounded down, so the store
+never advertises more than it gives. `priceIsDemo` is `true` until verified
+prices are entered (Phase 6C).
+
+### Catalog endpoints
+
+| Method and path | Roles | Purpose |
+|---|---|---|
+| `GET /catalog-admin/categories` | staff, manager, administrator | The six store categories (English and Somali names, product counts) |
+| `GET /catalog-admin/brands` | staff, manager, administrator | Brands with product counts |
+| `POST /catalog-admin/brands` | manager, administrator | `{name, slug?}`; `409 BRAND_EXISTS` (case-insensitive name or slug) |
+| `PATCH /catalog-admin/brands/{id}` | manager, administrator | `{name?, slug?, isActive?}`; a rename updates the brand text of its products |
+| `GET /catalog-admin/products` | staff, manager, administrator | Filters `q` (name, brand, model, SKU), `brandId`, `categoryId`, `status` (`published`, `draft`, `archived`, `all`; default: not archived), `featured`, `condition`, `stock` (`available`, `low`, `out`, `partial`), `sort` (`updated`, `name`, `stock`, `price`), `page`, `limit`. `meta.canEdit` tells the screen whether to offer editing |
+| `POST /catalog-admin/products` | manager, administrator | Requires `sku`, `brandId`, `categoryId`, `model`; optional `name` (default: brand and model), `slug` (default: generated and made unique), `descriptionEn`, `descriptionSo`, `specifications`, `releaseYear`, `warrantyDays`, `warrantySummaryEn`, `warrantySummarySo`, `isFeatured`. Created as a draft |
+| `GET /catalog-admin/products/{id}` | staff, manager, administrator | Product with `images`, `variants` (each with stock per status), `untrackedUnits` and `permissions` |
+| `PATCH /catalog-admin/products/{id}` | manager, administrator | Same fields as create |
+| `POST /catalog-admin/products/{id}/publish` | manager, administrator | `409 PRODUCT_INCOMPLETE` lists what is missing (brand, category, name, English description, an active variant) |
+| `POST .../unpublish`, `.../archive`, `.../restore` | manager, administrator | Archive also unpublishes and unfeatures; restore returns a draft. No delete |
+| `POST /catalog-admin/products/{id}/variants` | manager, administrator | `{sku, condition, ramGb?, storageGb?, processor?, listPrice, salePrice?, priceIsDemo?, warrantyDays?, lowStockThreshold?}` |
+| `PATCH /catalog-admin/variants/{id}` | manager, administrator | Same fields plus `isActive`; price changes are audited with old and new prices |
+| `POST /catalog-admin/products/{id}/images` | manager, administrator | Multipart: `image` (file), `altEn` (required), `altSo`, `sourceNote`, `makePrimary` (`1` or `0`) |
+| `PUT /catalog-admin/products/{id}/images/order` | manager, administrator | `{imageIds: [...]}`, every image of the product exactly once |
+| `PATCH /catalog-admin/images/{id}` | manager, administrator | `{altEn?, altSo?, sourceNote?, isPrimary: true?}` |
+| `POST /catalog-admin/images/{id}/file` | manager, administrator | Multipart `image`: replaces the picture, keeps description and position; old files are deleted |
+| `DELETE /catalog-admin/images/{id}` | manager, administrator | `204`; the next image becomes primary; files are deleted |
+
+Specifications are an object with optional text values (at most 200
+characters each) for `processor`, `display`, `battery`, `rearCamera`,
+`frontCamera`, `operatingSystem`, `connectivity` and `weight`; other keys are
+refused (`UNKNOWN_SPECIFICATION`). RAM, storage and a laptop's processor
+option are variant fields. Stock bands in product and variant answers:
+`in_stock`, `low_stock` (1 up to the variant's low-stock level),
+`out_of_stock`, and for a product without active variants `not_for_sale`.
+`available` is the total over all active variants. A variant's band uses its
+own low-stock level. The product band (changed in the final corrections):
+
+| Product band | When |
+|---|---|
+| `not_for_sale` | no active variant |
+| `out_of_stock` | no active variant has a unit in stock |
+| `low_stock` | some units in stock, and a variant that has units is at or below its own low-stock level |
+| `in_stock` | otherwise |
+
+A sold-out variant no longer makes the product `low_stock`. It is reported
+separately: `stock.someVariantsUnavailable` is `true` when units are in stock
+but at least one active variant has none (`stock.outOfStockVariants` counts
+them). The screens show the band with the available quantity and, next to it,
+a separate "Some variants unavailable" badge. List filters: `stock=low` is
+available > 0 with a low variant; `stock=partial` is available > 0 with a
+sold-out variant; `stock=out` is nothing available; `stock=available` is
+anything available.
+
+Images: JPEG, PNG or WebP only, checked by content (file information and
+image header must agree), at most 5 MB and 16 megapixels, 200 to 8000 pixels
+per side, at most 12 per product. Every upload is decoded and re-encoded with
+GD (EXIF orientation applied when the exif extension is present), so
+metadata and anything appended to the file are discarded. Stored as WebP
+(JPEG where WebP is unavailable): a large image (longest side 1200 px) and a
+thumbnail (400 px), with random 32-character names; the uploaded file name is
+never used. Without GD the upload answers `503 IMAGE_PROCESSING_UNAVAILABLE`.
+Errors: `413 IMAGE_TOO_LARGE`, `415 UNSUPPORTED_IMAGE_TYPE`, `422`
+(`IMAGE_TOO_SMALL`, `IMAGE_DIMENSIONS_TOO_LARGE`, `IMAGE_UNREADABLE`,
+`UPLOAD_FAILED`), `409 IMAGE_LIMIT_REACHED`, `409 PRODUCT_ARCHIVED`.
+
+### Inventory endpoints
+
+| Method and path | Roles | Purpose |
+|---|---|---|
+| `GET /inventory/summary` | staff, manager, administrator | Units per status, tracked and untracked counts, up to 25 low-stock variants |
+| `GET /inventory/units` | staff, manager, administrator | Tracked units; filters `q` (serial, either IMEI, product, SKU), `productId`, `variantId`, `status`, `condition` |
+| `POST /inventory/units` | staff, manager | `{variantId, serialNumber?, imei?, secondaryImei?, color?, acquiredOn?, acquisitionSource?, acquisitionCost? (manager), supplierReference?, notes?}`; starts `in_stock` |
+| `GET /inventory/units/{id}` | staff, manager, administrator | Unit with `history` (newest first), `currentWarrantyId`, `allowedTransitions` for the caller |
+| `PATCH /inventory/units/{id}` | staff, manager | Details only; `acquisitionCost` and `variantId` (re-grade within the same product, unit in the store) are manager-only. Identifiers cannot change |
+| `POST /inventory/units/{id}/status` | staff, manager | `{status, reason}` (reason at least 3 characters) |
+| `GET /inventory/legacy-units` | manager, administrator | Units registered before stock tracking (no variant, no stock status); filter `q`, paging. Each answer gives counts only (`warrantyCount`, `activeWarrantyCount`, `issuedAsReplacement`), never a customer, plus `linkBasis`, `linkStatus` and `allowedStatuses` |
+| `GET /inventory/legacy-units/{id}` | manager, administrator | One older unit with the product's active variants; `404` once it is linked |
+| `POST /inventory/legacy-units/{id}/link` | manager | `{variantId, status?, reason, confirm: true}` (final corrections) |
+
+Identifiers: a serial number or IMEI is required; a second IMEI needs a first
+one and must differ from it. No identifier may repeat, including a first IMEI
+of one unit used as the second IMEI of another, in either direction
+(`409 DUPLICATE_IDENTIFIER` naming the field). The check runs in the same
+transaction as the insert, with locking reads. The database's unique keys
+cover each column on its own (no two first IMEIs, no two second IMEIs, no two
+serial numbers); they cannot stop the same IMEI in the first column of one
+unit and the second column of another. Optional migration 010 adds an
+identifier registry (`product_item_imeis`, kept in step by triggers) that
+refuses that case in the database too, whichever program writes. Without
+010 the application check is the only cross-column guard. Acquisition cost is
+shown only to managers and administrators (`null` for staff).
+
+Linking an older unit (final corrections). Units registered before Phase 6B
+stay untracked until a manager links them; nothing links them automatically.
+The starting status comes from the unit's history, read again under locks in
+the linking transaction: issued as a finalized warranty replacement →
+`replaced`; any warranty, whether active, expired, revoked or transferred →
+`sold`. Only a unit with neither may be given an everyday status chosen by
+the manager (`in_stock`, `unavailable`, `damaged`, `under_repair`).
+Previously sold or warranted devices therefore never become stock. Errors:
+`422 VALIDATION_FAILED` with the detail code `CONFIRMATION_REQUIRED` without
+`confirm: true`, `VARIANT_MISMATCH` for a variant of another product, or
+`REQUIRED`/`INVALID_VALUE` for a short reason or a missing status;
+`409 VARIANT_INACTIVE`; `409 LEGACY_STATUS_FIXED` when another status is sent
+for a unit whose status comes from its history; `409 UNIT_ALREADY_TRACKED`.
+Warranty registration locks the same unit row, so the two cannot interleave.
+Warranties, owners, claims, repairs and replacements are not changed. Each
+link writes an inventory history entry (`legacy_linked`, with the variant and
+the basis) and an audit entry (`inventory.legacy_unit_linked`).
+
+Status changes by hand: in stock → unavailable, damaged, under repair;
+unavailable → in stock, damaged; damaged → under repair, unavailable; under
+repair → in stock, damaged, unavailable; returned → in stock, damaged, under
+repair, unavailable (manager only, `403 MANAGER_REQUIRED`). Other changes:
+`409 INVALID_TRANSITION`; the same status: `409 STATUS_UNCHANGED`; back to
+stock with an active warranty: `409 UNIT_UNDER_WARRANTY`; a unit registered
+before stock tracking: `409 UNIT_NOT_TRACKED`.
+
+### Changes to existing endpoints
+
+- `POST /warranties`: a tracked unit must be in stock, sold or issued as a
+  replacement (`409 UNIT_NOT_AVAILABLE` for damaged, under repair, reserved,
+  returned or unavailable units). Registering a warranty for an in-stock unit
+  marks it sold, in the same transaction, with a history entry
+  (`warranty_registered`). Untracked units behave exactly as before.
+- `POST /replacements/{id}/finalize`: a tracked replacement unit must be in
+  stock (`409 REPLACEMENT_ITEM_UNAVAILABLE`); it becomes `replaced` (issued as
+  a warranty replacement) with a history entry (`replacement_issued`).
+- `GET /product-items`: `imei` also matches the second IMEI; the
+  `eligible_for_warranty` filter leaves out tracked units that are not
+  available. Unit answers add `stockStatus`, `secondaryImei`, `color` and
+  `variantId` (all `null` for untracked units).
+- `POST /products/{id}/items`: also refuses an IMEI used as any unit's second
+  IMEI. Units registered here stay untracked.
+- `PATCH /products/{id}`: changing the brand or category text of a product
+  linked to the catalog answers `409 CATALOG_MANAGED` (edit it in the
+  catalog). Products not linked to the catalog keep the old rules.
+- `GET /dashboard`: `system.migrations` lists 007–010 (010 is optional:
+  the application works without it).
+- Any route that needs a session (final corrections): a request with an
+  unknown or stale session cookie answers `401` without any `Set-Cookie`.
+  Before, it sent an expiring cookie for the id it was given, and the browser
+  could apply that after a new sign-in had already set a fresh cookie (seen
+  as an intermittent Firefox sign-out in the end-to-end runner). A known
+  session that has expired, or holds no signed-in user, is still ended with an
+  expiring cookie, and signing out is unchanged.
+
+### Unchanged
+
+Warranty, claim, repair and replacement rules, QR verification, reports,
+notifications, CSV export, every Phase 5 permission, and authentication apart
+from the unknown-session answer above.

@@ -673,3 +673,138 @@ Automated checks are not physical or assistive-technology checks. Chrome,
 Safari, real phones, screen readers, browser text-only scaling and real email
 clients were not tested. See
 [docs/MANUAL_VERIFICATION.md](../docs/MANUAL_VERIFICATION.md).
+
+## Phase 6B changes (24 December 2026)
+
+Two new screens, reached from new navigation entries placed after the
+existing ones, so the four phone bottom-bar destinations of every role are
+unchanged (the new entries are under "More" on phones).
+
+### Store catalog (`?page=module&module=catalog`, `assets/js/catalog.js`)
+
+- **List:** search (name, model, SKU), filters for brand, category, status
+  (current, published, draft, archived, all), stock (available, low, out) and
+  sort order; each row shows the main photo (or the category illustration),
+  name, SKU, category, status and featured badges, lowest selling price and a
+  stock badge with the number of units in stock. A notice says that prices are
+  demonstration prices.
+- **Managers and administrators:** "Add a product" (draft), brand list and
+  "Add brand", and the product editor: details, display name, web address,
+  bilingual descriptions and coverage summaries, release year, standard
+  warranty, featured flag and the eight specification fields; Publish,
+  Unpublish, Archive (with confirmation) and Restore. If publishing is refused,
+  the screen lists what is missing.
+- **Variants and prices:** table of variants (label, SKU, selling price with
+  original price and discount, stock band, sold and repair counts) with an
+  inline editor; the discount is previewed while typing; server messages are
+  attached to the fields (for example "The sale price must be lower than the
+  original price").
+- **Photos:** gallery in display order with descriptions; upload (JPEG, PNG or
+  WebP up to 5 MB, checked in the browser and again on the server), English
+  and Somali descriptions, source note, main photo, move earlier or later,
+  edit, replace the file, remove (with confirmation).
+- **Staff:** the same screens read-only, plus "Receive stock".
+
+### Inventory (`?page=module&module=inventory`, `assets/js/inventory.js`)
+
+- Summary cards (available, repair or damaged, sold or issued, tracked units
+  and the number of older untracked units), a low-stock list, and a unit list
+  searchable by either IMEI, serial number, product or SKU and filterable by
+  status and condition.
+- **Staff and managers:** "Receive a unit" (product, variant, serial number,
+  IMEI for SIM 1 and SIM 2, colour, date, source, supplier reference, notes;
+  managers also enter the internal acquisition cost). The form opens with the
+  product chosen when reached from the catalog's "Receive stock".
+- **Unit record:** identifiers with copy buttons, details, link to its
+  warranty, status change limited to the allowed next statuses (with a
+  required reason), details editor (identifiers cannot change), and the full
+  history (received, status changes, edits, warranty registered, replacement
+  issued) with who and when.
+- **Administrators:** read-only, with acquisition costs visible.
+
+### Shared changes
+
+- `api.js` sends `FormData` bodies as multipart (photo uploads) without a JSON
+  content type.
+- `catalog-format.js`: money formatting from exact strings ("$1,234.50", never
+  floating point), discount preview, status, band, condition and source
+  labels in both languages, and the browser-side photo check.
+- New icons `tag` and `layers`; new styles for stock and publication badges,
+  the gallery and the unit history, built from the existing light and dark
+  tokens; print hides editing tools.
+- Translations for the navigation entries and every new API error and
+  validation code, in English and Somali (Somali wording to be reviewed by a
+  native speaker, like the earlier phases).
+
+### Tests added
+
+- `tests/frontend.html`: money, discount preview, labels in both languages,
+  badges, photo check, scoped form fields, translations of the new codes, and
+  loading of the three new modules.
+- `tests/e2e_runner.html` group `phase6b`: catalog list and filters, product
+  creation, variant with discount, refused sale price, synthetic photo upload
+  (drawn in the page), publication, staff read-only catalog, receiving a unit,
+  status change and history, duplicate IMEI, administrator read-only
+  inventory, customer refusal, and no horizontal overflow on four screens at
+  360, 390, 412, 768, 1366 and 1920 px in English light and Somali dark.
+- Group `roles`: the new navigation entries open for staff, managers and
+  administrators and are refused for customers.
+- Sign-in helpers: the runner now waits for the test frame to finish its
+  requests before switching accounts and confirms the new session through
+  `GET /me`. This addresses the most likely cause of the intermittent Firefox
+  failure in the `customer` group: a late request carrying the old session
+  cookie is answered with an expiring cookie that clears the new session. That
+  mechanism was reproduced step by step against the test server; the original
+  intermittent failure itself was not caught again.
+
+### Phase 6B final corrections
+
+- **Stock badges:** the catalog list and the product header show the band
+  with the available quantity ("Low stock · 5") and, when some active
+  variants have no units while others do, a separate badge "Some variants
+  unavailable" / "Noocyada qaar waa dhammaadeen". A sold-out variant no longer
+  turns the product into "Low stock"; "Low stock" now means a variant with
+  units is at or below its own low-stock level. The variant table keeps each
+  variant's own band. New list filter "Some variants unavailable"
+  (`stock=partial`). Long stock labels wrap inside their cell (the Somali
+  badge was cut off at 360 and 768 px before this fix; found in the review
+  screenshots). Long serial numbers in the inventory and older-unit tables
+  wrap inside the card on phones (found by the new card-edge check in Edge at
+  360 px).
+- **Older units:** managers and administrators see "Older units (not
+  tracked)" on the inventory page when there are any, with a search by IMEI,
+  serial number, product or SKU. A unit's page
+  (`?page=module&module=inventory&legacy=ID`) shows the product, identifiers
+  and history counts (no customer names). Managers link it to a variant with
+  a reason and a required confirmation box. When the unit has warranty or
+  replacement history, the status is shown as fixed ("Sold" or "Issued as a
+  replacement") and cannot be changed; otherwise the manager chooses in stock,
+  unavailable, damaged or under repair. The unit's history then shows
+  "Linked to stock tracking" with the basis. Administrators see the page
+  read-only.
+- **Somali wording** in the catalog and inventory screens was revised for
+  natural, consistent language: "qalab" for a unit of stock (instead of the
+  literal "unug"), "Alaabta dukaanka" (store catalog), "Ku dabaq" (apply
+  filters), "Agabka la heli karo" (available units), "Qalabka waa lagu daray
+  kaydka." (unit received), "Xadka kaydka hoose" (low-stock level), "Kaydku wuu
+  yar yahay" (low stock), "Kaydku wuu dhammaaday" (out of stock), "Meel dhig"
+  and "Meel la dhigay" (archive, archived), "Waxyeelloobay" (damaged). Older
+  replacement screens from Phase 5 still use "unug" in a few places; they were
+  left unchanged for the native-speaker review rather than changed outside
+  this phase's screens.
+- **Print:** printing a product page or a unit record (browser print) leaves
+  out navigation, filters, forms, the status-change and linking cards and copy
+  buttons, keeps badges readable without colour, and lets long identifiers
+  wrap instead of being cut off.
+- **Sessions:** see "Changes to existing endpoints" in `docs/API_DESIGN.md`. A
+  request with an unknown session cookie now gets `401` without a cookie, so a
+  late request from the previous account can no longer clear a new sign-in.
+  The runner's synchronization above is kept.
+- **Tests:** `tests/frontend.html` (mixed-availability badges, the four
+  distinct states, Somali wording, new error codes), `tests/e2e_runner.html`
+  (partial and available filters, the older-unit flow for manager and
+  administrator, the older-unit search, layout of the older-unit screen, and
+  on every Phase 6B screen at every width checks for cut-off labels, for
+  buttons, badges and identifiers extending past their card, and for fully
+  visible identifiers), `tests/print_check.php` (product page and unit
+  record).

@@ -492,7 +492,10 @@ check('A failed message is not sent again automatically', (json_decode($out, tru
 
 // TLS: an SMTP server with a self-signed certificate is refused.
 $tlsPort = random_int(19500, 19999);
-$sink = proc_open([$php, $root . '/tests/tls_sink.php', (string) $tlsPort, '12'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $sinkPipes, $root);
+// The certificate file is created (and later removed) here: the sink is
+// stopped from outside, so its own shutdown function would never run.
+$tlsPemFile = createTestTempFile('dmdtls');
+$sink = proc_open([$php, $root . '/tests/tls_sink.php', (string) $tlsPort, '12', $tlsPemFile], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $sinkPipes, $root);
 $ready = trim((string) fgets($sinkPipes[1]));
 if ($ready === 'ready') {
     $tlsItem = $newItem();
@@ -511,6 +514,8 @@ if ($ready === 'ready') {
 fclose($sinkPipes[1]);
 fclose($sinkPipes[2]);
 proc_close($sink);
+removeTestTempFile($tlsPemFile);
+check('The temporary TLS certificate file is removed after the check', !is_file($tlsPemFile), $tlsPemFile);
 
 $inside = $root . DIRECTORY_SEPARATOR . 'p5c-capture-' . bin2hex(random_bytes(3));
 [$code, $out] = runCliTool($php, $root, $db, ['-r', 'require "api/config/config.php"; require "api/helpers/mailer.php"; try { deliverMail(new MailMessage("x@example.test", "X", "s", "<p>h</p>", "t", mailMessageId("probe"), "en")); echo "delivered"; } catch (MailDeliveryException $e) { echo "refused: ", $e->getMessage(); }'], ['MAIL_TRANSPORT' => 'capture', 'MAIL_CAPTURE_DIR' => $inside]);

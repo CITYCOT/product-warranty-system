@@ -1314,3 +1314,249 @@ rejected-claim sentence, updated documentation and this commit.
   link is not cancelled when another link opens. Its result is ignored on
   screen.
 - **Somali:** the new sentences still need a native-speaker review.
+
+## Lab 06 — Phase 6B: store catalog, inventory and product management (2026-12-24)
+
+### Trigger
+
+After the read-only Phase 6A architecture review, the user approved
+implementation of Phase 6B only. They asked for:
+
+- additive migrations (007 and later) for the catalog, variants, prices,
+  photos, categories, brands, serialized inventory and its history;
+- money as DECIMAL; existing warranty, claim, repair and replacement links
+  protected; dependencies and rollback documented;
+- serialized units with primary and secondary IMEI and no duplicate
+  identifiers, eight stock statuses with safe transitions, stock derived
+  from units; no sales, checkout or payment;
+- product and inventory administration screens and REST API respecting the
+  approved roles, archiving instead of deleting, with audit records;
+- validated, re-encoded photos with no hotlinking or downloaded assets;
+- a separate, repeatable seed for the 47 store models without fabricated
+  specifications, plus small synthetic fixtures;
+- the existing design, English and Somali, light and dark, no overflow from
+  360 to 1920 px;
+- the full regression in Edge and Firefox, an investigation of the
+  intermittent Firefox failure, the documentation, and a review package; no
+  commit or push.
+
+### What changed
+
+- **Database:** migrations `007_catalog_foundation.sql` (categories, brands,
+  catalog columns on `products`), `008_product_variants_images.sql`
+  (variants with DECIMAL prices and CHECK constraints, photos) and
+  `009_inventory_units.sql` (tracked units, identifier index table, status
+  history). Each has a documented rollback; `database/database.sql` matches
+  a fresh install.
+- **API:** `CatalogController`, `ProductImageController`,
+  `InventoryController`, helpers `catalog.php`, `images.php` and
+  `inventory.php`; warranty registration and replacement finalization update
+  tracked units in the same transaction; the old product form refuses
+  catalog-managed products.
+- **Seed:** `cli/catalog_seed.php` with `database/catalog/catalog_plan.json`
+  (47 models: 35 smartphones, 12 laptops; names, brands, categories, SKUs
+  only) and `fixtures.json` (fictional "Sample" brands with demonstration
+  prices and synthetic units). Dry run by default; protected databases
+  refused.
+- **Frontend:** "Store catalog" and "Inventory" screens (`catalog.js`,
+  `inventory.js`, `catalog-format.js`), new icons, styles, translations;
+  multipart uploads in `api.js`.
+- **Tests:** `tests/phase6b_integration.php`, `tests/phase6b_migrations.php`,
+  59 business-rule checks, 26 frontend unit checks, the E2E group `phase6b`
+  (173 checks), navigation checks in `roles`, and safer account switching in
+  the E2E runner.
+- **Docs:** API design, database design, migrations README, requirements
+  (FR-17 to FR-23), role permissions, deployment, API tests, both READMEs.
+
+### Problems found during the work
+
+1. **First full integration run: 721 passed, 9 failed.** All nine were
+   mistakes in my new test expectations, not in the code: `??` on values
+   that are legitimately `null`, a discount I had expected as 9% that is
+   exactly 10%, stock counts that ignored a re-graded unit and the
+   replacement unit, and the number of seed audit rows. Each expectation was
+   corrected after checking the data.
+2. **A cloned test client deleted the shared cookie file** when the clone was
+   destroyed. The tests now send a request without the CSRF token instead
+   of cloning.
+3. **Firefox E2E: two failures in the photo upload check.** The gallery
+   thumbnail is lazy-loaded and was below the fold, so it never loaded. The
+   test now scrolls the gallery into view before checking the image.
+4. **Documentation and form limits drifted from the migrations** (two column
+   types; some `maxLength` values). Both now match the server.
+5. **The intermittent Firefox failure from Phase 5E.** A scratch script
+   reproduced a mechanism: a late request with the old session cookie gets an
+   expiring `Set-Cookie` that removes the new session in the same browser.
+   The E2E runner now waits for the test frame to go quiet and confirms the
+   account with `GET /me`. The original flake did not recur, so this is the
+   most likely cause, not a proven one. The application's authentication
+   code was not changed; a possible change is listed for Phase 6C.
+6. **Tooling:** `gd` is disabled in the local `php.ini`; tests load it with a
+   command-line flag instead of changing XAMPP. There is no Node.js, so the
+   JavaScript is checked through the browser test pages.
+
+### Verification (assistant-run, disposable `test` database)
+
+| Suite | Result |
+|---|---|
+| `php -l` | 68 files, 0 errors |
+| Business rules / API integration / data audit | 183 / 731 / 11 passed, 0 failed |
+| Frontend unit page | 291 passed in Edge, 291 in Firefox |
+| Keyboard check / print check | 92 passed / Edge 28 and Firefox 21 passed, 0 failed |
+| Postman replay | 137 tests: 136 passed, 1 skipped (HttpOnly), 0 failed |
+| E2E, headless Edge | 2101 passed, 0 failed; 0 integrity findings; 0 PHP warnings |
+| E2E, headless Firefox | 2101 passed, 0 failed; 0 integrity findings; 0 PHP warnings |
+| Migrations | applied twice on the `c0815da` schema and data: data unchanged; rollback returns the exact earlier schema and data |
+
+- **No assertion was removed or loosened.** The E2E runner's sign-in now
+  checks more (the confirmed account), not less.
+- **Unchanged:** `dammaanad_db`, `dammaanad_test`, `app/`,
+  `stitch-reference/`, Apache, XAMPP and `php.ini`, the firewall, scheduled
+  tasks, Git settings. Nothing was committed, pushed or deployed.
+- Screenshots and logs are in a review ZIP outside the repository.
+
+### Remaining limitations
+
+- **Content:** catalog models have no specifications, variants or prices
+  yet; the fixtures are fictional and their prices are demonstration prices.
+- **Hosting:** photos need `gd` on LXI; storage use is estimated, not
+  measured.
+- **Browsers and devices:** headless Edge and Firefox on Windows only; phone
+  widths are emulated.
+- **Print:** no automated print check for the new screens.
+- **Older units:** the 13 seeded units stay untracked; there is no action yet
+  to attach them to variants.
+- **Somali:** the new wording needs a native-speaker review.
+
+## Lab 06 — Phase 6B final corrections and regression review (2026-12-24/25)
+
+**Request:** the user accepted Phase 6B subject to eight corrections: stock
+display for mixed availability, Somali wording, identifier integrity, a
+controlled workflow for older units, test cleanup, print and responsive
+checks, a review of the Firefox session race, and a final verification with
+a review package. Restrictions: no change to `dammaanad_db` or
+`dammaanad_test`, disposable databases only, no Apache, XAMPP, firewall or
+hosting changes, no external email, no commit, push or deployment, and no
+Phase 6C.
+
+**Correction to my earlier report.** The first Phase 6B package said
+migration 009 added an identifier table keeping every IMEI unique in both
+slots. That was wrong: 009 has one unique key per column, and cross-column
+uniqueness was enforced only by the API. Migration 010 now adds it in the
+database.
+
+### What changed
+
+1. **Stock display.** "Low stock" is now based only on variants that have
+   units, each against its own level. A separate `someVariantsUnavailable`
+   flag and badge ("Some variants unavailable" / "Noocyada qaar waa
+   dhammaadeen") report sold-out variants while units remain. A new
+   `stock=partial` filter was added.
+2. **Somali.**
+   - The catalog and inventory screens now use "qalab" for a unit, and the
+     suggested terms were applied.
+   - Labels, statuses and error messages were reworded for natural,
+     consistent language.
+   - Phase 5 screens were not changed (38 lines still say "unug"); they are
+     left for the native-speaker review.
+3. **Identifier integrity.** I confirmed that the per-column unique keys
+   cannot stop cross-column duplicates.
+   - **Migration 010 (optional).** It adds the `product_item_imeis` registry
+     (IMEI primary key) and three single-statement triggers (insert;
+     release, then claim on update).
+   - **Safety steps.** A preflight lists existing duplicates; a privilege
+     probe runs first; the backfill is repeatable; a rollback is included.
+   - **Kept as before.** The application check and its locking. Tests cover
+     direct SQL, reversed identifiers, swaps, and two connections racing.
+4. **Older units.** Managers link them one at a time, with a confirmation
+   and a reason.
+   - **Status from history, read under locks:** replaced if issued as a
+     finalized replacement, sold if any warranty exists; otherwise the
+     manager chooses an everyday status.
+   - **Records:** a history event and an audit entry. Warranties, owners,
+     claims, repairs and replacements are unchanged.
+   - **Screens:** list (with search), detail and form. Administrators get a
+     read-only view.
+5. **Test cleanup.**
+   - A registry in `tests/support.php` removes only the temp files and
+     servers that the current process created.
+   - The TLS sink no longer leaves its certificate.
+   - The print check no longer recreates its cookie jar after removing it.
+   - `--serve` stops cleanly on Ctrl+C or when its server stops.
+   - Temp-folder listings before and after the final run are identical.
+6. **Print and layout.**
+   - Print checks were added for the product page and the unit record.
+   - Printing hides the page tools and wraps identifiers.
+   - A new E2E check flags buttons, badges and identifiers that extend past
+     their card. It found a real defect: the Somali "some variants
+     unavailable" badge was cut off at 360 and 768 px, first seen in the
+     review screenshots and then reproduced by the check. In the full Edge
+     run it also found long serial numbers running past the card in the
+     inventory tables at 360 px. Both are fixed (scoped to the Phase 6B
+     screens).
+7. **Session race.** With the reproduced mechanism as evidence, the
+   application now answers an unknown session cookie with 401 and no
+   cookie. Seven checks cover it; known empty or expired sessions and
+   sign-out are unchanged. The runner's synchronization is kept.
+8. **Two older test date bugs.** `tests/run.php` and one integration check
+   compared server results with the PHP or UTC date instead of the business
+   date (Africa/Mogadishu), so they failed between 00:00 and 03:00 local
+   time, when an earlier run in this round started. Both now use the
+   business date, as the application does. No assertion was relaxed.
+
+### Results (final code, one sequential run)
+
+| Check (disposable `test` database, synthetic data) | Result |
+|---|---|
+| `php -l` | 69 files, 0 errors |
+| `tests/run.php` | 183 passed, 0 failed |
+| `tests/api_integration.php` (Phase 6B, final corrections, migrations 001–010 and the upgrade and rollback test) | 799 passed, 0 failed (731 before the corrections) |
+| `tests/frontend.html` | 300 passed in Edge, 300 in Firefox (291 before) |
+| `tests/postman_replay.php` | 137 tests: 136 passed, 1 skipped (HttpOnly cookie not readable in a browser), 0 failed |
+| `tests/keyboard_check.php` | 92 passed |
+| `tests/print_check.php` | Edge 42, Firefox 30 passed (28 and 21 before; new: product page and unit record) |
+| `tests/data_audit.php` | 11 passed |
+| `tests/e2e_replay.php` | 2343 passed, 0 failed, 0 integrity findings, 0 PHP warnings, in Edge and in Firefox (2101 before; group `phase6b`: 415, was 173) |
+
+- **No assertion was removed or loosened.** Two test setups were made
+  robust (searching for the test's own rows instead of relying on page 1);
+  each now asserts more.
+- **Unchanged:** `dammaanad_db`, `dammaanad_test`, `app/`,
+  `stitch-reference/`, Apache, XAMPP, `php.ini`, the firewall, scheduled
+  tasks, Git settings. Nothing was committed, pushed or deployed; no email
+  was sent.
+
+### Remaining limitations
+
+- Migration 010 needs the `TRIGGER` privilege on LXI (not verified there).
+  Without 010, cross-column IMEI uniqueness relies on the application check.
+- The registry covers IMEIs, not serial numbers.
+- The Somali wording still needs a native-speaker review.
+- The link between the session fix and the original intermittent Firefox
+  failure is the most likely explanation, not proven: the failure was never
+  caught again.
+- Print-media measurements run in Edge only.
+
+## Lab 06 — Phase 6B finalization before commit (2026-12-25)
+
+**Request:** part of a larger assignment. Verify that the working tree
+matches the reviewed Phase 6B package, review migration 010 (preflight
+failures, duplicates, missing trigger privileges, interrupted runs and
+restores; check the registry against the units in both directions), keep a
+tested application fallback, then commit and push Phase 6B only.
+
+**Done:**
+- The working tree diff was byte-identical to the reviewed package.
+- **Review finding:** after a restore without triggers or an interrupted
+  run, a rerun of 010 kept stale registry rows and could fail, or leave the
+  registry wrong.
+- **Fix:** section B now runs a conflict guard, then the privilege probe;
+  creates the triggers before filling the registry; removes stale registry
+  rows; and verifies exactly in both directions. The schema is unchanged.
+- 17 new checks cover the restore-without-triggers scenario with the
+  application fallback, the conflict stop, the rerun repair, the interrupted
+  run and the statement order.
+- API integration: 816 passed, 0 failed.
+- A missing TRIGGER privilege was not exercised at runtime (that would need
+  a second MariaDB account, a server-level change). It is covered by the
+  statement-order check and the probe design.

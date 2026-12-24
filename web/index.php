@@ -16,7 +16,7 @@ $supportedModules = [
     'customers', 'products', 'warranty-registration', 'warranty-lookup',
     'qr-verification', 'claims', 'repairs', 'replacements', 'reports',
     'users-and-roles', 'settings', 'my-warranties', 'submit-claim',
-    'claim-tracking', 'profile', 'notifications',
+    'claim-tracking', 'profile', 'notifications', 'catalog', 'inventory',
 ];
 $moduleInput = $_GET['module'] ?? '';
 $module = is_string($moduleInput) && in_array($moduleInput, $supportedModules, true)

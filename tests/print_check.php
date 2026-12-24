@@ -105,7 +105,10 @@ register_shutdown_function(static function () use (&$server, &$edge, $pdo, $serv
 });
 
 // ---------------------------------------------------- synthetic report data
-$cookie = tempnam(sys_get_temp_dir(), 'dmdprn');
+// One registered cookie jar for every request below. $call captures the path by
+// value, and curl rewrites the jar after each request, so it is removed only once,
+// after the last request (or by the shutdown cleanup if the check stops early).
+$cookie = createTestTempFile('dmdprn');
 $csrf = '';
 $call = static function (string $method, string $path, ?array $body = null) use ($base, $cookie, &$csrf): array {
     $curl = curl_init($base . '/api/v1' . $path);
@@ -141,9 +144,33 @@ for ($i = 1; $i <= 130; $i++) {
         $rows[] = ['reference' => sprintf('W-%06d', $warranty['data']['id']), 'serial' => $serial];
     }
 }
-@unlink($cookie);
 printCheck('130 synthetic warranties registered through the API for the report', count($rows) === 130, (string) count($rows));
 $cardWarrantyId = (int) substr($rows[0]['reference'], 2);
+
+// Phase 6B final corrections: a catalog product with a variant and a dual-SIM
+// unit (synthetic) for the catalog and inventory print checks.
+$csrf = '';
+[$status, $body] = $call('POST', '/auth/session', ['email' => $accounts['manager']['email'], 'password' => $accounts['manager']['password']]);
+$csrf = (string) ($body['data']['csrfToken'] ?? '');
+[, $categoryList] = $call('GET', '/catalog-admin/categories');
+$phonesCategory = 0;
+foreach ($categoryList['data'] ?? [] as $category) {
+    if (($category['slug'] ?? '') === 'smartphones') {
+        $phonesCategory = (int) $category['id'];
+    }
+}
+[, $brand] = $call('POST', '/catalog-admin/brands', ['name' => 'Sample Print']);
+[, $catalogProduct] = $call('POST', '/catalog-admin/products', ['sku' => 'PH-PRINT-CAT', 'brandId' => (int) ($brand['data']['id'] ?? 0), 'categoryId' => $phonesCategory,
+    'model' => 'Print Phone', 'descriptionEn' => 'Synthetic product for the print check.', 'descriptionSo' => 'Alaab tijaabo ah oo loogu talagalay hubinta daabacaadda.',
+    'specifications' => ['display' => '6.1-inch (test)', 'battery' => '4000 mAh (test)']]);
+$catalogProductId = (int) ($catalogProduct['data']['id'] ?? 0);
+[, $catalogVariant] = $call('POST', '/catalog-admin/products/' . $catalogProductId . '/variants', ['sku' => 'PH-PRINT-CAT-N-8-256', 'condition' => 'new', 'ramGb' => 8, 'storageGb' => 256, 'listPrice' => '499.00', 'salePrice' => '449.00', 'lowStockThreshold' => 2]);
+$printImei = luhnImei('35693803564380');
+$printImei2 = luhnImei('35693803564381');
+[, $printUnit] = $call('POST', '/inventory/units', ['variantId' => (int) ($catalogVariant['data']['id'] ?? 0), 'imei' => $printImei, 'secondaryImei' => $printImei2, 'serialNumber' => 'SN-PRT-CAT-0001', 'color' => 'Graphite']);
+$printUnitId = (int) ($printUnit['data']['id'] ?? 0);
+removeTestTempFile($cookie);
+printCheck('Synthetic catalog product, variant and dual-SIM unit created for the catalog and inventory print checks', $catalogProductId > 0 && $printUnitId > 0, $catalogProductId . ' / ' . $printUnitId);
 
 // ----------------------------------------------------------------- browser
 $edge = $browser === 'firefox' ? new FirefoxSession($firefoxPath) : new EdgeSession($edgePath);
@@ -188,6 +215,27 @@ $printMediaState = static function (EdgeSession|FirefoxSession $edge, string $se
     return is_array($state) ? $state : [];
 };
 $isLight = static fn (string $rgb): bool => preg_match_all('/\d+/', $rgb, $m) >= 3 && min(array_map('intval', array_slice($m[0], 0, 3))) >= 245;
+/** Phase 6B final corrections: a whole module page printed with the browser's own print (Edge print media at the A4 content width). */
+$printScreenState = static function (EdgeSession|FirefoxSession $edge): ?array {
+    if ($edge instanceof FirefoxSession) {
+        echo "  NOTE  print-media measurements run in Edge only (WebDriver BiDi has no print-media emulation)\n";
+        return null;
+    }
+    $edge->send('Emulation.setEmulatedMedia', ['media' => 'print']);
+    $edge->send('Emulation.setDeviceMetricsOverride', ['width' => 703, 'height' => 1000, 'deviceScaleFactor' => 1, 'mobile' => false]);
+    usleep(400000);
+    $state = $edge->evaluate('(() => { const view = document.querySelector("#moduleView"); const shown = (n) => n.offsetParent !== null || getComputedStyle(n).position === "fixed" && getComputedStyle(n).display !== "none"; return {
+        page: getComputedStyle(document.body).backgroundColor,
+        overflow: document.documentElement.scrollWidth - 703,
+        chrome: [...document.querySelectorAll(".sidebar, .topbar, .bottom-nav")].filter(shown).length,
+        tools: [...view.querySelectorAll(".module-actions, .module-disclosure, .copy-button, form, #unitStatusCard, #legacyLinkCard, .gallery-tools")].filter(shown).map((n) => n.id || n.className).slice(0, 5),
+        clippedIdentifiers: [...view.querySelectorAll(".identifier")].filter((n) => n.offsetParent !== null && (n.scrollWidth > n.clientWidth + 1 || n.getBoundingClientRect().right > 704)).length,
+        identifiers: [...view.querySelectorAll(".identifier")].filter((n) => n.offsetParent !== null).map((n) => n.textContent.replace(/\\s/g, ""))
+    }; })()');
+    $edge->send('Emulation.clearDeviceMetricsOverride');
+    $edge->send('Emulation.setEmulatedMedia', ['media' => '']);
+    return is_array($state) ? $state : [];
+};
 $isDark = static fn (string $rgb): bool => preg_match_all('/\d+/', $rgb, $m) >= 3 && max(array_map('intval', array_slice($m[0], 0, 3))) <= 90;
 
 $files = [];
@@ -270,6 +318,47 @@ try {
     printCheck('No row is split across two pages (reference and serial on the same page)', $split === [], implode(',', array_slice($split, 0, 5)));
     printCheck('No blank pages', array_reduce($texts, static fn (bool $ok, string $t): bool => $ok && strlen($t) > 40, true));
     printCheck('The printout says how many rows it holds', str_contains($texts[0] ?? '', 'All' . $total . 'matchingwarranties'));
+
+    // 4. Phase 6B final corrections: catalog product page, staff (read-only), Somali, light.
+    echo "== Catalog product page (staff, light theme, Somali; browser print)\n";
+    $signIn($edge, $accounts['staff'], 'light', 'so');
+    $edge->navigate($base . '/web/?page=module&module=catalog&id=' . $catalogProductId);
+    printCheck('Somali product page opens', (bool) $edge->waitFor('document.querySelector(".catalog-header-card") && document.querySelector("#catalogVariants") && document.documentElement.lang === "so"', 30));
+    usleep(800000);
+    $state = $printScreenState($edge);
+    if ($state !== null) {
+        printCheck('Printed product page is light and fits the A4 content width', $isLight((string) ($state['page'] ?? '')) && ($state['overflow'] ?? 99) <= 1, ($state['page'] ?? '') . ' overflow ' . ($state['overflow'] ?? '?'));
+        printCheck('Navigation and page tools are not printed', ($state['chrome'] ?? 1) === 0 && ($state['tools'] ?? ['?']) === [], json_encode($state['tools'] ?? null));
+    }
+    $pdf = $edge->printToPdf();
+    file_put_contents($files['catalog'] = $outDir . DIRECTORY_SEPARATOR . 'catalog-product-A4-somali' . $suffix . '.pdf', $pdf);
+    $catalogPdf = pdfInspect($pdf);
+    $catalogText = implode('', array_map(static fn (array $p): string => compactText($p['text']), $catalogPdf['pages']));
+    printCheck('Product page PDF pages are A4 portrait', $catalogPdf['pages'] !== [] && array_reduce($catalogPdf['pages'], static fn (bool $ok, array $p): bool => $ok && isA4($p), true), count($catalogPdf['pages']) . ' page(s)');
+    printCheck('Product page PDF shows the product, SKU, price and Somali headings', str_contains($catalogText, 'PrintPhone') && str_contains($catalogText, 'PH-PRINT-CAT-N-8-256') && str_contains($catalogText, '$449.00') && str_contains($catalogText, 'Noocyadaiyoqiimayaasha'), mb_substr($catalogText, 0, 120));
+    printCheck('Product page PDF has no on-screen buttons', !str_contains($catalogText, 'Kunoqoliiskaalaabta') && !str_contains($catalogText, 'Gelikayd'));
+
+    // 5. Inventory unit record, manager, dark theme, English.
+    echo "== Inventory unit record (manager, dark theme, English; browser print)\n";
+    $signIn($edge, $accounts['manager'], 'dark', 'en');
+    $edge->navigate($base . '/web/?page=module&module=inventory&id=' . $printUnitId);
+    printCheck('Unit record opens', (bool) $edge->waitFor('document.querySelector("#moduleView .record-header") && document.querySelector("#unitHistory") && document.querySelector("#unitStatusForm")', 30));
+    usleep(800000);
+    $state = $printScreenState($edge);
+    if ($state !== null) {
+        printCheck('Printed unit record is light in dark mode and fits the A4 content width', $isLight((string) ($state['page'] ?? '')) && ($state['overflow'] ?? 99) <= 1, ($state['page'] ?? '') . ' overflow ' . ($state['overflow'] ?? '?'));
+        printCheck('The status form, details editor and copy buttons are not printed', ($state['chrome'] ?? 1) === 0 && ($state['tools'] ?? ['?']) === [], json_encode($state['tools'] ?? null));
+        printCheck('Both IMEIs and the serial number are printed in full (nothing clipped)', ($state['clippedIdentifiers'] ?? 1) === 0
+            && in_array($printImei, $state['identifiers'] ?? [], true) && in_array($printImei2, $state['identifiers'] ?? [], true), json_encode($state['identifiers'] ?? null));
+    }
+    $pdf = $edge->printToPdf();
+    file_put_contents($files['unit'] = $outDir . DIRECTORY_SEPARATOR . 'inventory-unit-A4-dark-theme' . $suffix . '.pdf', $pdf);
+    $unitPdf = pdfInspect($pdf);
+    $unitText = implode('', array_map(static fn (array $p): string => compactText($p['text']), $unitPdf['pages']));
+    printCheck('Unit record PDF pages are A4 portrait', $unitPdf['pages'] !== [] && array_reduce($unitPdf['pages'], static fn (bool $ok, array $p): bool => $ok && isA4($p), true), count($unitPdf['pages']) . ' page(s)');
+    printCheck('Unit record PDF holds both IMEIs, the serial number, the status and the history', str_contains($unitText, $printImei) && str_contains($unitText, $printImei2)
+        && str_contains($unitText, 'SN-PRT-CAT-0001') && str_contains($unitText, 'Instock') && str_contains($unitText, 'Receivedintostock'), mb_substr($unitText, 0, 160));
+    printCheck('Unit record PDF has no editing tools', !str_contains($unitText, 'Changestatus') && !str_contains($unitText, 'Editunitdetails') && !str_contains($unitText, 'Backtoinventory'));
 } catch (Throwable $error) {
     printCheck('Print check stopped: ' . $error->getMessage(), false);
 }
