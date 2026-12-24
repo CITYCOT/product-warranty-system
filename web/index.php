@@ -98,6 +98,9 @@ if ($hstsSeconds > 0 && $servedOverHttps) {
 </head>
 <body data-page="<?= e($page) ?>">
 <div id="toastRegion" class="toast-region" aria-live="polite" aria-relevant="additions"></div>
+<!-- Phase 5E: one short, targeted announcement when a screen has finished loading
+     (instead of making whole screens live regions). -->
+<div id="screenAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 <div id="loadingOverlay" class="loading-overlay" hidden>
     <span class="spinner" aria-hidden="true"></span>
     <span data-i18n="common.loading">Loading your workspace…</span>

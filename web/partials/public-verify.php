@@ -11,7 +11,7 @@
             </button>
         </div>
     </header>
-    <main id="publicVerifyRoot" class="public-verify-content" aria-live="polite">
+    <main id="publicVerifyRoot" class="public-verify-content">
         <p class="muted" data-i18n="qr.loading">Loading warranty verification…</p>
     </main>
     <footer class="public-verify-footer">

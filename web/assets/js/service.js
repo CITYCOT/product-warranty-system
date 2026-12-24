@@ -80,8 +80,33 @@ function truncate(text, length = 90) {
     return value.length > length ? `${value.slice(0, length - 1)}…` : value;
 }
 
+function unitParts(serialNumber, imei) {
+    return [imei ? `IMEI ${formatImei(imei)}` : "", serialNumber ? `S/N ${serialNumber}` : ""].filter(Boolean);
+}
+
 function unitText(serialNumber, imei) {
-    return [imei ? `IMEI ${formatImei(imei)}` : "", serialNumber ? `S/N ${serialNumber}` : ""].filter(Boolean).join(" · ") || "—";
+    return unitParts(serialNumber, imei).join(" · ") || "—";
+}
+
+/**
+ * Phase 5E: the same text as unitText(), with the IMEI and the serial number
+ * in their own spans. On phone cards each identifier then wraps onto its own
+ * line as a whole instead of running past the card edge (see app.css).
+ */
+function unitIdentifiers(tag, className, serialNumber, imei) {
+    const element = node(tag, className);
+    const parts = unitParts(serialNumber, imei);
+    if (!parts.length) {
+        element.textContent = "—";
+        return element;
+    }
+    parts.forEach((part, index) => {
+        const id = node("span", "unit-id", part);
+        // The separator stays with the identifier before it, so a line never starts with "·".
+        if (index < parts.length - 1) id.append(node("span", "unit-separator", " · "));
+        element.append(id);
+    });
+    return element;
 }
 
 /** Product image, name and unit identifiers in one table cell. */
@@ -89,7 +114,7 @@ function productUnitCell(product, serialNumber, imei) {
     const cell = node("span", "product-cell");
     cell.append(productImage(product, "sm"));
     const copy = node("span", "product-cell-copy");
-    copy.append(node("strong", "", productName(product)), node("small", "muted identifier", unitText(serialNumber, imei)));
+    copy.append(node("strong", "", productName(product)), unitIdentifiers("small", "muted identifier unit-identifiers", serialNumber, imei));
     cell.append(copy);
     return cell;
 }
@@ -150,16 +175,29 @@ function listParams() {
 
 /* ------------------------------------------------------------- claims */
 
-/** Customer-facing explanation of the current claim status. */
-function claimStatusExplanation(status) {
-    const text = {
+/**
+ * Explanation of the current claim status. Phase 5E: worded for the person
+ * reading it. A customer reads about "your claim"; staff, managers and
+ * administrators read about "this claim" (they are not its owner).
+ */
+function claimStatusExplanation(status, role = "customer") {
+    const customerText = {
         submitted: ["Your claim has been received and is waiting for review by the service team.", "Codsigaaga waa la helay wuxuuna sugayaa dib u eegista kooxda adeegga."],
         approved: ["Your claim was approved. The service team will arrange a repair or a replacement.", "Codsigaaga waa la oggolaaday. Kooxda adeeggu waxay diyaarin doontaa dayactir ama beddel."],
-        rejected: ["Your claim was not approved. The reason is shown in the progress history.", "Codsigaaga lama oggolaan. Sababta waxaa lagu muujiyey taariikhda horumarka."],
+        rejected: ["Your claim was not approved. The reason is shown in the progress history.", "Codsigaaga lama oggolaan. Sababta diidmada waxaad ka arki kartaa taariikhda codsiga."],
         in_repair: ["Your product is being repaired.", "Alaabtaada waa la dayactirayaa."],
         resolved: ["The service work for this claim is finished.", "Shaqada adeegga ee codsigan way dhammaatay."],
         closed: ["This claim is closed.", "Codsigan waa la xiray."]
-    }[status];
+    };
+    const staffText = {
+        submitted: ["This claim has been received and is waiting for review by the service team.", "Codsigan waa la helay wuxuuna sugayaa dib u eegista kooxda adeegga."],
+        approved: ["This claim was approved. The next step is to arrange a repair or a replacement.", "Codsigan waa la oggolaaday. Tallaabada xigta waa in loo diyaariyo dayactir ama beddel."],
+        rejected: ["This claim was not approved. The reason is shown in the progress history.", "Codsigan lama oggolaan. Sababta diidmada waxaad ka arki kartaa taariikhda codsiga."],
+        in_repair: ["The product is being repaired.", "Alaabta waa la dayactirayaa."],
+        resolved: customerText.resolved,
+        closed: customerText.closed
+    };
+    const text = (role === "customer" ? customerText : staffText)[status];
     return text ? localText(...text) : "";
 }
 
@@ -820,7 +858,7 @@ async function renderClaimDetails(content, id, user) {
     panel.append(
         heading,
         claimProgress(claim),
-        node("p", "claim-status-explanation", claimStatusExplanation(claim.status)),
+        node("p", "claim-status-explanation", claimStatusExplanation(claim.status, user.role)),
         ...(() => {
             const step = claimNextStep(claim, user.role);
             return step ? [nextStepCallout(step)] : [];

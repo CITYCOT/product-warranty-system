@@ -1138,7 +1138,7 @@ const groups = {
         const unit = await apiAs("POST", `/products/${productId}/items`, { serialNumber: `SN-E2E-CUST-${Date.now()}` });
         const today = new Date().toISOString().slice(0, 10);
         const registered = await apiAs("POST", "/warranties", { customerId: accounts.customer.customerId, productItemId: unit.json?.data?.id, purchaseDate: today, coverageStart: today, coverageDurationDays: 365 });
-        check("staff registered a warranty for the customer", registered.status === 201);
+        check("staff registered a warranty for the customer", registered.status === 201, `warranty HTTP ${registered.status} ${registered.json?.error?.code ?? ""}; unit HTTP ${unit.status} ${unit.json?.error?.code ?? ""}; product ${productId ?? "none"}`);
         await apiSignIn(accounts.customer);
         await open(`${web}?page=dashboard`);
         await waitFor(() => $(".warranty-tile"), 20000);
@@ -1740,6 +1740,343 @@ const groups = {
         check("stylesheet honours 'reduce motion'", reducedMotion);
         noErrors("notification centre 412 px");
         await apiSignOut();
+    },
+
+    // Phase 5E: fixes from the final four-role review (M1, M2, L1-L6).
+    async phase5e() {
+        const so = (on) => { if (on) localStorage.setItem("dammaanad-language", "so"); else localStorage.removeItem("dammaanad-language"); };
+        const dark = (on) => { if (on) localStorage.setItem("dammaanad-theme", "dark"); else localStorage.removeItem("dammaanad-theme"); };
+        const resetPreferences = () => { so(false); dark(false); localStorage.removeItem("dammaanad-sidebar"); };
+        const stripSpaces = (value) => String(value ?? "").replace(/\s+/g, "");
+        /** Text boxes of an element's text (not its padding box), for overlap checks. */
+        const textRects = (element) => {
+            const range = doc().createRange();
+            range.selectNodeContents(element);
+            return [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
+        };
+        const overlaps = (a, b) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
+        /** Live regions that wrap a whole screen (a table, a form or many elements). */
+        const broadLiveRegions = () => $$("[aria-live]").filter((element) => element.querySelector("table, form, .module-content, .metric-card, .dashboard-panel") || element.querySelectorAll("*").length > 40).map((element) => element.id || element.className);
+        const announcer = () => $("#screenAnnouncer");
+        async function dashboardReady(timeout = 20000) {
+            let idle = 0;
+            return waitFor(() => {
+                const ready = $$(".metric-card").length > 0 && !$("#metricsSection")?.hasAttribute("aria-busy") && (announcer()?.textContent ?? "") !== "";
+                idle = ready && pendingRequests() === 0 ? idle + 1 : 0;
+                return idle >= 2;
+            }, timeout);
+        }
+
+        // ---------------------------------------------------------------- fixtures
+        const fx = await serviceFixture("p5e", 4);
+        const active = await fixtureWarranty(fx.customer.id, fx.units[0].id);
+        const replacedWarranty = await fixtureWarranty(fx.customer.id, fx.units[3].id);
+        const transfer = await fixtureApprovedClaim(replacedWarranty.id, "Screen flickers (E2E Phase 5E transfer).");
+        const request = await fixtureCall("POST", `/claims/${transfer.id}/replacements`, {}, 201);
+        await asRole("manager");
+        await fixtureCall("POST", `/replacements/${request.id}/decision`, { decision: "approved", reason: "Approved for the Phase 5E QR check." }, 200);
+        await asRole("staff");
+        await fixtureCall("POST", `/replacements/${request.id}/finalize`, { replacementProductItemId: fx.units[1].id }, 200);
+        // A unit with an IMEI and a long serial number, under a warranty of the
+        // signed-in test customer, with one submitted and one approved claim.
+        const longSerial = `SN-P5E-${RUN.toUpperCase()}-WIDE-SERIAL-0001`;
+        const imei = luhnImei(`353${RUN_DIGITS.slice(1)}`.slice(0, 14));
+        const imeiUnit = await fixtureCall("POST", `/products/${fx.product.id}/items`, { serialNumber: longSerial, imei }, 201);
+        const customerWarranty = await fixtureWarranty(accounts.customer.customerId, imeiUnit.id);
+        const submittedClaim = await fixtureCall("POST", `/warranties/${customerWarranty.id}/claims`, { description: "Speaker crackles (E2E Phase 5E wording)." }, 201);
+        const secondUnit = await fixtureCall("POST", `/products/${fx.product.id}/items`, { serialNumber: `SN-P5E-${RUN.toUpperCase()}-0002` }, 201);
+        const secondWarranty = await fixtureWarranty(accounts.customer.customerId, secondUnit.id);
+        const approvedClaim = await fixtureApprovedClaim(secondWarranty.id, "Battery drains fast (E2E Phase 5E wording).");
+        const thirdUnit = await fixtureCall("POST", `/products/${fx.product.id}/items`, { serialNumber: `SN-P5E-${RUN.toUpperCase()}-0003` }, 201);
+        const thirdWarranty = await fixtureWarranty(accounts.customer.customerId, thirdUnit.id);
+        const rejectedClaim = await fixtureCall("POST", `/warranties/${thirdWarranty.id}/claims`, { description: "Cracked back cover after a drop (E2E Phase 5E wording)." }, 201);
+        await fixtureCall("POST", `/claims/${rejectedClaim.id}/decision`, { decision: "rejected", reason: "Accidental damage is not covered (E2E fixture)." }, 200);
+        await apiSignOut();
+
+        // ------------------------------------------- M1: QR links in the same tab
+        resetPreferences();
+        await open(`${web}?page=verify#token=${active.qr.opaqueToken}`);
+        await waitFor(() => $(".verification-result.is-valid"), 15000);
+        check("M1: first link shows the valid result", Boolean($(".verification-result.is-valid")));
+        // A second link to the same page in the same tab changes only the fragment.
+        win().location.hash = `token=${replacedWarranty.qr.opaqueToken}`;
+        const second = await waitFor(() => /replaced under warranty/.test(text(".verification-explanation")), 15000);
+        check("M1: second link in the same tab verifies the second code", Boolean(second) && !$(".verification-result.is-valid"), text(".verification-result"));
+        check("M1: the code field shows the second code, not the first", stripSpaces($('[name="opaqueToken"]').value) === replacedWarranty.qr.opaqueToken);
+        check("M1: the second code is removed from the address bar", !win().location.href.includes("token") && !win().location.href.includes(replacedWarranty.qr.opaqueToken));
+        win().location.hash = `token=${"f".repeat(64)}`;
+        const unknown = await waitFor(() => text("#qrVerificationForm .form-error-slot"), 15000);
+        check("M1: an unknown code in the same tab clears the previous result", Boolean(unknown) && !$(".verification-result"), text(".verification-result"));
+        win().location.hash = "section-help";
+        await sleep(400);
+        check("M1: a fragment without a code changes nothing", Boolean(text("#qrVerificationForm .form-error-slot")) && stripSpaces($('[name="opaqueToken"]').value) === "f".repeat(64));
+        // A slow answer for an earlier link must not replace the answer for a later one.
+        const pageWindow = win();
+        const realPageFetch = pageWindow.fetch;
+        let delayedAnswers = 0;
+        pageWindow.fetch = async (url, init) => {
+            if (String(url).endsWith("/verification/qr") && String(init?.body ?? "").includes(active.qr.opaqueToken)) {
+                await new Promise((resolve) => pageWindow.setTimeout(resolve, 1500));
+                const { signal, ...rest } = init ?? {};
+                const response = await realPageFetch.call(pageWindow, url, rest);
+                delayedAnswers += 1;
+                return response;
+            }
+            return realPageFetch.call(pageWindow, url, init);
+        };
+        try {
+            pageWindow.location.hash = `token=${active.qr.opaqueToken}`;
+            await sleep(150);
+            pageWindow.location.hash = `token=${replacedWarranty.qr.opaqueToken}`;
+            await waitFor(() => delayedAnswers === 1, 10000);
+            await sleep(500);
+        } finally {
+            pageWindow.fetch = realPageFetch;
+        }
+        check("M1: the slow answer for the earlier link arrived and was ignored", delayedAnswers === 1 && /replaced under warranty/.test(text(".verification-explanation")) && !$(".verification-result.is-valid"), text(".verification-result"));
+        check("M1: the field still shows the later code", stripSpaces($('[name="opaqueToken"]').value) === replacedWarranty.qr.opaqueToken);
+        check("M1: the verify button is usable again", !$("#qrVerificationForm button[type=submit]").disabled);
+        noErrors("M1 same-tab QR links");
+        noRawData("M1 same-tab QR links");
+        so(true); dark(true);
+        await open(`${web}?page=verify#token=${replacedWarranty.qr.opaqueToken}`, 360, 780);
+        await waitFor(() => text(".verification-explanation"), 15000);
+        const firstSomali = text(".verification-explanation");
+        win().location.hash = `token=${active.qr.opaqueToken}`;
+        const somaliSecond = await waitFor(() => /^Dammaanaddan way shaqaynaysaa ilaa /.test(text(".verification-explanation")), 15000);
+        check("M1 (Somali, dark, 360 px): second link replaces the first result", Boolean(somaliSecond) && firstSomali !== text(".verification-explanation") && doc().documentElement.scrollWidth <= 361, `${text(".verification-explanation")} | ${doc().documentElement.scrollWidth}px`);
+        check("M1 (Somali): address bar cleaned", !win().location.href.includes("token"));
+        noErrors("M1 Somali same-tab QR links");
+        resetPreferences();
+
+        // ---------------------------------------- L1: reset links in the same tab
+        const resetAccount = accounts.resetlink;
+        const mailbox = async (to) => (await fetch(`/__e2e_mail?to=${encodeURIComponent(to)}`, { cache: "no-store" })).json();
+        const requestLink = async (previous) => {
+            const result = await apiCall("POST", "/auth/password-recovery", { email: resetAccount.email });
+            if (result.status !== 202 && result.status !== 200) throw new Error(`recovery request returned HTTP ${result.status}`);
+            for (let attempt = 0; attempt < 40; attempt += 1) {
+                const mail = await mailbox(resetAccount.email);
+                if (mail?.resetLink && mail.resetLink !== previous) return mail.resetLink;
+                await sleep(300);
+            }
+            throw new Error("reset email not captured");
+        };
+        await apiSignOut();
+        const oldLink = await requestLink(null);
+        const newLink = await requestLink(oldLink); // asking again ends the first link
+        const fragment = (link) => link.slice(link.indexOf("#") + 1);
+        await open(newLink);
+        await waitFor(() => $("#resetForm"), 15000);
+        check("L1: newest link shows the new-password form", Boolean($("#resetForm")) && !win().location.href.includes("token"));
+        setValue($("#newPassword"), "typed-before-switching");
+        win().location.hash = fragment(oldLink);
+        const oldShown = await waitFor(() => $("#resetInvalid"), 15000);
+        check("L1: opening the older (ended) link in the same tab shows the expired screen, not the previous form", Boolean(oldShown) && !$("#resetForm") && !$("#newPassword"));
+        check("L1: the older link's code is removed from the address bar", !win().location.href.includes("token") && win().location.search === "?page=reset-password");
+        win().location.hash = fragment(newLink);
+        const formAgain = await waitFor(() => $("#resetForm"), 15000);
+        check("L1: opening the newest link again shows a fresh form", Boolean(formAgain) && $("#newPassword").value === "" && text("h2") === "Choose a new password");
+        check("L1: the form heading takes focus", doc().activeElement === $("#resetRoot h2"));
+        win().location.hash = "not-a-reset-link";
+        await sleep(400);
+        check("L1: a fragment without a code leaves the form alone", Boolean($("#resetForm")));
+        // A slow check of the newest link must not bring its form back after the older link was opened.
+        const resetWindow = win();
+        const realResetFetch = resetWindow.fetch;
+        let slowChecks = 0;
+        resetWindow.fetch = async (url, init) => {
+            if (String(url).endsWith("/auth/password-reset/verify") && String(init?.body ?? "").includes(fragment(newLink).slice(6))) {
+                await new Promise((resolve) => resetWindow.setTimeout(resolve, 1500));
+                const { signal, ...rest } = init ?? {};
+                const response = await realResetFetch.call(resetWindow, url, rest);
+                slowChecks += 1;
+                return response;
+            }
+            return realResetFetch.call(resetWindow, url, init);
+        };
+        try {
+            resetWindow.location.hash = fragment(newLink);
+            await waitFor(() => $("#resetChecking"), 3000);
+            check("L1: a new link shows the checking state first", Boolean($("#resetChecking")) && $("#resetChecking").getAttribute("role") === "status" && !$("#resetForm"));
+            resetWindow.location.hash = fragment(oldLink);
+            await waitFor(() => slowChecks === 1, 10000);
+            await sleep(500);
+        } finally {
+            resetWindow.fetch = realResetFetch;
+        }
+        check("L1: the slow answer for the earlier link arrived and was ignored", slowChecks === 1 && Boolean($("#resetInvalid")) && !$("#resetForm"));
+        noErrors("L1 same-tab reset links");
+        // The newest link still works: finish the reset with it.
+        win().location.hash = fragment(newLink);
+        await waitFor(() => $("#resetForm"), 15000);
+        const newPassword = `Rl${RUN}-${Math.random().toString(36).slice(2, 8)}B7!`;
+        setValue($("#newPassword"), newPassword);
+        setValue($("#confirmPassword"), newPassword);
+        click($("#resetSubmit"));
+        await waitFor(() => $("#resetSuccess"), 15000);
+        check("L1: after switching links the newest one still resets the password", Boolean($("#resetSuccess")));
+        check("L1: the reset worked exactly once (the old password is gone, the new one signs in)", !(await apiSignIn(resetAccount)) && await apiSignIn(resetAccount, newPassword));
+        await apiSignOut();
+        win().location.hash = fragment(newLink);
+        await waitFor(() => $("#resetInvalid"), 15000);
+        check("L1: the used link opened again in the same tab shows the expired screen and the back link", Boolean($("#resetInvalid")) && !$(".recovery-back")?.hidden);
+        noErrors("L1 reset completed");
+        so(true); dark(true);
+        await open(`${web}?page=reset-password`, 360, 780);
+        await waitFor(() => $("#resetInvalid"), 15000);
+        win().location.hash = fragment(oldLink);
+        await waitFor(() => $("#resetInvalid") && !$("#resetChecking"), 15000);
+        check("L1 (Somali, dark, 360 px): a link opened in the same tab is checked again and explained in Somali", Boolean($("#resetInvalid")) && doc().documentElement.lang === "so" && !/reset link/i.test(text("#resetInvalid")) && doc().documentElement.scrollWidth <= 361);
+        noErrors("L1 Somali");
+        resetPreferences();
+
+        // -------------------------------- M2: targeted announcements, no broad live regions
+        check("M2: reset page has no live region around the whole form", !$("#resetRoot")?.hasAttribute("aria-live"));
+        await open(`${web}?page=verify`);
+        await waitFor(() => $("#qrVerificationForm"), 15000);
+        check("M2: public verify page: no live region around the whole page", !$("#publicVerifyRoot")?.hasAttribute("aria-live") && broadLiveRegions().length === 0, broadLiveRegions().join(" | "));
+        check("M2: public verify page keeps a live slot for the result only", $$("#publicVerifyRoot [aria-live]").length > 0 && $$("#publicVerifyRoot [aria-live]").every((element) => !element.querySelector("form")));
+        for (const [role, module, title, somaliTitle] of [["staff", "claims", "Claims", "Codsiyada"], ["manager", "reports", "Reports", "Warbixinno"], ["admin", "users-and-roles", null, null], ["customer", "claim-tracking", "Claim tracking", "La socodka codsiga"]]) {
+            await asRole(role);
+            await openModule(module);
+            const spoken = await waitFor(() => announcer()?.textContent, 5000);
+            check(`M2 ${role} ${module}: the screen is not one big live region`, !$("#moduleView").hasAttribute("aria-live") && broadLiveRegions().length === 0, broadLiveRegions().join(" | "));
+            check(`M2 ${role} ${module}: one short polite announcement when the screen is ready`, announcer()?.getAttribute("role") === "status" && announcer()?.getAttribute("aria-live") === "polite" && (title ? spoken === `${title} is ready.` : / is ready\.$/.test(spoken ?? "")), spoken ?? "");
+            check(`M2 ${role} ${module}: the announcer is visually hidden`, announcer()?.classList.contains("sr-only") && announcer().getBoundingClientRect().width <= 1);
+            noErrors(`M2 ${role} ${module}`);
+            if (somaliTitle) {
+                so(true);
+                await openModule(module);
+                const somaliSpoken = await waitFor(() => announcer()?.textContent, 5000);
+                check(`M2 ${role} ${module} (Somali): announcement in Somali`, somaliSpoken === `${somaliTitle} waa diyaar.`, somaliSpoken ?? "");
+                so(false);
+            }
+            await open(`${web}?page=dashboard`);
+            await dashboardReady();
+            check(`M2 ${role} dashboard: no live region around the dashboard; ready is announced`, !$("#dashboardRoleContent").hasAttribute("aria-live") && broadLiveRegions().length === 0 && / is ready\.$/.test(announcer()?.textContent ?? ""), `${broadLiveRegions().join(" | ")} | ${announcer()?.textContent}`);
+            check(`M2 ${role}: toasts keep their own polite region`, $("#toastRegion")?.getAttribute("aria-live") === "polite");
+        }
+
+        // ---------------------------------------------- L2: claim wording per role
+        const wording = {
+            staff: { submitted: ["This claim has been received and is waiting for review by the service team.", "Codsigan waa la helay wuxuuna sugayaa dib u eegista kooxda adeegga."], approved: ["This claim was approved. The next step is to arrange a repair or a replacement.", "Codsigan waa la oggolaaday. Tallaabada xigta waa in loo diyaariyo dayactir ama beddel."], rejected: ["This claim was not approved. The reason is shown in the progress history.", "Codsigan lama oggolaan. Sababta diidmada waxaad ka arki kartaa taariikhda codsiga."] },
+            customer: { submitted: ["Your claim has been received and is waiting for review by the service team.", "Codsigaaga waa la helay wuxuuna sugayaa dib u eegista kooxda adeegga."], approved: ["Your claim was approved. The service team will arrange a repair or a replacement.", "Codsigaaga waa la oggolaaday. Kooxda adeeggu waxay diyaarin doontaa dayactir ama beddel."], rejected: ["Your claim was not approved. The reason is shown in the progress history.", "Codsigaaga lama oggolaan. Sababta diidmada waxaad ka arki kartaa taariikhda codsiga."] }
+        };
+        for (const role of ["admin", "manager", "staff", "customer"]) {
+            await asRole(role);
+            const module = role === "customer" ? "claim-tracking" : "claims";
+            const expected = wording[role === "customer" ? "customer" : "staff"];
+            for (const [language, index] of [["en", 0], ["so", 1]]) {
+                so(language === "so");
+                dark(language === "so");
+                for (const [status, claim] of [["submitted", submittedClaim], ["approved", approvedClaim], ["rejected", rejectedClaim]]) {
+                    await openModule(module, `&id=${claim.id}`);
+                    const shown = text(".claim-status-explanation");
+                    check(`L2 ${role} ${language} ${status}: wording fits the reader`, shown === expected[status][index], shown);
+                    if (role !== "customer") check(`L2 ${role} ${language} ${status}: not addressed to the customer`, !/\bYour\b|Codsigaaga|Alaabtaada/.test(shown), shown);
+                }
+                noErrors(`L2 ${role} ${language}`);
+            }
+            resetPreferences();
+        }
+
+        // ------------------------------ L3 / L4 / L6 and the four-role layout sweep
+        const sweep = [["admin", false], ["manager", false], ["staff", false], ["customer", true]];
+        for (const [role, isCustomer] of sweep) {
+            await asRole(role);
+            for (const language of ["en", "so"]) {
+                for (const theme of ["light", "dark"]) {
+                    for (const width of [360, 390, 412, 1366, 1920]) {
+                        if (width === 1920 && theme === "dark") continue;
+                        so(language === "so");
+                        dark(theme === "dark");
+                        const label = `${role} ${language} ${theme} ${width}px`;
+                        await open(`${web}?page=dashboard`, width, width > 900 ? 900 : 800);
+                        await dashboardReady();
+                        check(`${label}: no horizontal overflow`, doc().documentElement.scrollWidth <= width + 1, `${doc().documentElement.scrollWidth}px`);
+                        check(`${label}: language and theme applied`, doc().documentElement.lang === language && doc().documentElement.dataset.theme === theme);
+                        // L4: a card's note never runs under its arrow.
+                        const clashes = $$(".metric-link").flatMap((card) => {
+                            const arrow = card.querySelector(".metric-arrow");
+                            const note = card.querySelector(".metric-note");
+                            if (!arrow || !note) return [];
+                            const arrowRect = arrow.getBoundingClientRect();
+                            return textRects(note).some((rect) => overlaps(rect, arrowRect)) ? [note.textContent.trim()] : [];
+                        });
+                        check(`${label}: dashboard card notes clear of their arrows (L4)`, clashes.length === 0, clashes.join(" | "));
+                        if (width > 820) {
+                            // L3: the sidebar never scrolls sideways and no label is cut off.
+                            const nav = $(".sidebar-nav");
+                            const clipped = $$(".sidebar-nav .nav-label").filter((item) => item.scrollWidth > item.clientWidth + 1 || item.getBoundingClientRect().right > nav.getBoundingClientRect().right + 0.5).map((item) => item.textContent);
+                            check(`${label}: sidebar has no horizontal scroll (L3)`, nav.scrollWidth <= nav.clientWidth, `${nav.scrollWidth}/${nav.clientWidth}`);
+                            check(`${label}: every sidebar label shown in full (L3)`, clipped.length === 0, clipped.join(" | "));
+                        } else if (isCustomer) {
+                            // L6: bottom bar labels shown in full; links keep their full names.
+                            const barItems = $$(".mobile-bottom-nav > a.nav-item, #mobileMoreButton");
+                            const cut = barItems.map((item) => item.querySelector(".nav-label")).filter((item) => !item || item.scrollWidth > item.clientWidth + 1).map((item) => item?.textContent ?? "missing");
+                            check(`${label}: bottom bar shows five destinations, none cut off (L6)`, barItems.length === 5 && cut.length === 0, cut.join(" | "));
+                            const warranties = $('.mobile-bottom-nav > a.nav-item[href="?page=module&module=my-warranties"]');
+                            const fullName = language === "so" ? "Dammaanadahayga" : "My warranties";
+                            check(`${label}: short label on screen, full name for assistive technology (L6)`, warranties?.getAttribute("aria-label") === fullName && warranties?.querySelector(".nav-label")?.textContent === (language === "so" ? "Dammaanado" : "My warranties"), `${warranties?.getAttribute("aria-label")} / ${warranties?.querySelector(".nav-label")?.textContent}`);
+                            check(`${label}: every bottom bar link has a full accessible name (L6)`, $$(".mobile-bottom-nav > a.nav-item").every((item) => (item.getAttribute("aria-label") ?? "").length >= (item.querySelector(".nav-label")?.textContent.length ?? 99)));
+                            const lowContrast = barItems.filter((item) => contrast(win().getComputedStyle(item).color, effectiveBackground(item)) < 4.5).map((item) => item.textContent.trim());
+                            check(`${label}: bottom bar labels readable (contrast at least 4.5:1)`, lowContrast.length === 0, lowContrast.join(" | "));
+                        }
+                        noErrors(label);
+                    }
+                }
+            }
+        }
+        // L3 with the sidebar collapsed: labels still hidden visually, still named.
+        await asRole("admin");
+        so(true);
+        localStorage.setItem("dammaanad-sidebar", "collapsed");
+        await open(`${web}?page=dashboard`, 1366, 900);
+        await dashboardReady();
+        const collapsedNav = $(".sidebar-nav");
+        check("L3 collapsed sidebar (Somali): no horizontal scroll, labels hidden visually but present", doc().body.classList.contains("sidebar-collapsed") && collapsedNav.scrollWidth <= collapsedNav.clientWidth && $$(".sidebar-nav .nav-label").every((item) => item.getBoundingClientRect().width <= 1 && item.textContent.trim() !== ""), `${collapsedNav.scrollWidth}/${collapsedNav.clientWidth}`);
+        noErrors("L3 collapsed sidebar");
+        resetPreferences();
+
+        // ----------------------------- L5: IMEI and serial number on phone cards
+        for (const [role, module] of [["staff", "claims"], ["manager", "claims"], ["admin", "claims"], ["customer", "claim-tracking"]]) {
+            await asRole(role);
+            for (const language of ["en", "so"]) {
+                for (const width of [360, 390, 412]) {
+                    so(language === "so");
+                    dark(width === 390);
+                    const label = `L5 ${role} ${module} ${language} ${width}px`;
+                    await openModule(module, `&warranty=${customerWarranty.id}`, width);
+                    const cell = await waitFor(() => $$(".product-cell-copy .identifier").find((element) => element.textContent.includes(longSerial)), 10000);
+                    if (!cell) {
+                        check(`${label}: the unit is listed`, false, pageText().slice(0, 200));
+                        continue;
+                    }
+                    const formatted = `IMEI ${imei.slice(0, 2)} ${imei.slice(2, 8)} ${imei.slice(8, 14)} ${imei.slice(14)} · S/N ${longSerial}`;
+                    check(`${label}: identifiers text unchanged`, cell.textContent === formatted, cell.textContent);
+                    const box = (cell.closest("td") ?? cell.closest(".product-cell") ?? cell.parentElement).getBoundingClientRect();
+                    const outside = [cell, ...cell.querySelectorAll(".unit-id")].filter((part) => part.getBoundingClientRect().right > Math.min(box.right, width) + 0.5).map((part) => `${part.textContent} ${Math.round(part.getBoundingClientRect().right)}px`);
+                    check(`${label}: IMEI and serial number inside the card`, outside.length === 0, `${outside.join(" | ")} (card ends at ${Math.round(box.right)}px)`);
+                    const lineHeight = parseFloat(win().getComputedStyle(cell).lineHeight) || parseFloat(win().getComputedStyle(cell).fontSize) * 1.5;
+                    const parts = [...cell.querySelectorAll(".unit-id")];
+                    // The IMEI (23 characters) always fits one line of the card; it must never be split.
+                    check(`${label}: IMEI kept whole on one line, separator not alone on a line`, parts.length === 2 && parts[0].getBoundingClientRect().height < lineHeight * 1.5 && parts[0].textContent.endsWith(" · "), `${parts.map((part) => Math.round(part.getBoundingClientRect().height)).join("/")}px vs line ${lineHeight}px`);
+                    check(`${label}: product block uses the card's full width`, (cell.closest("td")?.querySelector(".product-cell")?.getBoundingClientRect().width ?? 0) > width * 0.6, `${Math.round(cell.closest("td")?.querySelector(".product-cell")?.getBoundingClientRect().width ?? 0)}px`);
+                    check(`${label}: no horizontal overflow`, doc().documentElement.scrollWidth <= width + 1, `${doc().documentElement.scrollWidth}px`);
+                    noErrors(label);
+                }
+            }
+            resetPreferences();
+        }
+        // Permissions are unchanged: the customer's list shows only their own units.
+        await asRole("customer");
+        await openModule("claim-tracking", "", 390);
+        check("L5: the customer's claim list does not show another customer's unit", pageText().includes(longSerial) && !pageText().includes(fx.units[0].serialNumber) && !pageText().includes(fx.units[3].serialNumber));
+        const foreign = await apiAs("GET", `/claims/${transfer.id}`);
+        check("L5: the customer still cannot open another customer's claim", foreign.status === 404 || foreign.status === 403, `HTTP ${foreign.status}`);
+        await apiSignOut();
+        resetPreferences();
     },
 
     // Phase 5C: notification bell, notification centre, preferences, IMEI check digit.

@@ -124,7 +124,7 @@ export function initializeRecoveryRequest() {
 // ---------------------------------------------------------------------------
 // reset-password
 
-function passwordInput(id, labelKey, placeholderKey, autocomplete, describedBy) {
+function passwordInput(id, labelKey, placeholderKey, autocomplete, describedBy, signal) {
     const field = element("div", "form-field");
     const label = element("label", "", t(labelKey));
     label.htmlFor = id;
@@ -157,7 +157,7 @@ function passwordInput(id, labelKey, placeholderKey, autocomplete, describedBy) 
         input.focus();
     });
     toggleLabel();
-    document.addEventListener("dammaanad:language-changed", toggleLabel);
+    document.addEventListener("dammaanad:language-changed", toggleLabel, { signal });
     wrapper.append(input, toggle);
     field.append(label, wrapper);
     return { field, input };
@@ -198,7 +198,13 @@ function showSuccess(root) {
     view.focus();
 }
 
-function resetForm(root, token, maskedEmail) {
+/**
+ * Shows the new-password form for one reset link. `run` belongs to that link:
+ * run.token holds the token in memory, run.signal ends this form's document
+ * listeners and run.isCurrent() turns false once another link has been opened.
+ */
+function resetForm(root, run, maskedEmail) {
+    const { token, signal, isCurrent } = run;
     const wrapper = element("div", "recovery-reset-form");
     const heading = element("div", "login-heading");
     const mark = element("span", "recovery-mark");
@@ -217,8 +223,8 @@ function resetForm(root, token, maskedEmail) {
     const form = element("form", "form-stack");
     form.id = "resetForm";
     form.noValidate = true;
-    const next = passwordInput("newPassword", "reset.newPassword", "reset.newPlaceholder", "new-password", "resetStrength resetChecklist");
-    const confirm = passwordInput("confirmPassword", "reset.confirmPassword", "reset.confirmPlaceholder", "new-password", "resetConfirmError");
+    const next = passwordInput("newPassword", "reset.newPassword", "reset.newPlaceholder", "new-password", "resetStrength resetChecklist", signal);
+    const confirm = passwordInput("confirmPassword", "reset.confirmPassword", "reset.confirmPlaceholder", "new-password", "resetConfirmError", signal);
     const meter = element("div", "password-meter");
     meter.id = "resetStrength";
     meter.setAttribute("aria-live", "polite");
@@ -260,7 +266,7 @@ function resetForm(root, token, maskedEmail) {
     let submitting = false;
     form.addEventListener("submit", async (event) => {
         event.preventDefault();
-        if (submitting) return;
+        if (submitting || !isCurrent()) return;
         setMessage(formError, "");
         const value = next.input.value;
         if (!value) {
@@ -295,8 +301,11 @@ function resetForm(root, token, maskedEmail) {
             token.value = "";
             next.input.value = "";
             confirm.input.value = "";
+            // Another reset link was opened meanwhile: its screen stays.
+            if (!isCurrent()) return;
             showSuccess(root);
         } catch (error) {
+            if (!isCurrent()) return;
             if (error instanceof ApiError && error.code === "RESET_LINK_INVALID") {
                 token.value = "";
                 showInvalid(root);
@@ -313,30 +322,92 @@ function resetForm(root, token, maskedEmail) {
         renderSubtitle();
         update();
         if (!submitting) submitLabel.textContent = t("reset.submit");
-    });
+    }, { signal });
     wrapper.append(heading, form);
     root.replaceChildren(wrapper);
     title.focus();
 }
 
+/*
+ * Phase 5E: a second reset link opened in the same tab (only the fragment
+ * changes, so the page does not reload) starts again from the new link. The
+ * previous link's token is cleared from memory, its form and listeners are
+ * removed, and any answer still on its way for it is ignored.
+ */
+let resetGeneration = 0;
+let resetRun = null;
+let resetHashListening = false;
+
 export async function initializeResetPassword() {
     const root = document.getElementById("resetRoot");
     // Remove the token from the address bar first, whatever happens next.
-    const token = { value: takeResetToken() };
+    const value = takeResetToken();
     if (!root) return;
-    if (!token.value) {
-        showInvalid(root, "reset.missingToken");
-        return;
+    if (!resetHashListening) {
+        resetHashListening = true;
+        window.addEventListener("hashchange", () => {
+            // Only a new reset link restarts the page; any other fragment is left alone.
+            if (!/(?:^#|&)token=/.test(window.location.hash)) return;
+            const currentRoot = document.getElementById("resetRoot");
+            const next = takeResetToken();
+            if (currentRoot) void startReset(currentRoot, next);
+        });
     }
+    await startReset(root, value);
+}
+
+function startReset(root, value) {
+    const generation = ++resetGeneration;
+    if (resetRun) {
+        resetRun.token.value = "";
+        resetRun.controller.abort();
+    }
+    const controller = new AbortController();
+    const run = {
+        token: { value },
+        controller,
+        signal: controller.signal,
+        isCurrent: () => generation === resetGeneration
+    };
+    resetRun = run;
+    const back = document.querySelector(".recovery-back");
+    if (back) back.hidden = false;
+    if (!value) {
+        showInvalid(root, "reset.missingToken");
+        return Promise.resolve();
+    }
+    return verifyReset(root, run, generation > 1);
+}
+
+function showChecking(root, focus) {
+    const view = element("div", "recovery-state");
+    view.id = "resetChecking";
+    view.setAttribute("role", "status");
+    view.tabIndex = -1;
+    const spinner = element("span", "spinner spinner-dark");
+    spinner.setAttribute("aria-hidden", "true");
+    const label = element("p", "muted", t("reset.checking"));
+    label.dataset.i18n = "reset.checking";
+    view.append(spinner, label);
+    root.replaceChildren(view);
+    if (focus) view.focus();
+}
+
+async function verifyReset(root, run, focus = false) {
+    const { token, signal, isCurrent } = run;
+    showChecking(root, focus);
     try {
         const response = await apiRequest("/auth/password-reset/verify", {
             method: "POST",
             body: { token: token.value },
             csrf: false,
-            authRequired: false
+            authRequired: false,
+            signal
         });
-        resetForm(root, token, String(response.data?.email ?? ""));
+        if (!isCurrent()) return;
+        resetForm(root, run, String(response.data?.email ?? ""));
     } catch (error) {
+        if (!isCurrent() || signal.aborted) return;
         if (error instanceof ApiError && error.code === "RESET_LINK_INVALID") {
             token.value = "";
             showInvalid(root);
@@ -347,25 +418,10 @@ export async function initializeResetPassword() {
         const retry = element("button", "button button-secondary button-wide", t("common.retry"));
         retry.type = "button";
         retry.addEventListener("click", () => {
-            root.replaceChildren(element("p", "muted", t("reset.checking")));
             // The token is still in memory: verify again without reloading the page.
-            void verifyAgain(root, token);
-        });
+            if (isCurrent()) void verifyReset(root, run, true);
+        }, { signal });
         view.append(retry);
         root.replaceChildren(view);
-    }
-}
-
-async function verifyAgain(root, token) {
-    try {
-        const response = await apiRequest("/auth/password-reset/verify", { method: "POST", body: { token: token.value }, csrf: false, authRequired: false });
-        resetForm(root, token, String(response.data?.email ?? ""));
-    } catch (error) {
-        if (error instanceof ApiError && error.code === "RESET_LINK_INVALID") {
-            token.value = "";
-            showInvalid(root);
-            return;
-        }
-        root.replaceChildren(element("p", "form-message form-message-error", errorMessage(error, t)));
     }
 }

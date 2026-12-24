@@ -53,7 +53,7 @@ $isReset = $page === 'reset-password';
                     <button class="button button-secondary button-wide" id="recoveryAgain" type="button" data-i18n="recovery.tryAgain">Use a different email address</button>
                 </div>
             <?php else: ?>
-                <div id="resetRoot" class="recovery-reset" aria-live="polite">
+                <div id="resetRoot" class="recovery-reset">
                     <div class="recovery-state" id="resetChecking" role="status">
                         <span class="spinner spinner-dark" aria-hidden="true"></span>
                         <p class="muted" data-i18n="reset.checking">Checking your reset link…</p>

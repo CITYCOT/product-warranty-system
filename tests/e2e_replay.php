@@ -43,6 +43,11 @@ if (PHP_SAPI !== 'cli') {
  * matching rows" export with Cancel (the file is captured in memory, never
  * saved), and 412/1536 px layouts.
  *
+ * Phase 5E adds the phase5e group: the fixes from the final four-role review
+ * (QR and reset links opened in the same tab, targeted screen announcements,
+ * claim wording per role, sidebar, dashboard cards, phone identifiers and the
+ * phone bottom bar), across four roles, both languages and both themes.
+ *
  * Groups are independent (Phase 5B): each creates its own records, so any
  * subset runs in any order, e.g.  tests\e2e_replay.php manager,staff
  *
@@ -85,6 +90,8 @@ $accounts = [
     // the notifications group (it receives many notices), so no other group sees them.
     'recovery' => [$roles['staff'], 'Recovery Staff', 'e2e.recovery@example.test'],
     'notified' => [$roles['customer'], 'Nimco Notified', 'e2e.notified@example.test'],
+    // Phase 5E: own account for the same-tab reset-link checks (its password is reset).
+    'resetlink' => [$roles['staff'], 'Resetlink Staff', 'e2e.resetlink@example.test'],
 ];
 $env = [];
 $insert = $pdo->prepare('INSERT INTO users (role_id, full_name, email, password_hash) VALUES (:role, :name, :email, :hash)');
@@ -136,7 +143,7 @@ if ($serve) {
 }
 
 $groups = $argv[1] ?? '';
-$groups = $groups !== '' && $groups[0] !== '-' ? explode(',', $groups) : ['public', 'roles', 'shell', 'staff', 'manager', 'replacement', 'admin', 'customer', 'responsive', 'recovery', 'notifications', 'phase5d'];
+$groups = $groups !== '' && $groups[0] !== '-' ? explode(',', $groups) : ['public', 'roles', 'shell', 'staff', 'manager', 'replacement', 'admin', 'customer', 'responsive', 'recovery', 'notifications', 'phase5d', 'phase5e'];
 $allOk = true;
 $total = ['passed' => 0, 'failed' => 0];
 if ($browser === 'firefox') {

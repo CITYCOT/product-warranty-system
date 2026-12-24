@@ -502,6 +502,27 @@
         check("translation key parity: same keys in English and Somali", [enKeys.length > 300, enKeys.filter((key) => !soKeys.includes(key)), soKeys.filter((key) => !enKeys.includes(key))], [true, [], []]);
         check("Phase 5D Somali corrections are in place", [/Dooro fure cusub|fure cusub/.test(i18nSource + (await (await fetch("../web/assets/js/profile.js", { cache: "no-store" })).text())), /Dhammaan u calaamadee kuwo la akhriyey/.test((await (await fetch("../web/assets/js/notifications.js", { cache: "no-store" })).text()) + i18nSource), /Daboolistu/.test(i18nSource)], [true, true, false]);
 
+        // Phase 5E: one short announcement through the hidden status region.
+        const { announce } = await import("../web/assets/js/ui.js");
+        const announcerRegion = document.createElement("div");
+        announcerRegion.id = "screenAnnouncer";
+        document.body.append(announcerRegion);
+        announcerRegion.textContent = "Claims is ready.";
+        announce("Claims is ready.");
+        check("announce clears the region first so a repeated message is spoken again", announcerRegion.textContent, "");
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        check("announce then sets the message", announcerRegion.textContent, "Claims is ready.");
+        announce("");
+        check("announce ignores an empty message", announcerRegion.textContent, "Claims is ready.");
+        announcerRegion.remove();
+        check("screen-ready announcement in English", t("common.screenReady").replace("{screen}", "Claims"), "Claims is ready.");
+        applyLanguage("so");
+        check("screen-ready announcement in Somali", t("common.screenReady").replace("{screen}", "Codsiyada"), "Codsiyada waa diyaar.");
+        check("Somali bottom-bar labels are shorter than the full ones", ["nav.myWarranties", "nav.submitClaim", "nav.claimTracking"].map((key) => t(`${key}Short`).length <= t(key).length && t(`${key}Short`).length > 0), [true, true, true]);
+        check("Somali short label for My warranties", t("nav.myWarrantiesShort"), "Dammaanado");
+        applyLanguage("en");
+        check("English bottom-bar labels keep the full wording", ["nav.myWarranties", "nav.submitClaim", "nav.claimTracking"].map((key) => t(`${key}Short`) === t(key)), [true, true, true]);
+
         // Every screen module must link (a missing export breaks the whole app).
         for (const path of ["dashboard.js", "modules.js", "records.js", "warranties.js", "service.js", "admin.js", "ui.js", "auth.js", "users.js", "profile.js", "reports.js", "pickers.js", "charts.js", "qr-code.js", "notifications.js", "recovery.js"]) {
             try {

@@ -236,6 +236,22 @@ function initializeDashboardLinks() {
     });
 }
 
+/**
+ * Phase 5E: a short message for screen readers (for example "Claims is
+ * ready."), spoken once through the page's single hidden status region.
+ * Whole screens are deliberately not live regions: those would read every
+ * card and table aloud each time they render.
+ */
+let announceTimer = 0;
+export function announce(message) {
+    const region = document.getElementById("screenAnnouncer");
+    if (!region || !message) return;
+    window.clearTimeout(announceTimer);
+    // Clear first so the same text is announced again on a later render.
+    region.textContent = "";
+    announceTimer = window.setTimeout(() => { region.textContent = message; }, 80);
+}
+
 export function showToast(message, type = "success", timeout = 4800) {
     const region = document.getElementById("toastRegion");
     if (!region) return;

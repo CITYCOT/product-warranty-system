@@ -963,3 +963,95 @@ Postman Desktop can read it, so here all 137 tests ran.
 
 Earlier human-reported Postman Desktop runs in this file used the 108- and
 109-request versions of the collection.
+
+## Phase 5E: final four-role review fixes and cross-browser regression (24 December 2026)
+
+The final four-role review found 0 Critical, 0 High, 2 Medium and 6 Low
+defects. All eight are fixed. Every result below was produced by the
+assistant on the disposable `test` database with synthetic data only;
+`dammaanad_db` and `dammaanad_test` were not used.
+
+| Defect | Fix | Regression checks (`phase5e` group) |
+|---|---|---|
+| M1 Stale QR result when a second verification link opens in the same tab | `warranties.js`: `hashchange` re-verifies each new `#token=` link, removes the code from the address bar, aborts the previous request and ignores late answers for an earlier code | Second link, unknown code, fragment without a code, a stubbed slow answer for the first link, Somali/dark/360 px |
+| M2 Whole screens were `aria-live` regions | Removed from `#moduleView`, `#dashboardRoleContent`, `#publicVerifyRoot` and `#resetRoot`; one hidden `#screenAnnouncer` (`role="status"`, polite) says "{screen} is ready." / "{screen} waa diyaar." | No live region wraps a table, form or screen; announcement text per role and language; toasts keep their region |
+| L1 Stale password-reset form when a second reset link opens in the same tab | `recovery.js`: one run per link (token in memory, abort signal, generation number); the previous token is cleared and its listeners removed; late answers are ignored | Newest link, then an ended link, then the newest again; a stubbed slow check; the reset still works exactly once; Somali/dark/360 px |
+| L2 Customer wording ("Your claim…") shown to staff, managers and administrators | `service.js`: staff-facing explanations ("This claim…" / "Codsigan…"); customers keep their wording. Somali rejected wording: "Sababta diidmada waxaad ka arki kartaa taariikhda codsiga." | Every role × English and Somali × submitted, approved and rejected claims |
+| L3 Somali administrator sidebar scrolled sideways (232/230) | `app.css`: the nav column is held to the sidebar width; long labels wrap | Sidebar width and unclipped labels, four roles × two languages × two themes at 1366 and 1920 px; collapsed sidebar |
+| L4 Dashboard card note under its arrow at 360 px (Somali) | `app.css`: link cards reserve space for the arrow | Note text boxes against the arrow on every dashboard. This found the same overlap on the administrator, manager and staff dashboards and on the Somali customer dashboard at 1366 px; all fixed |
+| L5 IMEI and serial number clipped on phone claim cards | `service.js` + `app.css`: identifiers in separate spans (same text); on phone cards the product block uses the full card width and each identifier wraps whole | Every role × two languages × 360/390/412 px; customer still sees only their own units and cannot open another customer's claim |
+| L6 Truncated Somali labels in the customer's phone bottom bar | `app.js` + `i18n.js`: short labels "Dammaanado" and "La socodka"; `aria-label` and tooltip keep the full names | 360/390/412 px × two languages × two themes: no label cut off, full accessible names, contrast ≥ 4.5:1 |
+
+**The new checks fail on the old code.** The `phase5e` group run against an
+unchanged export of commit `2d01258` failed 167 of its then 741 checks,
+covering all eight defects. In that scratch copy only, the dashboard wait
+did not require the new announcement (the old code has none).
+
+### Results (assistant-run)
+
+| Suite | Result |
+|---|---|
+| `tests/e2e_replay.php`, headless Microsoft Edge | 1901 passed, 0 failed; 0 integrity findings; 0 PHP warnings |
+| `tests/e2e_replay.php` with `E2E_BROWSER=firefox`, headless Firefox 162 (WebDriver BiDi) | 1901 passed, 0 failed; 0 integrity findings; 0 PHP warnings (see the note on one earlier Firefox run below) |
+| `phase5e` group alone (both browsers) | 755 passed, 0 failed |
+| `tests/frontend.html` (headless Edge) | 265 passed, 0 failed |
+| `tests/keyboard_check.php` | 92 passed, 0 failed |
+| `tests/print_check.php` | 28 passed, 0 failed |
+| `tests/run.php` (business rules) | 124 passed, 0 failed |
+| `tests/api_integration.php` (includes the Phase 5C and 5D sections) | 477 passed, 0 failed |
+| `tests/data_audit.php` | 11 passed, 0 failed |
+| `tests/postman_replay.php` | 133 requests, 137 tests: **136 passed, 1 skipped**, 0 failed, 0 script errors |
+| `php -l` | 59 files, 0 errors |
+
+The twelve existing E2E groups give the same counts as before the fixes
+(1146 in each browser); `phase5e` adds 755. The business-rule, API, data
+audit and Postman replay runs were made after the last backend change; this
+phase changed no backend file.
+
+**One Firefox run failed in a pre-existing group.** One earlier full Firefox
+run on the final code had 4 failures, all in the existing `customer` group,
+which this phase did not change: its first step, staff registering a fixture
+warranty through the API, did not return 201, and the next checks had no
+data. The group then passed 51/51 in two separate runs, and the next full
+Firefox run passed 1901/1901. The cause was not identified: the check did not
+record the HTTP status. Its failure message now includes the status and error
+code (diagnostic text only; the assertion is unchanged). The Edge result
+above was produced just before that message change.
+
+### Postman: automated replay versus Postman Desktop
+
+These are two different runs of the same 133-request, 137-test collection:
+
+| | Automated replay (`tests/postman_replay.php`) | Postman Desktop run |
+|---|---|---|
+| Who ran it | The assistant, in this phase | The user, earlier on 24 December 2026 (recorded above) |
+| Where | Headless Microsoft Edge running the collection's own test scripts against the PHP built-in server and the disposable `test` database | Postman Desktop against `127.0.0.1:8088` and `dammaanad_test` |
+| Result | 136 passed, **1 skipped**, 0 failed | **137 passed, 0 skipped**, 0 failed |
+
+The skipped test is "session cookie is HttpOnly" (request 2, "Login - local
+administrator"). It reads the `Set-Cookie` response header, which browsers
+never expose to scripts, so the replay cannot run it; the replay reports it
+as skipped, never as passed. Postman Desktop can read the header, and there
+the test ran and passed. `tests/api_integration.php` checks the same flags
+(HttpOnly and SameSite=Strict) from the raw response headers; those checks
+passed in this phase.
+
+### Remaining limitations
+
+- Tested in headless Edge and Firefox on Windows; phone widths are emulated.
+  Safari, iOS and real Android devices were not tested.
+- The phone product-row layout uses CSS `:has()` (Chrome/Edge 105+,
+  Firefox 121+, Safari 15.4+). Older browsers keep the side-by-side label;
+  the identifiers still wrap per segment, but the IMEI may break inside on
+  a narrow card.
+- Screen-reader announcements were checked through markup and text, not by
+  listening with NVDA, JAWS or VoiceOver.
+- The announcement for a module that fails to load is coded but has no
+  automated check (the harness cannot force a load failure cleanly).
+- If a password save for one reset link is already in flight when a second
+  link is opened, it is not cancelled (aborting would not stop the server);
+  its result is ignored on screen. If it succeeds, the server ends the other
+  links as designed, and the newer link then shows the expired screen.
+- The new Somali sentences (staff claim explanations, the rejected-claim
+  wording and the two short labels) still need a native-speaker review
+  (`docs/SOMALI_REVIEW.md`).

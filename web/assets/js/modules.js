@@ -6,6 +6,7 @@ import { renderNotificationCentre } from "./notifications.js";
 import { errorMessage } from "./api.js";
 import { t } from "./i18n.js";
 import { localText, node } from "./module-ui.js";
+import { announce } from "./ui.js";
 import { renderPublicQrForm } from "./warranties.js";
 
 let activeCleanup = null;
@@ -60,6 +61,7 @@ export async function renderModule(module, user, options = {}) {
     const savedState = options.preserveState ? captureFormState(root) : [];
     const id = root.dataset.recordId ?? "";
     root.replaceChildren(node("div", "module-loading", localText("Loading…", "Waa la rarayaa…")));
+    let loadFailed = false;
     try {
         let cleanup;
         if (module === "customers") cleanup = await renderCustomerModule(root, id, user);
@@ -87,6 +89,7 @@ export async function renderModule(module, user, options = {}) {
             }
         }
     } catch (error) {
+        loadFailed = true;
         root.replaceChildren();
         const panel = node("section", "surface-card module-error");
         panel.append(
@@ -98,6 +101,12 @@ export async function renderModule(module, user, options = {}) {
         retry.addEventListener("click", () => void renderModule(module, user));
         panel.append(retry);
         root.append(panel);
+    }
+    // Phase 5E: one short announcement instead of a live region around the screen.
+    if (moduleTitles[module]) {
+        announce(loadFailed
+            ? localText("This screen could not be loaded", "Boggan lama soo rari karin")
+            : t("common.screenReady").replace("{screen}", localText(...moduleTitles[module])));
     }
     const currentLabel = document.getElementById("currentPageLabel");
     if (currentLabel && moduleTitles[module]) {

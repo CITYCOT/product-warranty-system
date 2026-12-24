@@ -1008,35 +1008,50 @@ function buildQrForm(root, publicMode) {
     body.append(card, cameraPanel);
     root.append(body);
 
-    let verificationBusy = false;
+    // Phase 5E: the most recent code always wins. Each check gets a sequence
+    // number and its own AbortController; starting a new check cancels the
+    // previous request, and an answer that arrives for an older code is
+    // ignored, so a slow first answer can never replace the result of a
+    // newer code (for example a second verification link opened in this tab).
+    let verifySequence = 0;
+    let verifyController = null;
     const verify = async (rawValue) => {
+        const sequence = ++verifySequence;
+        verifyController?.abort();
+        verifyController = null;
         error.replaceChildren();
         verificationResult.replaceChildren();
         const value = extractVerificationToken(rawValue);
         if (!value) {
+            setBusy(submit, false);
             appendInlineError(error, localText(
                 "This is not a valid verification code. Check that all 64 characters were entered.",
                 "Kani ma aha koodh xaqiijin oo sax ah. Hubi in dhammaan 64-ta xaraf la geliyey."
             ));
             return;
         }
-        if (verificationBusy) return;
-        verificationBusy = true;
+        const controller = new AbortController();
+        verifyController = controller;
         setBusy(submit, true, localText("Verifying…", "Waa la hubinayaa…"));
         try {
             const response = await apiRequest("/verification/qr", {
                 method: "POST",
                 body: { opaqueToken: value },
                 csrf: false,
-                authRequired: false
+                authRequired: false,
+                signal: controller.signal
             });
+            if (sequence !== verifySequence) return;
             qrResult(verificationResult, response.data);
             verificationResult.scrollIntoView({ block: "nearest", behavior: "smooth" });
         } catch (requestError) {
+            if (sequence !== verifySequence || controller.signal.aborted) return;
             appendError(error, requestError);
         } finally {
-            verificationBusy = false;
-            setBusy(submit, false);
+            if (sequence === verifySequence) {
+                verifyController = null;
+                setBusy(submit, false);
+            }
         }
     };
 
@@ -1135,20 +1150,35 @@ function buildQrForm(root, publicMode) {
 
     // A verification link (…?page=verify#token=…) pre-fills and checks the code.
     // The token stays in the fragment, which browsers do not send to the server.
+    // Phase 5E: also when a second link is opened in this tab. Only the part
+    // after "#" changes then, so the browser does not reload the page; the
+    // hashchange event reads the new code, clears the previous result and
+    // checks again.
+    const readLinkToken = () => {
+        const href = window.location.href;
+        if (!/[#&?]token=/.test(href)) return;
+        const fromLink = extractVerificationToken(href);
+        // Phase 5D/5E: take the code out of the address bar and history once
+        // read (also a malformed one), so it is not left on screen or in a screenshot.
+        const clean = new URL(href);
+        clean.searchParams.delete("token");
+        clean.hash = "";
+        window.history.replaceState(null, "", `${clean.pathname}${clean.search}`);
+        scanner.stop();
+        token.control.value = fromLink ? formatLongCode(fromLink) : "";
+        void verify(fromLink);
+    };
     if (publicMode) {
-        const fromLink = extractVerificationToken(window.location.href);
-        if (fromLink) {
-            // Phase 5D: take the code out of the address bar and history once
-            // read, so it is not left on screen or in a screenshot.
-            if (/[#&?]token=/.test(window.location.href)) {
-                window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
-            }
-            token.control.value = formatLongCode(fromLink);
-            void verify(fromLink);
-        }
+        readLinkToken();
+        window.addEventListener("hashchange", readLinkToken);
     }
     root.dataset.publicMode = publicMode ? "true" : "false";
-    return () => scanner.dispose();
+    return () => {
+        window.removeEventListener("hashchange", readLinkToken);
+        verifySequence += 1;
+        verifyController?.abort();
+        scanner.dispose();
+    };
 }
 
 export async function renderQrVerification(root) {

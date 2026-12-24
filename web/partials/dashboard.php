@@ -18,5 +18,5 @@
         <article class="metric-card metric-skeleton" aria-hidden="true"><span></span><i></i><b></b></article>
         <article class="metric-card metric-skeleton" aria-hidden="true"><span></span><i></i><b></b></article>
     </section>
-    <div id="dashboardRoleContent" class="dashboard-role-content" aria-live="polite"></div>
+    <div id="dashboardRoleContent" class="dashboard-role-content"></div>
 </div>

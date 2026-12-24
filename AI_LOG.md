@@ -1191,3 +1191,126 @@ Reported by the user from Postman Desktop:
 
 Recorded in `docs/API_TESTS.md` ("Phase 5E: human-verified Postman Desktop
 run").
+
+## Lab 06 — Phase 5E: final four-role review fixes and cross-browser regression (2026-12-24)
+
+### Trigger
+
+The user reviewed the final four-role audit (0 Critical, 0 High, 2 Medium, 6
+Low) and asked for all eight defects to be fixed, with:
+
+- regression tests for every fix;
+- testing across four roles, both languages, both themes, desktop and
+  360/390/412 px, in Edge and Firefox;
+- the existing business-rule, API and end-to-end suites re-run;
+- the disposable database and synthetic data only;
+- a verification report with before-and-after screenshots.
+
+After reviewing the report, the user asked for a better Somali
+rejected-claim sentence, updated documentation and this commit.
+
+### What changed
+
+- **M1, QR link in the same tab (`warranties.js`):**
+  - a `hashchange` listener re-verifies each new `#token=` link;
+  - the code is removed from the address bar;
+  - the previous request is aborted (`AbortController`);
+  - a request counter makes late answers for an earlier code harmless;
+  - the listener and any pending request are cleaned up.
+- **M2, announcements:**
+  - removed `aria-live` from the four screen-wide containers;
+  - added a hidden `#screenAnnouncer` status region and `announce()` in
+    `ui.js`;
+  - the module and dashboard renderers announce "{screen} is ready." /
+    "{screen} waa diyaar.", or a short load-error message.
+- **L1, reset link in the same tab (`recovery.js`):**
+  - one run per link: token, abort signal and generation number;
+  - on `hashchange`, the previous token is cleared and its document
+    listeners end through the signal;
+  - the "checking" status shows before the new link is verified;
+  - late answers are ignored.
+- **L2, claim wording (`service.js`):**
+  - staff, managers and administrators read "This claim…" / "Codsigan…";
+  - the customer's wording is unchanged;
+  - the Somali rejected-claim sentence is now "Sababta diidmada waxaad ka
+    arki kartaa taariikhda codsiga." for both readers.
+- **L3, L4, L5 (`app.css`, `service.js`):**
+  - L3: the sidebar column is held to its width, and long labels wrap;
+  - L4: link cards reserve space for the arrow;
+  - L5: IMEI and serial number are in separate spans with the same text. On
+    phone cards the product block takes the full width and each identifier
+    wraps whole.
+- **L6, bottom bar (`app.js`, `i18n.js`):** short Somali labels in the
+  customer's phone bottom bar; the `aria-label` and tooltip keep the full
+  names.
+- **Tests:**
+  - new E2E group `phase5e` (755 checks);
+  - a synthetic `resetlink` account for it in `tests/e2e_replay.php`;
+  - unit checks for `announce()` and the new translations in
+    `tests/frontend.html`.
+
+### Problems found during the work
+
+1. **The first L5 fix still split the IMEI over two lines at 360 px.** It was
+   noticed while reviewing the screenshots, not by the tests.
+   - The check had used client rects, which report one rect for a flex item
+     even when its text wraps.
+   - The layout now gives the product block the full card width, with the
+     separator kept on the IMEI's line.
+   - The check now measures height against the line height.
+2. **The L4 check found more than the audit reported.** Besides the Somali
+   customer card at 360 px, notes overlapped arrows on the administrator,
+   manager and staff dashboards at 360–412 px, and on the Somali customer
+   dashboard at 1366 px. The same CSS rule fixes all of them.
+3. **The first old-code proof stopped early.** The old code has no
+   announcer, so every dashboard wait timed out. For that scratch-copy run
+   only, the wait was relaxed, and the full proof then ran.
+4. **Duplicate unit checks.** Reset-token checks I added to
+   `tests/frontend.html` already existed from Phase 5C, which caused a
+   redeclaration error. The duplicates were removed.
+
+### Verification (assistant-run, disposable `test` database)
+
+| Suite | Result |
+|---|---|
+| E2E, headless Edge | 1901 passed, 0 failed; 0 integrity findings; 0 PHP warnings |
+| E2E, headless Firefox 162 | 1901 passed, 0 failed; 0 integrity findings; 0 PHP warnings (see the note on one earlier Firefox run below) |
+| `phase5e` against the unchanged commit `2d01258` | 167 of 741 checks failed, covering all eight defects |
+| Frontend unit page | 265 passed, 0 failed |
+| Keyboard check / print check | 92 passed, 0 failed / 28 passed, 0 failed |
+| Business rules / API integration / data audit | 124 / 477 / 11 passed, 0 failed |
+| Postman replay | 137 tests: 136 passed, 1 skipped (HttpOnly), 0 failed |
+| `php -l` | 59 files, 0 errors |
+
+- **The Postman skip.** In the automated replay, "session cookie is
+  HttpOnly" is skipped, because browsers hide `Set-Cookie` from scripts. It
+  is not the human-verified Postman Desktop run recorded in the previous
+  section: that run executed all 137 tests and passed them all.
+- **One Firefox run failed in a pre-existing group.** One earlier full
+  Firefox run had 4 failures in the unchanged `customer` group: the staff
+  fixture registration did not return 201. The group passed 51/51 in two
+  separate runs and in the next full Firefox run (1901/1901). The cause was
+  not identified, because the check did not record the HTTP status. Its
+  failure message now includes the status and error code; the assertion is
+  unchanged. The Edge result was produced just before that message change.
+- **No assertion was removed or loosened.**
+- **Unchanged areas:** the API, the database scripts, `app/`,
+  `stitch-reference/`, Apache, the firewall, HTTPS settings and scheduled
+  tasks.
+- The before-and-after screenshots and logs are in a review ZIP outside the
+  repository.
+
+### Remaining limitations
+
+- **Browsers and devices:**
+  - no Safari, iOS or real-device testing; phone widths are emulated;
+  - CSS `:has()` is needed for the full-width phone product row (older
+    browsers keep the side-by-side label).
+- **Screen readers:** announcements are verified through their markup, not
+  by listening.
+- **Load-error announcement:** a module load failure's announcement has no
+  automated check.
+- **Reset during a save:** a password save already in flight for one reset
+  link is not cancelled when another link opens. Its result is ignored on
+  screen.
+- **Somali:** the new sentences still need a native-speaker review.

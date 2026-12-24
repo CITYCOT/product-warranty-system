@@ -1770,3 +1770,27 @@ a.notification-link:focus-visible { outline-offset: -3px; }
 @media print {
     .notification-menu { display: none !important; }
 }
+
+/* ---- Phase 5E: final review fixes ---- */
+/* L3: the expanded sidebar never scrolls sideways. Its single column is held
+   to the sidebar's width; a label too long for one line (several Somali
+   labels) wraps onto a second line instead of being cut off. The collapsed
+   sidebar keeps its own rule that hides the labels visually. */
+.sidebar-nav { grid-template-columns: minmax(0, 1fr); overflow-x: hidden; }
+.sidebar-nav .nav-item { min-width: 0; }
+.sidebar-nav .nav-label { overflow: visible; line-height: 1.25; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+
+/* L4: dashboard cards that link elsewhere keep their note clear of the arrow. */
+.metric-link .metric-note { padding-right: 24px; }
+
+/* L5: on phone cards the product block takes the card's full width (its label
+   above it), and the IMEI and the serial number each wrap as a whole onto their
+   own line rather than running past the card edge. An identifier breaks inside
+   only if it is wider than the whole card. */
+.unit-identifiers .unit-id { white-space: nowrap; }
+@media (max-width: 640px) {
+    .data-table-stack td:has(> .product-cell) { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+    .data-table-stack .product-cell-copy { min-width: 0; max-width: 100%; }
+    .data-table-stack .unit-identifiers { white-space: normal; word-break: normal; }
+    .data-table-stack .unit-identifiers .unit-id { display: inline-block; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+}

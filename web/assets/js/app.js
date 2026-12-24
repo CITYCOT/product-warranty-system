@@ -6,7 +6,7 @@ import {
     signIn,
     signOut
 } from "./auth.js";
-import { getLanguage, initializePreferences, t } from "./i18n.js";
+import { getLanguage, hasTranslation, initializePreferences, t } from "./i18n.js";
 import { renderDashboard } from "./dashboard.js";
 import { renderModule, renderPublicVerification } from "./modules.js";
 import { initializeNotificationBell } from "./notifications.js";
@@ -119,7 +119,11 @@ function createNavLink(item, activeModule, mobile = false) {
     anchor.dataset.tooltip = t(labelKey);
     const label = document.createElement("span");
     label.className = "nav-label";
-    label.textContent = t(labelKey);
+    // Phase 5E: the phone bottom bar uses a shorter label where one exists
+    // ("Dammaanado" instead of "Dammaanadahayga"); the link's accessible name
+    // (aria-label above) and the tooltip keep the full label.
+    const shortKey = `${labelKey}Short`;
+    label.textContent = mobile && hasTranslation(shortKey) ? t(shortKey) : t(labelKey);
     anchor.append(buildIcon(iconName), label);
     return anchor;
 }

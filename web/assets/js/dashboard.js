@@ -4,7 +4,7 @@ import { t } from "./i18n.js";
 import { distributionChart, monthLabel, monthlyBarChart } from "./charts.js";
 import { localText, route, statusBadge } from "./module-ui.js";
 import { productImage } from "./product-media.js";
-import { buildIcon, createEmptyState, setButtonLoading } from "./ui.js";
+import { announce, buildIcon, createEmptyState, setButtonLoading } from "./ui.js";
 
 /*
  * Role dashboards (Lab 06 Phase 3). Every figure comes from GET /dashboard,
@@ -675,10 +675,13 @@ export async function renderDashboard(user) {
     } catch (error) {
         grid?.removeAttribute("aria-busy");
         setMetrics([createEmptyState(t("common.requestErrorTitle"), errorMessage(error, t), { error: true, onRetry: () => void renderDashboard(user) })]);
+        announce(t("common.requestErrorTitle"));
         return;
     }
     if (user.role === "administrator") await renderAdministrator(data, content);
     else if (user.role === "manager") await renderManager(data, content);
     else if (user.role === "staff") await renderStaff(data, content);
     else await renderCustomer(data, content, user);
+    // Phase 5E: one short announcement instead of a live region around the dashboard.
+    announce(t("common.screenReady").replace("{screen}", t(copy[0])));
 }
