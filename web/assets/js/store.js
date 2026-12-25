@@ -16,7 +16,7 @@ import {
     L, addToCart, bandLabel, compareIds, conditionText, icon, idList, inWishlist, isCustomer, loadStoreContext, money,
     newIdempotencyKey, productGrid, productHref, productImage, refreshCounters, rememberViewed, RECENT_KEY, sectionHeading,
     skeletonGrid, storeError, storeSettings, storeUser, toggleCompare, toggleWishlist, warrantyText, WISHLIST_KEY, zoneName,
-    CART_MAX_QUANTITY, writeList, COMPARE_KEY
+    CART_MAX_QUANTITY, writeList, COMPARE_KEY, whatsappChatUrl, whatsappMessage
 } from "./store-core.js";
 import { renderCart, renderCheckout, renderOrderPage, renderRegister, renderVerifyEmail } from "./store-checkout.js";
 
@@ -32,7 +32,7 @@ const pageTitles = {
     cart: ["Shopping cart", "Dambiisha"],
     checkout: ["Checkout", "Dhammaystir iibka"],
     order: ["Order", "Dalab"],
-    register: ["Create an account", "Samee akoon"],
+    register: ["Create an account", "Isdiiwaangeli"],
     "verify-email": ["Confirm your email", "Xaqiiji iimaylkaaga"]
 };
 
@@ -62,8 +62,8 @@ function renderShellText() {
     document.getElementById("storeMenuToggle")?.setAttribute("aria-label", L("Shop menu", "Liiska dukaanka"));
     document.getElementById("storeNav")?.setAttribute("aria-label", L("Shop", "Dukaanka"));
     const navText = {
-        home: ["Home", "Bogga hore"], smartphones: ["Smartphones", "Taleefannada"], laptops: ["Laptops", "Laabtoobyo"],
-        offers: ["Offers", "Qiimo-dhimis"], compare: ["Compare", "Isbarbardhig"], verify: ["Verify a warranty", "Hubi dammaanad"]
+        home: ["Home", "Bogga hore"], smartphones: ["Smartphones", "Taleefannada"], laptops: ["Laptops", "Laabtoobyada"],
+        offers: ["Offers", "Qiimo-dhimis"], compare: ["Compare", "Isbarbardhig"], verify: ["Verify a warranty", "Hubi dammaanadda"]
     };
     const page = document.body.dataset.page;
     const category = params().get("category");
@@ -90,52 +90,165 @@ function renderShellText() {
         }
     }
     renderFooter(settings);
+    renderWhatsAppFab();
 }
 
+/*
+ * RC3 footer: the brand column (logo and device picture) is static markup in
+ * partials/store.php; this adds the Shop, Help and Contact columns. Contact
+ * details come only from the administrator's store settings: nothing is
+ * invented, and an empty setting is simply left out.
+ */
 function renderFooter(settings) {
     const footer = document.getElementById("storeFooterInner");
     if (!footer || !settings) return;
     const so = getLanguage() === "so";
     const contactItems = [];
-    const add = (iconName, label, value, href = "") => {
+    const add = (iconName, label, value, href = "", external = false) => {
         if (!value) return;
         const content = href ? Object.assign(node("a", "", value), { href }) : node("span", "", value);
+        if (href && external) {
+            content.target = "_blank";
+            content.rel = "noopener noreferrer";
+        }
         contactItems.push(node("li", "", [icon(iconName, "icon icon-small"), node("span", "sr-only", `${label}: `), content]));
     };
     add("map-pin", L("Location", "Goobta"), so ? settings.citySo || settings.cityEn : settings.cityEn);
     add("store", L("Address", "Cinwaanka"), so ? settings.addressSo || settings.addressEn : settings.addressEn);
-    add("phone", L("Phone", "Telefoon"), settings.phone, settings.phone ? `tel:${settings.phone.replace(/[^\d+]/g, "")}` : "");
-    add("message", "WhatsApp", settings.whatsapp, settings.whatsapp ? `https://wa.me/${settings.whatsapp.replace(/\D/g, "")}` : "");
+    add("phone-call", L("Call us", "Na soo wac"), settings.phone, settings.phone ? `tel:${settings.phone.replace(/[^\d+]/g, "")}` : "");
+    add("whatsapp", "WhatsApp", settings.whatsapp, whatsappChatUrl(settings.whatsapp, whatsappMessage(getLanguage())) ?? "", true);
     add("mail", L("Email", "Iimayl"), settings.email, settings.email ? `mailto:${settings.email}` : "");
     add("clock", L("Opening hours", "Saacadaha furitaanka"), so ? settings.openingHoursSo || settings.openingHoursEn : settings.openingHoursEn);
     if (!settings.phone && !settings.whatsapp && !settings.email) {
         contactItems.push(node("li", "muted", L("The store has not published its telephone, WhatsApp or email yet.", "Dukaanku weli ma daabicin telefoonkiisa, WhatsApp-kiisa ama iimaylkiisa.")));
     }
-    const column = (title, children) => node("div", "store-footer-col", [node("h2", "", title), children]);
+    let index = 1;
+    const column = (title, children) => {
+        const col = node("div", "store-footer-col", [node("h2", "", title), children]);
+        col.dataset.footerReveal = "";
+        col.dataset.footerColumn = "";
+        col.style.setProperty("--reveal-index", String(index++));
+        return col;
+    };
     const links = (items) => node("ul", "store-footer-links", items.map(([href, label]) => node("li", "", Object.assign(node("a", "", label), { href }))));
-    footer.replaceChildren(
-        node("div", "store-footer-col store-footer-brand", [
-            node("p", "store-footer-name", "Dammaanad Electronics"),
-            node("p", "muted", L("Smartphones and laptops in Boosaaso, with a digital warranty you can verify by QR code.", "Taleefanno iyo laabtoobyo ku yaal Boosaaso, oo leh dammaanad dijitaal ah oo aad ku hubin karto koodhka QR."))
-        ]),
+    footer.querySelectorAll("[data-footer-column]").forEach((old) => old.remove());
+    footer.append(
         column(L("Shop", "Dukaanka"), links([
             ["?page=shop&category=smartphones", L("Smartphones", "Taleefannada")],
-            ["?page=shop&category=laptops", L("Laptops", "Laabtoobyo")],
+            ["?page=shop&category=laptops", L("Laptops", "Laabtoobyada")],
             ["?page=shop&onSale=1", L("Offers", "Qiimo-dhimis")],
             ["?page=compare", L("Compare", "Isbarbardhig")],
             ["?page=wishlist", L("Wishlist", "Liiska rabitaanka")]
         ])),
         column(L("Help", "Caawimaad"), links([
-            ["?page=verify", L("Verify a warranty", "Hubi dammaanad")],
+            ["?page=verify", L("Verify a warranty", "Hubi dammaanadda")],
             ["?page=home#delivery", L("Store pickup and delivery", "Dukaanka kasoo qaado iyo gaarsiin")],
             ["?page=home#faq", L("Questions and answers", "Su'aalo iyo jawaabo")],
-            ["?page=register", L("Create an account", "Samee akoon")],
+            ["?page=register", L("Create an account", "Isdiiwaangeli")],
             ["?page=login", L("Sign in", "Gal")]
         ])),
-        column(L("Contact", "Xiriir"), node("ul", "store-footer-contact", contactItems))
+        column(L("Contact", "Nala soo xiriir"), node("ul", "store-footer-contact", contactItems))
     );
-    const note = document.getElementById("storeFooterNote");
-    if (note) note.textContent = settings.demoPayments ? L("· Demonstration shop: prices are demo prices, payments are simulated.", "· Dukaan tijaabo ah: qiimayaashu waa tijaabo, lacag-bixintu waa jilid.") : "";
+    const set = (id, text) => {
+        const element = document.getElementById(id);
+        if (element) element.textContent = text;
+    };
+    set("currentYear", String(new Date().getFullYear()));
+    set("storeFooterNote", settings.demoPayments ? L("· Demonstration shop: prices are demo prices, payments are simulated.", "· Dukaan tijaabo ah: qiimayaashu waa tijaabo, lacag-bixintu waa jilid.") : "");
+    set("storeFooterQrText", L("QR warranty verification", "Hubinta dammaanadda QR"));
+    updateMotionToggle();
+}
+
+/*
+ * RC3 floating WhatsApp button. It uses the WhatsApp number from the store
+ * settings and is hidden when there is none (or it cannot work as an
+ * international number), and on pages with their own fixed controls or
+ * private details: cart, checkout, order, registration and email confirmation.
+ */
+const WHATSAPP_FAB_PAGES = new Set(["home", "shop", "product", "compare", "wishlist"]);
+let whatsappProduct = null;
+
+export function setWhatsAppProduct(product) {
+    whatsappProduct = product ? { name: product.name, slug: product.slug } : null;
+    renderWhatsAppFab();
+}
+
+function renderWhatsAppFab() {
+    const fab = document.getElementById("storeWhatsAppFab");
+    if (!fab) return;
+    const page = document.body.dataset.page;
+    const product = page === "product" ? whatsappProduct : null;
+    const url = WHATSAPP_FAB_PAGES.has(page)
+        ? whatsappChatUrl(storeSettings()?.whatsapp, whatsappMessage(getLanguage(), product, window.location.origin, window.location.pathname))
+        : null;
+    if (!url) {
+        fab.hidden = true;
+        fab.removeAttribute("href");
+        return;
+    }
+    fab.href = url;
+    const label = L("Chat with us on WhatsApp (opens WhatsApp)", "Nagala soo xiriir WhatsApp (wuxuu furayaa WhatsApp)");
+    fab.setAttribute("aria-label", label);
+    const tip = document.getElementById("storeWhatsAppTip");
+    if (tip) tip.textContent = L("Chat on WhatsApp", "Nagala soo xiriir WhatsApp");
+    const sr = document.getElementById("storeWhatsAppLabel");
+    if (sr) sr.textContent = label;
+    if (fab.hidden) {
+        fab.hidden = false;
+        // One gentle entrance and pulse when the button first appears (CSS; none with reduced motion).
+        fab.classList.add("is-entering");
+        window.setTimeout(() => fab.classList.remove("is-entering"), 4000);
+    }
+}
+
+/*
+ * RC3 footer motion. The footer content is visible by default; only when
+ * IntersectionObserver is available and the visitor has not asked for
+ * reduced motion does the footer wait to fade in when it first scrolls into
+ * view (once). The floating device picture runs only while the footer is on
+ * screen, never in print, and can be paused with a button; the choice is kept.
+ */
+const MOTION_KEY = "dammaanad-motion";
+const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+let motionInitialized = false;
+
+function motionPaused() {
+    try { return window.localStorage.getItem(MOTION_KEY) === "paused"; } catch { return false; }
+}
+
+function updateMotionToggle() {
+    const toggle = document.getElementById("storeMotionToggle");
+    if (!toggle) return;
+    const paused = motionPaused();
+    document.documentElement.dataset.motion = paused ? "paused" : "running";
+    toggle.hidden = reducedMotion();
+    toggle.setAttribute("aria-pressed", String(paused));
+    const text = document.getElementById("storeMotionText");
+    if (text) text.textContent = paused ? L("Play animation", "Daar dhaqdhaqaaqa") : L("Pause animation", "Jooji dhaqdhaqaaqa");
+}
+
+function initializeFooterMotion() {
+    if (motionInitialized) return;
+    motionInitialized = true;
+    const footer = document.getElementById("storeFooter");
+    const toggle = document.getElementById("storeMotionToggle");
+    toggle?.addEventListener("click", () => {
+        try { window.localStorage.setItem(MOTION_KEY, motionPaused() ? "running" : "paused"); } catch { /* storage unavailable */ }
+        updateMotionToggle();
+    });
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").addEventListener?.("change", updateMotionToggle);
+    updateMotionToggle();
+    if (!footer || !("IntersectionObserver" in window)) {
+        footer?.classList.add("is-in-view");
+        return;
+    }
+    if (!reducedMotion()) footer.classList.add("reveal-ready");
+    new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+            footer.classList.toggle("is-in-view", entry.isIntersecting);
+            if (entry.isIntersecting) footer.classList.add("is-revealed");
+        }
+    }, { rootMargin: "0px 0px -8% 0px" }).observe(footer);
 }
 
 function initializeShellControls() {
@@ -164,7 +277,7 @@ async function renderHome(root) {
         root.replaceChildren(node("section", "store-section store-narrow", [
             node("h1", "", L("The shop is being prepared", "Dukaanka waa la diyaarinayaa")),
             node("p", "muted", L("The online catalog is not available yet. You can still verify a warranty.", "Liiska alaabta online weli lama heli karo. Weli waad hubin kartaa dammaanad.")),
-            Object.assign(node("a", "button button-primary", L("Verify a warranty", "Hubi dammaanad")), { href: "?page=verify" })
+            Object.assign(node("a", "button button-primary", L("Verify a warranty", "Hubi dammaanadda")), { href: "?page=verify" })
         ]));
         return;
     }
@@ -241,7 +354,7 @@ function warrantySection() {
     form.action = "";
     form.method = "get";
     const input = Object.assign(document.createElement("input"), { type: "hidden", name: "page", value: "verify" });
-    form.append(input, Object.assign(node("button", "button button-primary", [icon("qr"), L("Verify a warranty", "Hubi dammaanad")]), { type: "submit" }));
+    form.append(input, Object.assign(node("button", "button button-primary", [icon("qr"), L("Verify a warranty", "Hubi dammaanadda")]), { type: "submit" }));
     const benefits = node("ul", "store-benefits", [
         node("li", "", [icon("calendar"), node("span", "", L("Coverage starts on the day the device is handed to you, not on the order date.", "Daboolku wuxuu bilaabmaa maalinta qalabka laguu dhiibo, ma aha maalinta dalabka."))]),
         node("li", "", [icon("qr"), node("span", "", L("Each device has one warranty with its own QR code. Anyone can check it without seeing your personal details.", "Qalab kastaa wuxuu leeyahay hal dammaanad oo leh koodh QR u gaar ah. Qof kasta wuu hubin karaa isagoon arkin xogtaada shakhsiga ah."))]),
@@ -317,7 +430,7 @@ const SORTS = ["featured", "newest", "price_asc", "price_desc", "name"];
 async function renderShop(root) {
     const query = params();
     const category = query.get("category") ?? "";
-    const heading = category === "smartphones" ? L("Smartphones", "Taleefannada") : category === "laptops" ? L("Laptops", "Laabtoobyo")
+    const heading = category === "smartphones" ? L("Smartphones", "Taleefannada") : category === "laptops" ? L("Laptops", "Laabtoobyada")
         : query.get("onSale") === "1" ? L("Offers", "Qiimo-dhimis") : L("All products", "Dhammaan alaabta");
     setStoreTitle(heading);
     const layout = node("div", "store-shop");
@@ -514,6 +627,7 @@ async function renderProduct(root) {
     }
     rememberViewed(product.id);
     setStoreTitle(product.name);
+    setWhatsAppProduct(product);
     const so = getLanguage() === "so";
     const variants = product.variants;
     let variant = variants.find((v) => v.stockBand !== "out_of_stock") ?? variants[0] ?? null;
@@ -526,7 +640,7 @@ async function renderProduct(root) {
     crumbs.append(node("ol", "", [
         node("li", "", Object.assign(node("a", "", L("Home", "Bogga hore")), { href: "?page=home" })),
         // The shop's own names for its two categories (the same as the menu); other categories use the catalog's names.
-        node("li", "", Object.assign(node("a", "", ({ smartphones: L("Smartphones", "Taleefannada"), laptops: L("Laptops", "Laabtoobyo") })[product.category.slug]
+        node("li", "", Object.assign(node("a", "", ({ smartphones: L("Smartphones", "Taleefannada"), laptops: L("Laptops", "Laabtoobyada") })[product.category.slug]
             ?? (so ? product.category.nameSo : product.category.nameEn)), { href: categoryHref })),
         node("li", "", Object.assign(node("span", "", product.name), { ariaCurrent: "page" }))
     ]));
@@ -874,6 +988,7 @@ export async function renderStorePage(page) {
         return;
     }
     renderShellText();
+    initializeFooterMotion();
     await renderers[page]?.(root);
     document.documentElement.dataset.storeReady = "true";
 }

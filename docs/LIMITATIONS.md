@@ -26,13 +26,22 @@ support confirmed the SMTP settings (ticket #640) and that scheduled tasks work
 on the Free plan (ticket #639). These are the provider's statements, not
 results of running this application there.
 
+RC3: the site owner reports that the RC2 package now runs at dammaanad.lxi.be
+on PHP 8.4.28 and MariaDB 10.11.14, and that the scheduled task, email sending
+and the WhatsApp links work. The developers had no access to the hosting and
+did not verify these reports; the table below keeps the project's own status.
+
 | Item | Status | Source |
 | --- | --- | --- |
 | Outgoing email (SMTP) | Settings confirmed by the provider (`mail.lxi.be`, 587, STARTTLS, mailbox sign-in) and filled into the settings template, except the password. Sending from the hosting was not tested, and no real email was sent during the project. Locally, emails are captured to files. A local SMTP test server checked authentication, refused unencrypted and untrusted connections, time limits, retries and interruption (`tests/rc2_operations.php`). Delivery is at least once: in rare cases a customer can receive an email twice | [deploy/DEPLOY-LXI.md](../deploy/DEPLOY-LXI.md), [README.md](../README.md) |
 | Scheduled tasks (cron) | Supported on the Free plan, according to the provider. The one dispatcher task (`cli/cron.php`) was tested locally only, including time limits, overlap, missed days and dry runs. Without it, queued emails and warranty reminders wait; expired orders are still cancelled when orders or stock are viewed | [deploy/DEPLOY-LXI.md](../deploy/DEPLOY-LXI.md), section 8 |
 | `TRIGGER` privilege | Not verified. Without it the optional database triggers for IMEI uniqueness (migration 010) are skipped; the application check remains | [deploy/DEPLOY-LXI.md](../deploy/DEPLOY-LXI.md), [database/migrations/README.md](../database/migrations/README.md) |
 | PHP `gd` on the hosting | Not tested. Without it, photo uploads answer 503; the seeded photos do not need it | [API_TESTS.md](API_TESTS.md) (Phase 6B) |
-| PHP versions | The hosting reports PHP 8.4 for the web and 8.3 for the command line; the automated tests ran on the local XAMPP installation | [deploy/DEPLOY-LXI.md](../deploy/DEPLOY-LXI.md) |
+| PHP versions | The hosting reports PHP 8.4 for the web (8.4.28 according to the site owner) and 8.3 for the command line. The automated tests ran on the local XAMPP installation (PHP 8.2.12); PHP 8.4 was not tested locally | [deploy/DEPLOY-LXI.md](../deploy/DEPLOY-LXI.md) |
+| MariaDB 10.11 | Tested on a separate, portable MariaDB 10.11.14 server on the development computer (schema, migrations, the whole integration suite and the RC2 to RC3 update), never on the hosting's server or the live database | [DATABASE_DESIGN.md](DATABASE_DESIGN.md#mariadb-1011-compatibility-rc3-migration-015) |
+| SSH and the database | According to the site owner, SSH sessions cannot reach the database or the internet; scheduled tasks can. The guide runs database commands as one-off scheduled tasks; this procedure was not tried on the hosting | [deploy/DEPLOY-LXI.md](../deploy/DEPLOY-LXI.md) ("Commands that need the database") |
+| File permissions | `set-permissions.sh` was tested with a POSIX shell on a copy of the package, but on a Windows (NTFS) disk, where `chmod` has no visible effect. The modes it sets were therefore not observed; check them with `ls -l` on the hosting. It assumes PHP runs as the account owner | [deploy/set-permissions.sh](../deploy/set-permissions.sh) |
+| RC2 to RC3 update | Tested on a copy of the RC2 hosting layout with a MariaDB 10.11.14 test database (update, permissions dry run, rollback), never on the hosting | [deploy/UPDATE-RC2-TO-RC3.md](../deploy/UPDATE-RC2-TO-RC3.md) |
 | Visitor addresses behind a proxy | Not verified. If the hosting puts a proxy in front of PHP, the audit log and sign-in throttling see the proxy's address until `TRUSTED_PROXIES` is set. The installation guide says how to check | [deploy/DEPLOY-LXI.md](../deploy/DEPLOY-LXI.md), section 9 |
 | HTTPS in production | HTTPS readiness is documented, but no production certificate or firewall change was made by the project | [DEPLOYMENT.md](DEPLOYMENT.md), [README.md](../README.md) (Phase 5D) |
 
@@ -50,6 +59,10 @@ results of running this application there.
   (`missingSpecifications`).
 - The shop shows no customer reviews, ratings or sales counts. Source:
   `web/assets/js/store.js` (header comment).
+- The device artwork in the RC3 footer is cut from the owner-approved
+  reference picture, a generated illustration. It shows generic devices, not
+  products of the catalog, and it is decorative. Source:
+  [IMAGE_CREDITS.md](IMAGE_CREDITS.md) ("Footer artwork and logo (RC3)").
 
 ## 4. Testing coverage
 
@@ -65,6 +78,9 @@ Firefox, printing, keyboard paths and data integrity (see
 | Real screen readers (only structure checks were automated) | `tests/keyboard_check.php` header, [MANUAL_VERIFICATION.md](MANUAL_VERIFICATION.md) |
 | Real email delivery and real email clients | [README.md](../README.md), [web/README.md](../web/README.md) |
 | The manual verification checklist | [MANUAL_VERIFICATION.md](MANUAL_VERIFICATION.md) (not performed) |
+| RC3 emails in real email clients (Gmail, Outlook, phone apps); the header was checked as HTML in a headless browser at 320 and 600 px only | `tests/storefront_visual_check.php` |
+| The WhatsApp button with the real WhatsApp app; tests check the `wa.me` link and its text, and no message was sent | `tests/storefront_visual_check.php`, `tests/frontend.html` |
+| "Reduce motion" in Firefox (its automation cannot emulate the setting; it was emulated in Edge). The pause button was tested in both | `tests/storefront_visual_check.php` |
 | Native-speaker review of the Somali wording | [SOMALI_REVIEW.md](SOMALI_REVIEW.md) ("No native speaker has reviewed the wording yet") |
 
 One intermittent failure in a Firefox test group was traced to a likely

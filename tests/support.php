@@ -171,6 +171,12 @@ function schemaFingerprint(PDO $pdo): string
         "SELECT table_name, column_name, column_type, is_nullable, IFNULL(column_default, '-') FROM information_schema.columns WHERE table_schema = DATABASE() ORDER BY 1, 2",
         'SELECT DISTINCT table_name, index_name, non_unique FROM information_schema.statistics WHERE table_schema = DATABASE() ORDER BY 1, 2',
         'SELECT table_name, constraint_name, constraint_type FROM information_schema.table_constraints WHERE constraint_schema = DATABASE() ORDER BY 1, 2',
+        // RC3: foreign key actions and columns, CHECK clauses and generated-column expressions
+        // (an ON UPDATE CASCADE that MariaDB 10.11 refuses must not hide behind an equal constraint name).
+        'SELECT table_name, constraint_name, referenced_table_name, update_rule, delete_rule FROM information_schema.referential_constraints WHERE constraint_schema = DATABASE() ORDER BY 1, 2',
+        'SELECT table_name, constraint_name, column_name, ordinal_position, referenced_table_name, referenced_column_name FROM information_schema.key_column_usage WHERE table_schema = DATABASE() AND referenced_table_name IS NOT NULL ORDER BY 1, 2, 4',
+        'SELECT table_name, constraint_name, check_clause FROM information_schema.check_constraints WHERE constraint_schema = DATABASE() ORDER BY 1, 2',
+        "SELECT table_name, column_name, extra, IFNULL(generation_expression, '-') FROM information_schema.columns WHERE table_schema = DATABASE() AND is_generated = 'ALWAYS' ORDER BY 1, 2",
         // Migration 010: triggers count as schema too (body compared with whitespace normalized).
         'SELECT event_object_table, trigger_name, action_timing, event_manipulation, action_order, action_statement FROM information_schema.triggers WHERE trigger_schema = DATABASE() ORDER BY 1, 2',
     ] as $sql) {
@@ -179,6 +185,90 @@ function schemaFingerprint(PDO $pdo): string
         }
     }
     return implode("\n", $parts);
+}
+
+
+/**
+ * RC3: foreign keys that rewrite a column (ON UPDATE CASCADE or SET NULL, ON DELETE SET NULL)
+ * that a CHECK constraint or a generated column of the same table also uses. MariaDB 10.11
+ * (the hosting server) refuses them with error 1901 (MDEV-30606); the local 10.4.32 accepts
+ * them, so only this static check catches them here. Keyed by "table.constraint".
+ */
+function foreignKeyActionConflicts(PDO $pdo): array
+{
+    $columns = [];
+    foreach ($pdo->query('SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = DATABASE()')->fetchAll(PDO::FETCH_NUM) as [$table, $column]) {
+        $columns[$table][] = $column;
+    }
+    $expressions = $pdo->query('SELECT table_name, CONCAT(\'CHECK \', constraint_name), check_clause FROM information_schema.check_constraints WHERE constraint_schema = DATABASE()
+        UNION ALL SELECT table_name, CONCAT(\'generated \', column_name), generation_expression FROM information_schema.columns WHERE table_schema = DATABASE() AND is_generated = \'ALWAYS\'')->fetchAll(PDO::FETCH_NUM);
+    $usedBy = [];
+    foreach ($expressions as [$table, $what, $expression]) {
+        foreach ($columns[$table] ?? [] as $column) {
+            if (preg_match('/(?<![\w$])`?' . preg_quote($column, '/') . '`?(?![\w$])/i', (string) $expression) === 1) {
+                $usedBy[$table][$column][] = $what;
+            }
+        }
+    }
+    $conflicts = [];
+    foreach ($pdo->query('SELECT k.table_name, k.constraint_name, k.column_name, r.update_rule, r.delete_rule FROM information_schema.key_column_usage k
+        JOIN information_schema.referential_constraints r ON r.constraint_schema = k.constraint_schema AND r.table_name = k.table_name AND r.constraint_name = k.constraint_name
+        WHERE k.table_schema = DATABASE() AND k.referenced_table_name IS NOT NULL')->fetchAll(PDO::FETCH_NUM) as [$table, $name, $column, $update, $delete]) {
+        if (isset($usedBy[$table][$column]) && (in_array($update, ['CASCADE', 'SET NULL'], true) || $delete === 'SET NULL')) {
+            $conflicts[$table . '.' . $name] = $column . ': ON UPDATE ' . $update . ', ON DELETE ' . $delete . '; used by ' . implode(', ', array_unique($usedBy[$table][$column]));
+        }
+    }
+    ksort($conflicts);
+    return $conflicts;
+}
+
+
+/**
+ * RC3: true when this server refuses ON UPDATE CASCADE on a column that a CHECK constraint
+ * uses (MDEV-30606: MariaDB 10.11 refuses it, the local 10.4.32 accepts it). Probed with two
+ * scratch tables in the test database, removed at once; the answer is kept per connection.
+ */
+function serverRefusesCascadeOnCheckedColumns(PDO $pdo): bool
+{
+    static $answers = [];
+    $key = spl_object_id($pdo);
+    if (isset($answers[$key])) {
+        return $answers[$key];
+    }
+    $pdo->exec('DROP TABLE IF EXISTS rc3_probe_child, rc3_probe_parent');
+    $pdo->exec('CREATE TABLE rc3_probe_parent (id INT NOT NULL PRIMARY KEY) ENGINE=InnoDB');
+    try {
+        $pdo->exec('CREATE TABLE rc3_probe_child (id INT NOT NULL PRIMARY KEY, parent_id INT NULL, CONSTRAINT rc3_probe_check CHECK (parent_id IS NULL OR parent_id > 0),
+            CONSTRAINT rc3_probe_fk FOREIGN KEY (parent_id) REFERENCES rc3_probe_parent (id) ON UPDATE CASCADE ON DELETE RESTRICT) ENGINE=InnoDB');
+        $refuses = false;
+    } catch (PDOException $exception) {
+        // 1901 on MariaDB; 3823 is MySQL's error for the same rule.
+        if (!in_array((int) ($exception->errorInfo[1] ?? 0), [1901, 3823], true)) {
+            throw $exception;
+        }
+        $refuses = true;
+    } finally {
+        $pdo->exec('DROP TABLE IF EXISTS rc3_probe_child, rc3_probe_parent');
+    }
+    return $answers[$key] = $refuses;
+}
+
+/**
+ * RC3: the historical schemas these suites start from (Lab 05, Phase 5E, RC2) were written for
+ * MariaDB 10.4 and cannot be created on a server that refuses their nine ON UPDATE CASCADE keys.
+ * Only on such a server are those nine keys loaded with ON UPDATE RESTRICT, exactly the state
+ * migration 015 leaves; on MariaDB 10.4 the SQL is returned unchanged.
+ */
+function historicalSchemaForServer(string $sql, PDO $pdo): string
+{
+    if (!serverRefusesCascadeOnCheckedColumns($pdo)) {
+        return $sql;
+    }
+    foreach (['fk_products_brand', 'fk_products_category', 'fk_product_images_product', 'fk_replacements_decider', 'fk_replacements_item',
+        'fk_order_item_units_unit', 'fk_demo_payments_order', 'fk_link_review_customer', 'fk_returns_unit'] as $key) {
+        $sql = (string) preg_replace('/(\bCONSTRAINT ' . $key . '\b[^,;]*?ON UPDATE )CASCADE\b/s', '$1RESTRICT', $sql);
+    }
+    return $sql;
 }
 
 

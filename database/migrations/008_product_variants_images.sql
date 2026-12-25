@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS product_images (
   CONSTRAINT chk_product_images_mime CHECK (mime_type IN ('image/webp', 'image/jpeg')),
   CONSTRAINT chk_product_images_primary CHECK (is_primary IN (0, 1)),
   CONSTRAINT fk_product_images_product FOREIGN KEY (product_id) REFERENCES products (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT,
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   CONSTRAINT fk_product_images_uploader FOREIGN KEY (uploaded_by) REFERENCES users (id)
     ON UPDATE CASCADE ON DELETE SET NULL,
   INDEX idx_product_images_order (product_id, sort_order)

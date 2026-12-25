@@ -13,7 +13,7 @@ What the hosting is known to provide (checked during the project):
 | Web PHP | 8.4 |
 | Command-line PHP | `/usr/bin/php` (8.3) |
 | Database | MariaDB, an empty database created in the control panel |
-| SSH home | `/workspace` |
+| SSH home | `/workspace` (an SSH session cannot reach the database or the internet; see "Commands that need the database" below) |
 | Public web folder | `/workspace/public_html` |
 | Composer | not available (not needed: `vendor/` is included) |
 | Scheduled tasks (cron) | supported on the Free plan; times in **UTC**; at most one run per minute per account, runs must not overlap, at most 50 seconds and 15 CPU-seconds each (LXI support, ticket #639) |
@@ -22,11 +22,31 @@ What the hosting is known to provide (checked during the project):
 The scheduled-task and SMTP rows are **what the provider confirmed**, not results of
 running this application there.
 
-**Not verified yet.** Check these items during installation; the steps below say how:
+**Reported by the site owner after the RC2 installation** (not checked by the
+developers, who have no access to the hosting): the site runs at
+dammaanad.lxi.be on PHP 8.4.28 with MariaDB 10.11.14; the scheduled task, email
+sending and WhatsApp links work; the catalog holds 47 products, 171 variants,
+482 units, 8 brands, 32 photos and 3 delivery zones; the database has 38 tables
+plus the IMEI registry and the 3 IMEI triggers.
+
+**Check during a new installation** (the steps below say how):
 - whether an email sent by the site arrives (step 7);
 - whether the scheduled dispatcher runs (step 8);
 - whether the database user has the `TRIGGER` privilege (step 3);
 - whether the audit log records visitors' real addresses (step 9).
+
+### Commands that need the database
+
+On this hosting an **SSH session cannot reach the database or the internet**,
+but **scheduled tasks can** (reported by the site owner). So:
+
+- Work in SSH only for files: unpacking, `sha256sum -c`, copying, `cp`, `tar`, `chmod`, `set-permissions.sh`, reading output files.
+- Run a command that needs the database (`check_config.php --db`, `create_admin.php`, `catalog_seed.php`, `cron.php --dry-run`, `notifications.php status`) as a **one-off scheduled task** in the control panel:
+  1. Create a task for a minute when the dispatcher does not run, for example `17 * * * *` (the dispatcher runs at minutes 0, 5, 10 and so on), with the command followed by `> /workspace/dammaanad/var/one-off.txt 2>&1`. If the control panel does not accept `>`, it usually shows or emails the output of a task instead.
+  2. When the minute has passed, **delete the task**, so that it never runs again.
+  3. Read the result over SSH: `cat /workspace/dammaanad/var/one-off.txt`, then delete it: `rm /workspace/dammaanad/var/one-off.txt`.
+- `var/` is created with mode 0700 by the first run of a command-line tool. If it does not exist yet, create it over SSH first: `mkdir -m 700 /workspace/dammaanad/var`.
+- Never write such output inside `public_html`.
 
 ## 1. What is in the package
 
@@ -34,6 +54,7 @@ running this application there.
 Dammaanad-Electronics-Deployment/
   DEPLOY-LXI.md            this file
   SHA256SUMS.txt           checksum of every file
+  set-permissions.sh       sets least-privilege file modes after the upload (step 4)
   private/                 → upload to /workspace/dammaanad   (NOT inside public_html)
     api/ cli/ vendor/      application code, command-line tools, PHPMailer (LGPL-2.1)
     config/                settings template (your settings.php goes here)
@@ -62,7 +83,7 @@ No output means every file arrived intact.
 1. Unpack the ZIP on your computer.
 2. Upload `private/` to **`/workspace/dammaanad`**, so that `/workspace/dammaanad/api/index.php` exists.
 3. Upload the *contents* of `public_html/` into **`/workspace/public_html`**, so that `/workspace/public_html/web/index.php` exists. Include the hidden `.htaccess` files: some upload tools skip them.
-4. Make the photo folder writable for the web server, for example `chmod 775 /workspace/public_html/web/uploads/products`.
+4. Do not make any file or folder writable for everybody (never `chmod 777` or `666`). Step 4 sets the right modes with `set-permissions.sh`.
 
 `public_html/api/index.php` expects the private folder at `/workspace/dammaanad`.
 If you use another folder name, change its `require` line to match.
@@ -72,8 +93,9 @@ If you use another folder name, change its `require` line to match.
 1. In the hosting control panel, create an empty MariaDB database and a user with access to it. Write down the database name, user and password.
 2. Open phpMyAdmin, **select that database**, choose *Import* and import `private/database/install.sql`.
    - The script contains no `CREATE DATABASE` and no `USE`. It only works in the database you selected.
-   - It creates the tables of migrations 001 to 014 and the four roles (administrator, manager, staff, customer). It creates no accounts and no sample data.
+   - It creates the tables of migrations 001 to 015 and the four roles (administrator, manager, staff, customer). It creates no accounts and no sample data.
    - It can be imported again safely: it never drops anything.
+   - It works on MariaDB 10.4 to 10.11. The RC2 copy of this script stopped on MariaDB 10.11 with error 1901, because nine foreign keys used `ON UPDATE CASCADE` on columns that a CHECK constraint or a generated column also uses. They now use `ON UPDATE RESTRICT` (migration 015). The corrected script the site owner used for the live site (`install-RC2-MariaDB-10.11-v2.sql`) gives the same schema; this was compared on a separate MariaDB 10.11.14 test server.
    - Without phpMyAdmin: `mysql -h HOST -u USER -p DATABASE < /workspace/dammaanad/database/install.sql`.
 3. **Optional: IMEI triggers.** In phpMyAdmin, run the first statements of `install-triggers.sql` (its section A, the privilege test).
    - If they succeed, import the whole file. It finishes with two checks that must return no rows.
@@ -99,28 +121,49 @@ other values as they are.
 
 Never upload `settings.php` anywhere else, never put it in Git and never send it by email.
 
-Check the configuration. It prints no passwords:
+Then set least-privilege modes on the uploaded files (from the unpacked package
+folder, over SSH; it needs no database). If you unpacked the ZIP on your
+computer, upload `set-permissions.sh` and `SHA256SUMS.txt` into
+`/workspace/Dammaanad-Electronics-Deployment` first:
 
 ```sh
-/usr/bin/php /workspace/dammaanad/cli/check_config.php --db
+cd /workspace/Dammaanad-Electronics-Deployment
+sh set-permissions.sh            # lists what would change, changes nothing
+sh set-permissions.sh --apply    # files 0644, private folders 0750, public folders 0755,
+                                 # config/settings.php 0600, var/ 0700, photo folder 0755
+```
+
+- It works only on the files listed in `SHA256SUMS.txt`, the folders that hold them, `config/settings.php`, `var/` and the photo folder `web/uploads/products`. It never follows symbolic links, never uses 0777, never changes the owner (no `chown`) and never changes other folders.
+- `--apply` first writes `restore-permissions.sh`, which puts back the previous modes.
+- These modes assume that PHP runs as your own account, as usual on shared hosting. If the shop then shows an error, or photo uploads fail with a permission error, run `sh restore-permissions.sh` and ask the provider which user PHP runs as. Never fall back to 0777.
+
+Check the configuration. It prints no passwords, and it needs the database, so
+run it as a one-off scheduled task (see "Commands that need the database"):
+
+```sh
+php /workspace/dammaanad/cli/check_config.php --db > /workspace/dammaanad/var/one-off.txt 2>&1
 ```
 
 It must finish with no errors. Warnings explain optional improvements.
 
 ## 5. First administrator
 
+As a one-off scheduled task (it needs the database):
+
 ```sh
-/usr/bin/php /workspace/dammaanad/cli/create_admin.php --email=ADMIN@EXAMPLE --name="Full Name"
+php /workspace/dammaanad/cli/create_admin.php --email=ADMIN@EXAMPLE --name="Full Name" > /workspace/dammaanad/var/one-off.txt 2>&1
 ```
 
-- The tool prints a temporary password **once**. It must be changed at the first sign-in.
+- The tool prints a temporary password **once**. Here it goes into that output file, so treat the file as a password: delete the task at once, read the file over SSH (`cat`), delete it (`rm /workspace/dammaanad/var/one-off.txt`), and change the password at the first sign-in. Never copy the file into `public_html`, an email or a chat.
 - The tool refuses to run when an active administrator already exists. Create further accounts, such as managers and staff, in *Users and roles* in the web app.
 
 ## 6. Demonstration catalog
 
+As one-off scheduled tasks (they need the database), first the preview, then the real run:
+
 ```sh
-/usr/bin/php /workspace/dammaanad/cli/catalog_seed.php store            # preview, changes nothing
-/usr/bin/php /workspace/dammaanad/cli/catalog_seed.php store --apply
+php /workspace/dammaanad/cli/catalog_seed.php store > /workspace/dammaanad/var/one-off.txt 2>&1           # preview, changes nothing
+php /workspace/dammaanad/cli/catalog_seed.php store --apply > /workspace/dammaanad/var/one-off.txt 2>&1
 ```
 
 This adds the 47 demonstration models with their verified specifications,
@@ -160,9 +203,9 @@ What the site enforces:
 - Passwords are never written to logs, to the queue or to command output.
 
 Test it once:
-1. `/usr/bin/php /workspace/dammaanad/cli/check_config.php --db` shows no `Email:` errors.
+1. `check_config.php --db` (step 4, as a one-off scheduled task) shows no `Email:` errors.
 2. Register a customer account at the shop with an address you can read. A confirmation email in Somali should arrive within a few minutes.
-3. If nothing arrives, run `/usr/bin/php /workspace/dammaanad/cli/notifications.php status`. It shows queued, retrying and failed emails. A failed confirmation email is not retried automatically: the customer asks for a new one on the sign-in page. The column `last_error` of table `email_outbox` holds the last error of each email, without passwords. Check the password, and check that `MAIL_FROM_ADDRESS` equals `SMTP_USERNAME`.
+3. If nothing arrives, run `php /workspace/dammaanad/cli/notifications.php status` as a one-off scheduled task. It shows queued, retrying and failed emails. A failed confirmation email is not retried automatically: the customer asks for a new one on the sign-in page. The column `last_error` of table `email_outbox` holds the last error of each email, without passwords. Check the password, and check that `MAIL_FROM_ADDRESS` equals `SMTP_USERNAME`.
 
 Delivery is *at least once*, not exactly once:
 - A message that fails is retried with growing waits, at most `MAIL_MAX_ATTEMPTS` times (5).
@@ -202,13 +245,10 @@ How it stays within the hosting's limits:
 - The output is one line, with no email addresses or passwords. `--json` gives details.
 - Lock and state files are kept in `CLI_STATE_DIR` (`/workspace/dammaanad/var`), which is created on first use.
 
-Check it by hand over SSH:
+Check it:
 
-```sh
-/usr/bin/php /workspace/dammaanad/cli/cron.php --dry-run      # shows what would run, changes nothing
-/usr/bin/php /workspace/dammaanad/cli/cron.php                # one real run
-cat /workspace/dammaanad/var/dammaanad-cron-state.json         # dates of the last daily steps
-```
+- Over SSH (reads a file, needs no database): `ls -l /workspace/dammaanad/var/dammaanad-cron-state.json` shows a time within the last few minutes, and `cat` on it shows the dates of the last daily steps.
+- `cron.php` itself needs the database, so it cannot be run by hand in SSH here. To see what a run would do without changing anything, run `php /workspace/dammaanad/cli/cron.php --dry-run --json > /workspace/dammaanad/var/one-off.txt 2>&1` as a one-off scheduled task.
 
 Exit codes: `0` finished; `1` a step failed or email is not configured; `2`
 command or settings error; `3` another run is still in progress.
@@ -226,6 +266,7 @@ whenever orders or stock are viewed. Queued emails and reminders then wait.
 - If http visitors are not sent to https by the hosting itself, uncomment the redirect block in `public_html/.htaccess`.
 - **Visitor addresses.** After your first sign-in, open *Audit log*. The address recorded for your sign-in must be your own public address, not an address of the hosting. Sign-in throttling and the audit log depend on it. If it shows a hosting address, the site is behind a proxy: set `TRUSTED_PROXIES` in `settings.php` to that proxy's address only, and check again.
 - **Updating later.**
+  - An update package (such as `Dammaanad-Electronics-RC2-to-RC3-Update.zip`) holds only the changed files and its own guide (`UPDATE-RC2-TO-RC3.md`): backup list, update order, permissions, cache refresh and rollback.
   - Upload the new files over the old ones, but never over `config/settings.php` or `web/uploads/products/`.
   - Apply new database migrations only after making a backup.
 
@@ -233,5 +274,6 @@ whenever orders or stock are viewed. Queued emails and reminders then wait.
 
 - Payments are simulated (EVC Plus, ZAAD, eDahab and Pay at Store are labelled demo methods). No card, PIN or one-time code is ever requested or stored.
 - Prices, stock units, delivery fees and reports are demonstration data. The shop shows a demonstration banner, and reports and exports are labelled.
-- The SMTP settings and scheduled tasks were confirmed by the provider, but sending email and running the dispatcher were not tested on the hosting. The TRIGGER privilege was not checked (see steps 3, 7 and 8).
+- The SMTP settings and scheduled tasks were confirmed by the provider, and the site owner reports that email and the dispatcher work on the live site. The developers did not test them on the hosting, and did not check the TRIGGER privilege there (see steps 3, 7 and 8).
+- `set-permissions.sh` was tested on a copy of the package with a POSIX shell, but on a Windows disk, where the modes themselves cannot be observed. Check the result with `ls -l` after `--apply`.
 - 15 of the 47 models have no licensed photo yet.

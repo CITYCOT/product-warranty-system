@@ -188,6 +188,8 @@ echo json_encode([
   'somali' => $so['subject'],
   'recoveryLink' => str_contains($rec['html'], 'href="https://example.invalid/web/?page=reset-password#token=EXAMPLE"') && str_contains($rec['text'], 'https://example.invalid/web/?page=reset-password#token=EXAMPLE') && str_contains($rec['text'], '30'),
   'noExternal' => !preg_match('/<(img|link|script)\b|src="https?:|url\(/i', $xss['html'] . $so['html'] . $rec['html']),
+  'brandHeader' => str_contains($rec['html'], 'background:#02182d;border-top:4px solid #2ff3c6') && str_contains($rec['html'], '>Dammaanad<') && str_contains($rec['html'], '>Electronics</div>')
+      && str_starts_with($rec['text'], "DAMMAANAD ELECTRONICS\n" . str_repeat('=', 21) . "\n") && str_starts_with($so['text'], "DAMMAANAD ELECTRONICS\n"),
   'templates' => $all,
 ]);
 PHP;
@@ -207,6 +209,7 @@ check('email text part keeps the plain text', ($probeOut['textPlain'] ?? false) 
 check('Somali reminder subject uses the counted plural (7 maalmood)', str_contains((string) ($probeOut['somali'] ?? ''), '7 maalmood'), (string) ($probeOut['somali'] ?? ''));
 check('recovery email carries the link in the button and the text part', ($probeOut['recoveryLink'] ?? false) === true);
 check('emails load no external resources (images, styles, scripts)', ($probeOut['noExternal'] ?? false) === true);
+check('RC3: emails carry the brand header (navy with the mint line, Dammaanad Electronics) in HTML and in the text part', ($probeOut['brandHeader'] ?? false) === true);
 $templateResults = $probeOut['templates'] ?? [];
 // The 8 Phase 5C templates plus the 7 store templates of Phases 6D-6G, each in both languages.
 $expectedTemplates = ['password_recovery', 'password_changed', 'warranty_registered', 'warranty_expiry_reminder', 'claim_status_update', 'repair_completed',

@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS return_requests (
   CONSTRAINT fk_returns_order FOREIGN KEY (order_id) REFERENCES orders (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_returns_unit FOREIGN KEY (order_item_unit_id) REFERENCES order_item_units (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT,
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   CONSTRAINT fk_returns_customer FOREIGN KEY (customer_id) REFERENCES customers (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_returns_requested_by FOREIGN KEY (requested_by) REFERENCES users (id)

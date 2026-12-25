@@ -1442,3 +1442,94 @@ ran just before it; none of them reads that text.
 - **Results.** Edge: 10 consecutive runs, all passed (402 checks, 8 chart checks each; 116 to 139 s per run). Firefox: 3 consecutive runs, all passed. The check was not loosened.
 
 **Not tested here:** the LXI hosting itself, including sending email through `mail.lxi.be`, the dispatcher as a scheduled task there, the `TRIGGER` privilege, and the visitor address seen behind the hosting's proxy. Also not tested: PHP 8.3/8.4 (the local runs used 8.2.12), Safari, iOS, Android, screen readers and real email clients.
+
+## RC3 verification: visual polish, MariaDB 10.11 and the update from RC2 (25 December 2026)
+
+All runs used disposable databases and synthetic data, one suite at a time,
+on the final code:
+- the local `test` database on MariaDB 10.4.32;
+- for the compatibility runs, a separate MariaDB 10.11.14 server started only for these tests.
+
+`dammaanad_db` and `dammaanad_test` were not written to (same last-change
+times before and after). The live site and its database were never contacted.
+
+| Check | RC2 | RC3 (final) |
+|---|---|---|
+| `php -l` | 88 files, 0 errors | 89 files, 0 errors |
+| `tests/run.php` | 183 passed | 184 passed, 0 failed, 0 skipped |
+| `tests/api_integration.php`, MariaDB 10.4.32 | 1199 passed | 1220 passed, 0 failed |
+| `tests/api_integration.php`, MariaDB 10.11.14 | not run | 1206 passed, 0 failed; 1 section skipped by design: 10.11 refuses the RC2 keys, so the RC2 database that 015 converts cannot exist there (those checks run on 10.4) |
+| `tests/frontend.html` | 313 in Edge and in Firefox | Edge 321 passed, 0 failed; Firefox 321 passed, 0 failed |
+| `tests/postman_replay.php` | 169 passed, 1 skipped | 163 requests, 170 tests: 169 passed, 1 skipped, 0 failed |
+| `tests/keyboard_check.php` | 92 passed | 92 passed, 0 failed |
+| `tests/print_check.php` | Edge 51, Firefox 37 | Edge 51 passed, 0 failed; Firefox 37 passed, 0 failed |
+| `tests/data_audit.php` | 11 passed | 11 passed, 0 failed |
+| `tests/e2e_replay.php`, headless Edge | 2680 passed | 2680 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; groups without a result: 0; data audit after the run: 0 findings) |
+| `tests/e2e_replay.php`, headless Firefox | 2680 passed | 2680 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; groups without a result: 0; data audit after the run: 0 findings) |
+| `tests/storefront_visual_check.php` (new), Edge | — | 94 passed, 0 failed |
+| `tests/storefront_visual_check.php` (new), Firefox | — | 91 passed, 0 failed, 1 skipped (media emulation, Edge only) |
+| MariaDB 10.11 SQL checks (scratch tool: install scripts, 015, the 007–015 path, errors) | — | 14 passed, 0 failed |
+| RC2 to RC3 update on a copy of the RC2 hosting layout, MariaDB 10.11.14 (scratch tool) | — | 24 passed, 0 failed |
+| Deployment package audit, isolated hosting layout (scratch tool) | 31 passed | 35 passed, 0 failed |
+| Screenshots, 390 to 1920 px, Somali and English, light and dark (scratch tool) | — (RC2's 36 checks were a different tool: pickup wording and screenshots) | 18 passed, 0 failed |
+
+**New automated checks:**
+- `tests/storefront_visual_check.php` (new; Edge, or Firefox with `VISUAL_BROWSER=firefox`):
+  - the shop at 320, 360, 390, 412, 768, 1024, 1366, 1440 and 1920 px, in Somali and English, light and dark: no sideways overflow, no script errors, no missing image or file, the logo and footer in place, the WhatsApp button never covering the footer links;
+  - the owner's labels, and every footer link opening a real page;
+  - the WhatsApp button: hidden without a number and with a local number, a `wa.me` link with the greeting when valid, the product line on product pages, no customer data in the message, and no button on the cart, checkout and account pages;
+  - motion: the footer animation pauses off screen, the pause button works and is remembered, nothing is hidden without JavaScript, and in Edge also reduced motion and print;
+  - the phone menu at 390 and 768 px: opens, closes and spans the width;
+  - the dashboard chart at 1920 px;
+  - the email header in the captured confirmation email, fitting 320 and 600 px.
+- `tests/frontend.html`: `whatsappChatUrl` and `whatsappMessage`: valid numbers, separators, refused numbers, 8 and 15 digits, both greetings, the product line in both languages, and no product slug.
+- `tests/phase6c_commerce.php`: a local number (061…) is saved, but the API gives no WhatsApp link for it.
+- `tests/run.php`: the brand header in the HTML and text parts of an email.
+- `tests/phase6b_migrations.php`: migration 015 on the RC2 schema (commit `03036c0`) with data:
+  - exactly the nine keys are found;
+  - applied twice, no row changes, and the result equals a fresh install;
+  - an identifier change is refused;
+  - the rollback and a reapply;
+  - on servers that refuse the RC2 definitions, the section is skipped with the reason.
+- `tests/api_integration.php`: 15 migration files; neither `database.sql` nor the package's `install.sql` holds a key MariaDB 10.11 refuses.
+- `tests/phase6k_deployment.php`: `set-permissions.sh` in the package:
+  - static checks: LF, no 0777, no `chown`, no recursive `chmod`;
+  - with a POSIX shell (Git for Windows' sh here): `sh -n`, a dry run that changes nothing and finds every listed file, `--apply` writing a restore script that names package paths only, and an unknown option refused.
+- `tests/support.php`:
+  - the schema fingerprint now also compares foreign key rules and columns, CHECK clauses and generated expressions;
+  - `foreignKeyActionConflicts()` (static check), `serverRefusesCascadeOnCheckedColumns()` (runtime probe) and `historicalSchemaForServer()`, which loads historical schemas on a server that refuses their old definitions.
+
+**Failures found during RC3 and how they were resolved (no reruns until a pass):**
+1. *A real RC3 regression, found in the screenshot review.* At 920 px and below, the open phone menu was narrow and centred: its links started 117 px from the edge at 390 px. Making the menu a grid (for the smooth opening) left the wide-screen `margin: 0 auto` on its list, and auto margins stop a grid item from stretching. Fixed with `margin-inline: 0`. The new check measures the list against the menu; a probe showed it fails with the old rule and passes with the fix, at 390 and 768 px. The first full suite run was stopped after `run.php` (184/0) when this was found, so every suite ran again on the final code.
+2. *The dashboard status of 015 (found in a review of the RC3 code).* It counted only keys that still cascade. On a database where none of the nine keys exists it therefore reported 015 as installed. A probe compared the old query with the fixed one on four schemas:
+   - on an empty database the old query said "installed", wrongly;
+   - on the Lab 05, Phase 5E and RC2 schemas it was already right, because the two keys of `replacements` exist there and cascade.
+
+   The status now needs all nine keys to exist and to use `RESTRICT`. `phase6b_migrations.php` checks it directly: not installed on RC2, installed after 015, not installed after the rollback, not installed without the keys, installed on a fresh install. `api_integration.php` checks that the dashboard reports it as not installed on the unmigrated schema. The second full suite run was stopped during the integration suite for this fix, and every suite ran again.
+3. *Migration 015, first draft.* Dropping and re-adding a key of the same name in one `ALTER TABLE` fails on MariaDB 10.4 (errno 121). Now two steps: a conditional drop, then an add with `IF NOT EXISTS`.
+4. *`phase6b_migrations.php`.* The list of nine rules came back in collation order, not byte order (a test defect). It is now sorted in PHP.
+5. *`set-permissions.sh`* was very slow under Git for Windows, because it started processes for every file. It now reads all modes with one `stat` and changes them with one `chmod` per mode.
+6. *`storefront_visual_check.php`, while it was being written:*
+   - "WhatsApp button covers the QR link" at 390 and 412 px in English: the page was still growing (lazy images) when the test scrolled to the bottom. It now scrolls until the bottom is stable; the geometry was correct;
+   - a fragment-only navigation never fired a load event;
+   - the sign-in and verification pages were judged by a shop-only condition;
+   - the confirmation email was read before it was written: the API answers 202 first and sends afterwards.
+
+   Each was a test defect; the assertions were not loosened.
+7. *Scratch tools.*
+   - The update test expected 201 from registration; the API answers 202.
+   - A label in the 10.11 checks claimed "10.5+", an unverified version. It now names 10.11.
+   - The screenshot tool caught the phone footer with the sticky header and the skip link in the middle of the picture. A tall capture in headless Edge draws fixed elements at their place in the viewport. The full footer is now captured with the window as tall as the page, plus a separate phone-size view.
+   - The WhatsApp tooltip was captured half faded, although the page already reported it fully shown. Headless Edge runs the fade on its own frames, so the picture caught it in the middle. For that one picture the tool now turns the fade off and checks the tooltip is fully shown first. The page itself is unchanged.
+
+**MariaDB 10.11 evidence:**
+- [DATABASE_DESIGN.md](DATABASE_DESIGN.md#mariadb-1011-compatibility-rc3-migration-015);
+- the RC3 review archive, `02-DATABASE-COMPATIBILITY-REPORT.md`.
+
+**Not tested here:**
+- the LXI hosting and the live database, including the update itself;
+- real file modes after `set-permissions.sh` (NTFS shows no change);
+- PHP 8.3 and 8.4 (the local runs used 8.2.12);
+- Safari, iOS and Android;
+- screen readers, real email clients and the WhatsApp app;
+- "reduce motion" in Firefox (its automation cannot emulate it).

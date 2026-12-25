@@ -911,7 +911,7 @@ const cameraMessages = {
 
 function buildQrForm(root, publicMode) {
     root.replaceChildren();
-    const card = createCard(localText("Verify a warranty", "Hubi dammaanad"), localText(
+    const card = createCard(localText("Verify a warranty", "Hubi dammaanadda"), localText(
         "Scan the QR code on the warranty card, upload a photo of it, or type the verification code printed beneath it.",
         "Baar koodhka QR ee kaarka dammaanadda, soo geli sawirkiisa, ama qor koodhka xaqiijinta ee ku qoran hoostiisa."
     ));
@@ -1182,7 +1182,7 @@ function buildQrForm(root, publicMode) {
 }
 
 export async function renderQrVerification(root) {
-    const content = createPage(root, localText("Verify a warranty", "Hubi dammaanad"), localText(
+    const content = createPage(root, localText("Verify a warranty", "Hubi dammaanadda"), localText(
         "Check whether a warranty is valid by scanning or entering its verification code.",
         "Hubi in dammaanad ay sax tahay adiga oo baaraya ama gelinaya koodhkeeda xaqiijinta."
     ));

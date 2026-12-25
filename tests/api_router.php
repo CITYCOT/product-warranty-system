@@ -39,6 +39,8 @@ if (getenv('E2E_WEB') === '1' && !str_starts_with($path, '/lab3/api/v1')) {
     $types = [
         'css' => 'text/css; charset=utf-8', 'js' => 'text/javascript; charset=utf-8',
         'svg' => 'image/svg+xml', 'jpg' => 'image/jpeg', 'png' => 'image/png',
+        // RC3: the footer device picture (web/assets/images/footer-devices-*.webp).
+        'webp' => 'image/webp',
         'html' => 'text/html; charset=utf-8', 'txt' => 'text/plain; charset=utf-8',
     ];
     if ($path === '/lab3/web/' || $path === '/lab3/web/index.php') {

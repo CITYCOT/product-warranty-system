@@ -73,7 +73,7 @@ if ($hstsSeconds > 0 && $servedOverHttps) {
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#0b1f3a">
+    <meta name="theme-color" content="#02182d">
     <meta name="description" content="<?= $isStorePage ? 'Dammaanad Electronics, Boosaaso: smartphones and laptops with a digital store warranty' : 'Dammaanad digital product warranty management' ?>">
 <?php if ($page === 'forgot-password' || $page === 'reset-password' || $page === 'verify-email'): ?>
     <!-- Recovery pages: never send this address (or a reset link) as a Referer. -->
@@ -81,7 +81,10 @@ if ($hstsSeconds > 0 && $servedOverHttps) {
     <meta name="robots" content="noindex">
 <?php endif; ?>
     <title><?= $isStorePage ? 'Dammaanad Electronics | Taleefanno iyo laabtoobyo leh dammaanad' : 'Dammaanad | Product Warranty Management' ?></title>
+    <!-- RC3 brand: SVG favicon, a PNG fallback and the home-screen icon (all local files). -->
     <link rel="icon" href="assets/images/brand-mark.svg" type="image/svg+xml">
+    <link rel="icon" href="assets/images/brand-icon-32.png" sizes="32x32" type="image/png">
+    <link rel="apple-touch-icon" href="assets/images/brand-icon-180.png">
     <script>
         // Apply the saved theme before the first paint, so dark mode never
         // flashes light while the modules load (same rule as initializePreferences).

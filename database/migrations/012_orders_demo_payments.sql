@@ -189,7 +189,7 @@ CREATE TABLE IF NOT EXISTS order_item_units (
   CONSTRAINT fk_order_item_units_item FOREIGN KEY (order_item_id) REFERENCES order_items (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_order_item_units_unit FOREIGN KEY (product_item_id) REFERENCES product_items (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT,
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   CONSTRAINT fk_order_item_units_handover FOREIGN KEY (handed_over_by) REFERENCES users (id)
     ON UPDATE CASCADE ON DELETE SET NULL,
   INDEX idx_order_item_units_item (order_item_id),
@@ -234,7 +234,7 @@ CREATE TABLE IF NOT EXISTS demo_payments (
   CONSTRAINT chk_demo_payments_simulated CHECK (is_simulated = 1),
   CONSTRAINT chk_demo_payments_amount CHECK (amount > 0),
   CONSTRAINT fk_demo_payments_order FOREIGN KEY (order_id) REFERENCES orders (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT,
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   CONSTRAINT fk_demo_payments_creator FOREIGN KEY (created_by) REFERENCES users (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_demo_payments_resolver FOREIGN KEY (resolved_by) REFERENCES users (id)

@@ -294,7 +294,8 @@ function migrationLabel(key) {
         "011_storefront_customers": localText("Online store, delivery zones and customer accounts", "Dukaanka onlaynka, aagagga gaarsiinta iyo akoonnada macaamiisha"),
         "012_orders_demo_payments": localText("Carts, orders and demo payments", "Dambiisha, dalabyada iyo lacag-bixinta tijaabada"),
         "013_sales_warranty_links": localText("Store sales on warranties and purchase linking", "Iibka dukaanka ee dammaanadda iyo isku xidhka iibka"),
-        "014_returns": localText("Returns and demo refunds", "Soo celinta iyo lacag-celinta tijaabada")
+        "014_returns": localText("Returns and demo refunds", "Soo celinta iyo lacag-celinta tijaabada"),
+        "015_foreign_key_update_restrict": localText("Database compatibility (MariaDB 10.11)", "Ku habboonaanta kaydka xogta (MariaDB 10.11)")
     };
     return labels[key] ?? key;
 }

@@ -56,10 +56,13 @@
     grid-template-columns: auto minmax(0, 1fr) auto; gap: 18px; align-items: center;
 }
 .store-menu-toggle { display: none; }
-.store-brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: var(--store-ink); }
+/* RC3 brand: shield mark in the theme colour, bold wordmark, letter-spaced ELECTRONICS. */
+.store-brand { --brand-mark: #0b8a7a; --brand-sub: #0b7d70; display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: var(--store-ink); border-radius: 10px; }
+:root[data-theme="dark"] .store-brand { --brand-mark: #2ff3c6; --brand-sub: #2ff3c6; }
+.store-brand-mark { width: 34px; height: 38px; flex: 0 0 auto; color: var(--brand-mark); }
 .store-brand-text { display: flex; flex-direction: column; line-height: 1.05; }
-.store-brand-text strong { font-size: 18px; letter-spacing: -0.01em; }
-.store-brand-text small { font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--store-teal); font-weight: 700; }
+.store-brand-text strong { font-size: 19px; font-weight: 800; letter-spacing: -0.01em; }
+.store-brand-text small { margin-top: 3px; padding-left: 1px; font-size: 10px; letter-spacing: 0.38em; text-transform: uppercase; color: var(--brand-sub); font-weight: 700; }
 .store-search { position: relative; max-width: 560px; width: 100%; justify-self: center; display: flex; }
 .store-search input {
     width: 100%; height: 44px; padding: 0 48px 0 16px; border: 1px solid var(--store-line); border-radius: 999px;
@@ -414,18 +417,67 @@
 .store-dialog-form { padding: 22px; display: grid; gap: 12px; }
 .store-dialog-form h2 { margin: 0; }
 
-/* ------------------------------------------------------------- footer */
-.store-footer { margin-top: auto; background: var(--store-navy); color: #c8d6e5; }
-.store-footer-inner { max-width: var(--store-max); margin: 0 auto; padding: 40px 20px 24px; display: grid; grid-template-columns: 1.4fr repeat(3, 1fr); gap: 28px; }
-.store-footer h2 { margin: 0 0 12px; font-size: 14px; color: #fff; letter-spacing: 0.06em; text-transform: uppercase; }
-.store-footer-name { margin: 0 0 8px; font-weight: 800; font-size: 18px; color: #fff; }
-.store-footer .muted { color: #9fb2c8; }
-.store-footer-links, .store-footer-contact { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.store-footer a { color: #e3edf7; text-decoration: none; }
-.store-footer a:hover { text-decoration: underline; }
-.store-footer-contact li { display: flex; gap: 8px; align-items: flex-start; overflow-wrap: anywhere; }
-.store-footer-contact .icon { color: var(--store-teal-bright); margin-top: 3px; }
-.store-footer-legal { max-width: var(--store-max); margin: 0 auto; padding: 16px 20px 28px; border-top: 1px solid rgb(255 255 255 / 10%); font-size: 13px; color: #8ea3bb; display: flex; flex-wrap: wrap; gap: 6px; }
+/* ------------------------------------------------------------- footer (RC3) */
+/* A deep navy brand band in both themes (the owner-approved design), with a thin
+   turquoise top line. background-color stays solid so contrast checks can read it. */
+.store-footer {
+    --footer-bg: #02182d; --footer-mint: #2ff3c6; --footer-ink: #e6f1fb; --footer-muted: #9db3c9;
+    position: relative; margin-top: auto; background-color: var(--footer-bg); color: var(--footer-muted);
+    border-top: 3px solid transparent;
+    border-image: linear-gradient(90deg, #14b8a6, var(--footer-mint) 50%, #14b8a6) 1;
+}
+.store-footer-inner {
+    max-width: var(--store-max); margin: 0 auto; padding: 48px 20px 28px; display: grid;
+    grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); gap: 32px; align-items: start;
+}
+.store-footer-brand { display: grid; gap: 4px; min-width: 0; }
+.store-footer-logo { display: inline-flex; align-items: center; gap: 14px; color: #fff; text-decoration: none; width: fit-content; border-radius: 10px; }
+.store-footer-mark { width: 50px; height: 56px; flex: 0 0 auto; color: var(--footer-mint); filter: drop-shadow(0 0 10px rgb(47 243 198 / 22%)); }
+.store-footer-wordmark { display: flex; flex-direction: column; line-height: 1; }
+.store-footer-wordmark strong { font-size: 32px; font-weight: 800; letter-spacing: -0.01em; color: #fff; }
+.store-footer-wordmark small { margin-top: 8px; padding-left: 2px; font-size: 12.5px; font-weight: 700; letter-spacing: 0.5em; text-transform: uppercase; color: var(--footer-mint); }
+.store-footer-art { position: relative; width: 100%; max-width: 470px; margin: 6px 0 0 -12px; }
+.store-footer-art::before {
+    content: ""; position: absolute; inset: 14% 6% -4% 4%; border-radius: 50%;
+    background: radial-gradient(closest-side, rgb(32 214 196 / 26%), rgb(32 214 196 / 0%)); pointer-events: none;
+}
+.store-footer-art-float { position: relative; aspect-ratio: 748 / 420; } /* space kept before the lazy picture loads: no layout shift */
+.store-footer-devices { display: block; width: 100%; height: auto; }
+.store-footer-arc { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.store-footer-arc path {
+    fill: none; stroke: #c3fff2; stroke-width: 2.5; stroke-linecap: round; vector-effect: non-scaling-stroke;
+    stroke-dasharray: 46 700; stroke-dashoffset: 60; opacity: 0;
+}
+.store-footer h2 { margin: 2px 0 16px; font-size: 15px; font-weight: 800; color: var(--footer-mint); letter-spacing: 0.08em; text-transform: uppercase; }
+.store-footer .muted { color: var(--footer-muted); }
+.store-footer-links, .store-footer-contact { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.store-footer a { color: var(--footer-ink); text-decoration: none; }
+.store-footer-links a, .store-footer-contact a {
+    background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat; padding-bottom: 1px;
+    transition: color 200ms ease, background-size 260ms ease;
+}
+.store-footer-links a:hover, .store-footer-links a:focus-visible, .store-footer-contact a:hover, .store-footer-contact a:focus-visible { color: var(--footer-mint); background-size: 100% 1px; }
+.store-footer-contact li { display: flex; gap: 10px; align-items: flex-start; overflow-wrap: anywhere; color: var(--footer-ink); }
+.store-footer-contact .icon { color: var(--footer-mint); margin-top: 2px; width: 19px; height: 19px; flex: 0 0 auto; }
+.store-footer-contact li.muted { color: var(--footer-muted); }
+.store-footer-bottom {
+    max-width: var(--store-max); margin: 0 auto; padding: 16px 20px 26px; border-top: 1px solid rgb(255 255 255 / 12%);
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px;
+}
+.store-footer-legal { margin: 0; font-size: 13px; color: #a9bccf; display: flex; flex-wrap: wrap; gap: 6px; }
+.store-footer-extras { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.store-footer-qr { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: 14px; font-weight: 600; }
+.store-footer-qr .icon { color: var(--footer-mint); width: 22px; height: 22px; }
+.store-footer-qr:hover span, .store-footer-qr:focus-visible span { color: var(--footer-mint); }
+.store-motion-toggle {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 999px;
+    border: 1px solid rgb(255 255 255 / 18%); background: transparent; color: #c9d8e8; font: inherit; font-size: 13px; cursor: pointer;
+    transition: border-color 200ms ease, color 200ms ease, background-color 200ms ease;
+}
+.store-motion-toggle:hover { border-color: var(--footer-mint); color: #fff; }
+.store-motion-toggle[aria-pressed="true"] { border-color: var(--footer-mint); color: var(--footer-mint); }
+.store-motion-toggle[hidden] { display: none; }
+.store-footer :focus-visible { outline: 3px solid var(--footer-mint); outline-offset: 3px; }
 
 /* ------------------------------------------------------------- workspace (Phase 6E-6I screens) */
 .commerce-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 14px; }
@@ -460,7 +512,10 @@
 /* ------------------------------------------------------------- responsive */
 @media (max-width: 1100px) {
     .store-promises { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .store-footer-inner { grid-template-columns: 1fr 1fr; }
+    /* RC3: the brand band spans the row (logo beside the picture), the three link columns below. */
+    .store-footer-inner { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 24px; }
+    .store-footer-brand { grid-column: 1 / -1; grid-template-columns: auto minmax(0, 420px); justify-content: space-between; align-items: center; }
+    .store-footer-art { margin: 0; justify-self: end; }
 }
 @media (max-width: 920px) {
     .store-header-inner { grid-template-columns: auto auto minmax(0, 1fr); gap: 10px; }
@@ -506,7 +561,12 @@
     .store-cart-image { width: 64px; height: 64px; }
     .store-order-item { grid-template-columns: 64px minmax(0, 1fr); }
     .store-order-line { grid-column: 2; text-align: left; }
-    .store-footer-inner { grid-template-columns: 1fr; }
+    .store-footer-inner { grid-template-columns: 1fr; padding: 36px 18px 20px; gap: 26px; }
+    .store-footer-brand { grid-template-columns: 1fr; justify-items: start; }
+    .store-footer-art { justify-self: center; max-width: 380px; margin: 4px auto 0; }
+    .store-footer-wordmark strong { font-size: 28px; }
+    .store-footer-mark { width: 44px; height: 50px; }
+    .store-footer-bottom { flex-direction: column; align-items: flex-start; padding: 16px 18px 24px; }
     .store-option-list { grid-template-columns: 1fr 1fr; }
     .store-buy-row .store-qty { flex: 1 1 100%; justify-content: space-between; }
     .store-buy-row .store-qty input { flex: 1; }
@@ -518,7 +578,7 @@
 @media (max-width: 480px) {
     /* The brand link keeps its aria-label; only the wordmark is hidden so the actions fit. */
     .store-brand-text { display: none; }
-    .store-brand img { width: 36px; height: 36px; }
+    .store-brand-mark { width: 32px; height: 36px; }
     .store-buy-row .button { flex-basis: 100%; }
     .store-icon-link, .store-account-link, .store-actions .icon-button { min-width: 38px; padding: 0 4px; }
 }
@@ -530,9 +590,129 @@
 /* ------------------------------------------------------------- print */
 @media print {
     .store-demo-banner, .store-header, .store-footer, .store-card-actions, .store-pay-form, .store-pending-box, .store-secondary-row,
-    .store-buy-row, .store-order button, .store-dialog { display: none !important; }
+    .store-buy-row, .store-order button, .store-dialog, .store-wa-fab { display: none !important; }
     .store-shell, .store-main { background: #fff; color: #000; padding: 0; }
     .store-order-grid { grid-template-columns: 1fr; }
     .store-summary { position: static; border-color: #999; }
     .store-order::before { content: "Dammaanad Electronics — demonstration order summary (no real payment)"; display: block; font-weight: 700; margin-bottom: 12px; }
+}
+
+/* ============================================================= RC3 motion and WhatsApp button
+   Decorative motion uses transform and opacity only, runs only with
+   prefers-reduced-motion: no-preference, only while the footer is on screen
+   (.is-in-view, set by store.js), stops when the visitor presses "Pause
+   animation" (:root[data-motion="paused"]) and never prints. Content is
+   visible without JavaScript: the fade-in waits only when store.js has set
+   .reveal-ready. */
+@keyframes store-footer-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes store-footer-glow { 0%, 100% { opacity: 0.6; } 50% { opacity: 1; } }
+@keyframes store-footer-arc {
+    0% { stroke-dashoffset: 60; opacity: 0; }
+    12% { opacity: 0.55; }
+    62% { opacity: 0.45; }
+    78%, 100% { stroke-dashoffset: -640; opacity: 0; }
+}
+@keyframes store-wa-enter { from { opacity: 0; transform: translateY(14px) scale(0.85); } to { opacity: 1; transform: none; } }
+@keyframes store-wa-pulse { from { opacity: 0.55; transform: scale(1); } to { opacity: 0; transform: scale(1.65); } }
+@keyframes store-heart-pop { 0% { transform: scale(1); } 40% { transform: scale(1.28); } 100% { transform: scale(1); } }
+@keyframes store-dialog-enter { from { opacity: 0; transform: translateY(10px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes store-backdrop-enter { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: no-preference) {
+    .store-footer-art-float { animation: store-footer-float 7s ease-in-out infinite; will-change: transform; }
+    .store-footer-art::before { animation: store-footer-glow 7s ease-in-out infinite; }
+    .store-footer-arc path { animation: store-footer-arc 8s linear infinite; }
+    .store-footer:not(.is-in-view) .store-footer-art-float,
+    .store-footer:not(.is-in-view) .store-footer-art::before,
+    .store-footer:not(.is-in-view) .store-footer-arc path,
+    :root[data-motion="paused"] .store-footer-art-float,
+    :root[data-motion="paused"] .store-footer-art::before,
+    :root[data-motion="paused"] .store-footer-arc path,
+    :root[data-motion="paused"] .store-hero-phone { animation-play-state: paused; }
+
+    /* One fade-in when the footer first scrolls into view; columns follow with a small stagger. */
+    .store-footer.reveal-ready [data-footer-reveal] {
+        opacity: 0; transform: translateY(14px);
+        transition: opacity 600ms ease, transform 600ms cubic-bezier(0.2, 0.7, 0.2, 1);
+        transition-delay: calc(var(--reveal-index, 0) * 90ms);
+    }
+    .store-footer.reveal-ready.is-revealed [data-footer-reveal],
+    .store-footer.reveal-ready:focus-within [data-footer-reveal] { opacity: 1; transform: none; }
+
+    .store-wa-fab.is-entering { animation: store-wa-enter 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+    .store-wa-fab.is-entering::before { animation: store-wa-pulse 1.6s ease-out 600ms 2; }
+
+    .store-icon-toggle.is-popping .icon { animation: store-heart-pop 320ms ease-out; }
+    .store-dialog[open], .store-zoom-dialog[open] { animation: store-dialog-enter 200ms ease-out; }
+    .store-dialog[open]::backdrop, .store-zoom-dialog[open]::backdrop { animation: store-backdrop-enter 200ms ease-out; }
+}
+
+/* Product cards: gentle lift, border tint and a small photo zoom on devices that can hover.
+   The photo is clipped by its frame, so nothing moves outside the card. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .store-card { transition: transform 200ms cubic-bezier(0.2, 0.7, 0.2, 1), box-shadow 200ms ease, border-color 200ms ease; }
+    .store-card:hover { transform: translateY(-3px); box-shadow: 0 12px 28px rgb(10 27 51 / 12%); border-color: color-mix(in srgb, var(--store-teal) 40%, var(--store-line)); }
+    :root[data-theme="dark"] .store-card:hover { box-shadow: 0 12px 28px rgb(0 0 0 / 40%); }
+    .store-card-image img { transition: transform 320ms ease; }
+    .store-card:hover .store-card-image img { transform: scale(1.04); }
+    .store-icon-toggle { transition: color 160ms ease, border-color 160ms ease, transform 160ms ease; }
+    .store-icon-toggle:active { transform: scale(0.92); }
+    .store-brand-mark { transition: transform 220ms ease; }
+    .store-brand:hover .store-brand-mark { transform: rotate(-4deg) scale(1.04); }
+}
+
+/* Header menu (wide screens): an underline that grows from the centre. */
+@media (min-width: 921px) {
+    .store-nav-list a { position: relative; border-bottom-color: transparent; }
+    .store-nav-list a[aria-current="page"] { border-bottom-color: transparent; }
+    .store-nav-list a::after {
+        content: ""; position: absolute; left: 12px; right: 12px; bottom: 0; height: 2px; border-radius: 2px;
+        background: var(--store-teal); opacity: 0.5; transform: scaleX(0); transition: transform 220ms ease, opacity 220ms ease;
+    }
+    .store-nav-list a:hover::after, .store-nav-list a:focus-visible::after { transform: scaleX(1); }
+    .store-nav-list a[aria-current="page"]::after { transform: scaleX(1); opacity: 1; }
+}
+/* Phone and tablet menu: opens and closes smoothly; closed links are hidden from the keyboard (visibility). */
+@media (max-width: 920px) {
+    .store-nav { display: grid; grid-template-rows: 0fr; visibility: hidden; border-top-color: transparent; transition: grid-template-rows 240ms ease, visibility 0s linear 240ms, border-color 240ms; }
+    .store-nav.is-open { display: grid; grid-template-rows: 1fr; visibility: visible; border-top-color: var(--store-line); transition: grid-template-rows 240ms ease, visibility 0s, border-color 240ms; }
+    /* margin-inline 0: the wide-screen "margin: 0 auto" would stop the list from stretching in
+       this grid and centre it at the width of its longest link. */
+    .store-nav > .store-nav-list { min-height: 0; overflow: hidden; padding-block: 0; margin-inline: 0; }
+    .store-nav.is-open > .store-nav-list { padding-block: 8px 12px; }
+    .store-nav-list { transition: padding 240ms ease; }
+}
+
+/* Floating WhatsApp button (shown by store.js only when a valid number is set). */
+.store-wa-fab {
+    position: fixed; z-index: 35; right: max(18px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom));
+    display: grid; place-items: center; width: 58px; height: 58px; border-radius: 50%;
+    background: linear-gradient(160deg, #23b85d, #1fa855 55%, #1a9a4c); color: #fff; text-decoration: none;
+    box-shadow: 0 10px 24px rgb(2 24 45 / 30%), 0 2px 6px rgb(2 24 45 / 20%);
+    transition: transform 200ms ease, box-shadow 200ms ease;
+}
+.store-wa-fab[hidden] { display: none; }
+.store-wa-fab::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: rgb(31 168 85 / 55%); opacity: 0; z-index: -1; pointer-events: none; }
+.store-wa-icon { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.store-wa-fab:hover { transform: scale(1.06); box-shadow: 0 14px 30px rgb(2 24 45 / 34%), 0 2px 6px rgb(2 24 45 / 20%); }
+.store-wa-fab:active { transform: scale(0.96); }
+.store-wa-fab:focus-visible { outline: 3px solid #2ff3c6; outline-offset: 3px; }
+.store-wa-tip {
+    position: absolute; right: calc(100% + 10px); top: 50%; padding: 6px 10px; border-radius: 8px; white-space: nowrap;
+    background: #02182d; color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 6px 16px rgb(2 24 45 / 25%);
+    opacity: 0; transform: translate(6px, -50%); pointer-events: none; transition: opacity 180ms ease, transform 180ms ease;
+}
+.store-wa-fab:hover .store-wa-tip, .store-wa-fab:focus-visible .store-wa-tip { opacity: 1; transform: translate(0, -50%); }
+@media (max-width: 600px) {
+    .store-wa-fab { width: 54px; height: 54px; right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); }
+    .store-wa-tip { display: none; }
+}
+/* Keep the last footer line clear of the button. */
+.store-shell:has(.store-wa-fab:not([hidden])) .store-footer-bottom { padding-right: 96px; }
+@media (max-width: 600px) {
+    .store-shell:has(.store-wa-fab:not([hidden])) .store-footer-bottom { padding-right: 18px; padding-bottom: 90px; }
+}
+
+@media print {
+    .store-footer-art-float, .store-footer-art::before, .store-footer-arc path, .store-wa-fab, .store-hero-phone { animation: none !important; transition: none !important; }
 }

@@ -20,7 +20,7 @@ const moduleTitles = {
     products: ["Product catalog", "Kaydka alaabta"],
     "warranty-registration": ["Register a warranty", "Diiwaangeli dammaanad"],
     "warranty-lookup": ["Warranty lookup", "Raadi dammaanad"],
-    "qr-verification": ["Verify a warranty", "Hubi dammaanad"],
+    "qr-verification": ["Verify a warranty", "Hubi dammaanadda"],
     claims: ["Claims", "Codsiyada"],
     repairs: ["Repairs", "Dayactirka"],
     replacements: ["Replacement requests", "Codsiyada beddelka"],

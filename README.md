@@ -898,6 +898,54 @@ Also not verified: Safari and real phones, and a native-speaker review of
 the Somali. See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) and
 [docs/MANUAL_VERIFICATION.md](docs/MANUAL_VERIFICATION.md).
 
+## RC3 — visual polish, MariaDB 10.11 and the update from RC2 (25 December 2026)
+
+Final visual work, a database correction for the hosting's MariaDB 10.11, and
+procedures for the hosting. Nothing was committed, pushed, merged or
+deployed, no real email was sent, and no real payment was processed.
+
+- **Logo:** a shield with a D and a check mark, drawn as SVG (`web/assets/icons.svg#brand-mark`). It is used in the shop, the sign-in page, the staff workspace, the browser tab (PNG icons rendered from the SVG) and the email header (text and colours only, no image).
+- **Shop footer:** rebuilt in HTML, CSS and JavaScript from the owner-approved design:
+  - the logo with the device picture (cut from the design picture, see [docs/IMAGE_CREDITS.md](docs/IMAGE_CREDITS.md));
+  - shop, help and contact columns, where the contact details come from *Store settings*;
+  - the current year and a link to warranty verification;
+  - the academic disclosures, as before.
+- **Animations:** transform and opacity only. They stop when the visitor's device asks for less motion, when they are off screen and when printing; a pause button in the footer stops them too and the choice is remembered. Everything is visible without JavaScript.
+- **WhatsApp button:**
+  - appears only when *Store settings* holds a valid WhatsApp number (8 to 15 digits, no leading 0). No number is written in the code;
+  - opens `https://wa.me/<number>` with the owner's greeting in Somali or English, which the visitor can edit; nothing is sent automatically;
+  - on a product page, the message adds the product's public name and link.
+- **Somali labels:** *Hubi dammaanadda*, *Isdiiwaangeli*, *Laabtoobyada*, *Qiimo-dhimis*, *Nala soo xiriir* (see [docs/SOMALI_REVIEW.md](docs/SOMALI_REVIEW.md)).
+- **MariaDB 10.11:** nine foreign keys on columns that a CHECK constraint or a generated column also uses now have `ON UPDATE RESTRICT`. MariaDB 10.11 refuses `ON UPDATE CASCADE` there (error 1901). New migration `015_foreign_key_update_restrict.sql` converts older databases. Tested on MariaDB 10.4.32 and on a separate MariaDB 10.11.14 server: [docs/DATABASE_DESIGN.md](docs/DATABASE_DESIGN.md#mariadb-1011-compatibility-rc3-migration-015).
+- **Hosting:**
+  - `deploy/set-permissions.sh` sets least-privilege file modes (dry run first; never 0777, never `chown`);
+  - [deploy/DEPLOY-LXI.md](deploy/DEPLOY-LXI.md) runs commands that need the database as one-off scheduled tasks, because SSH cannot reach the database there;
+  - [deploy/UPDATE-RC2-TO-RC3.md](deploy/UPDATE-RC2-TO-RC3.md) updates the live site with only the changed files and no SQL.
+- **Caching:** CSS, JavaScript, JSON and SVG are sent with `Cache-Control: no-cache`, so browsers load new modules after an update.
+
+| Check (disposable databases, synthetic data) | Result |
+|---|---|
+| `php -l` | 89 files, 0 errors |
+| `tests/run.php` | 184 passed, 0 failed, 0 skipped |
+| `tests/api_integration.php` (MariaDB 10.4.32) | 1220 passed, 0 failed |
+| `tests/api_integration.php` on a separate MariaDB 10.11.14 server | 1206 passed, 0 failed; 1 section skipped by design: 10.11 refuses the RC2 keys, so the RC2 database that 015 converts cannot exist there (those checks run on 10.4) |
+| `tests/frontend.html` | Edge 321 passed, 0 failed; Firefox 321 passed, 0 failed |
+| `tests/postman_replay.php` | 163 requests, 170 tests: 169 passed, 1 skipped, 0 failed |
+| `tests/keyboard_check.php` | 92 passed, 0 failed |
+| `tests/print_check.php` | Edge 51 passed, 0 failed; Firefox 37 passed, 0 failed |
+| `tests/data_audit.php` | 11 passed, 0 failed |
+| `tests/e2e_replay.php`, headless Edge | 2680 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; groups without a result: 0; data audit after the run: 0 findings) |
+| `tests/e2e_replay.php`, headless Firefox | 2680 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; groups without a result: 0; data audit after the run: 0 findings) |
+| `tests/storefront_visual_check.php` (new), Edge / Firefox | Edge 94 passed, 0 failed; Firefox 91 passed, 0 failed, 1 skipped (media emulation, Edge only) |
+| RC2 to RC3 update, tested on a copy of the RC2 hosting layout (MariaDB 10.11.14) | 24 passed, 0 failed |
+| Deployment package audit (isolated hosting layout) | 35 passed, 0 failed |
+
+Still not verified: anything on the LXI hosting, including the update itself;
+PHP 8.4 (every local run used PHP 8.2.12); the permissions script's effect on
+real file modes; and real email clients.
+The site owner's reports about the live site were not checked by the
+developers. See [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
+
 ## Lab 05 testing report — human-reported, 2026-12-22
 
 - All **56 Postman requests** reportedly returned their expected HTTP status

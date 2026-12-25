@@ -145,9 +145,11 @@ img { display: block; max-width: 100%; }
     text-decoration: none;
     font-size: 14px;
     font-weight: 600;
-    transition: background-color var(--transition), border-color var(--transition), transform var(--transition);
+    transition: background-color var(--transition), border-color var(--transition), color var(--transition), box-shadow var(--transition), transform var(--transition);
 }
-.button:active { transform: translateY(1px); }
+/* RC3: a slight press, and a soft shadow on the main action (no movement with reduced motion). */
+.button:active:not(:disabled) { transform: translateY(1px) scale(.985); }
+.button-primary:hover:not(:disabled) { box-shadow: 0 6px 16px rgb(4 120 87 / 22%); }
 .button-primary { color: #fff; background: #047857; }
 .button-primary:hover { background: #036849; }
 :root[data-theme="dark"] .button-primary { color: #002114; background: #49bf8f; }
@@ -487,6 +489,14 @@ img { display: block; max-width: 100%; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes shimmer { to { background-position: -200% 0; } }
 @keyframes toast-enter { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
+/* RC3: toasts fade out before they are removed (ui.js), dialogs fade in. */
+.toast.is-leaving { opacity: 0; transform: translateY(-5px); transition: opacity 160ms ease, transform 160ms ease; }
+@keyframes dialog-enter { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes backdrop-enter { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+    .confirm-dialog[open] { animation: dialog-enter 200ms ease-out; }
+    .confirm-dialog[open]::backdrop { animation: backdrop-enter 200ms ease-out; }
+}
 
 @media (max-width: 1120px) {
     .main-content { padding-right: 23px; padding-left: 23px; }

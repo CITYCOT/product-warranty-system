@@ -104,7 +104,7 @@ C:\xampp\mysql\bin\mysql.exe -u <user> -p dammaanad_restore_check < D:\backups\d
 
 Then compare the row counts of the main tables, and drop the scratch database.
 
-Migrations (`database/migrations/001`–`006`) are additive and run in order.
+Migrations (`database/migrations/001`–`015`) run in order; 001–014 are additive, and 015 only changes the update rule of nine foreign keys.
 Each file starts with a read-only preflight section: read its results before
 running the rest. Full procedure:
 [database/migrations/README.md](../database/migrations/README.md). Phase 5D
@@ -205,6 +205,7 @@ php -d extension=zip deploy/build_package.php <folder outside the project>/Damma
 | `private/` | `/workspace/dammaanad` (not public) | `api/`, `cli/`, `vendor/` (PHPMailer), `config/settings.example.php`, `database/install.sql`, `database/install-triggers.sql`, the store catalog and licensed photos |
 | `public_html/` | `/workspace/public_html` | `web/`, a small `api/index.php` that loads the private API, `.htaccess` files, a landing redirect to the shop |
 | `DEPLOY-LXI.md` | read first | the installation steps ([deploy/DEPLOY-LXI.md](../deploy/DEPLOY-LXI.md)) |
+| `set-permissions.sh` | run from the unpacked folder | least-privilege file modes after an upload ([deploy/set-permissions.sh](../deploy/set-permissions.sh)) |
 
 - `install.sql` is `database/database.sql` without `CREATE DATABASE`, `USE` and
   the three optional IMEI triggers, plus the four roles
@@ -228,3 +229,39 @@ The integration suite builds the package in a temporary folder, checks its
 layout and checksums, imports its `install.sql` into the disposable `test`
 database, creates the first administrator, loads the store catalog and then
 compares the schema (with the optional triggers) to the migrated one.
+
+## 9. RC3: MariaDB 10.11, permissions and the update from RC2
+
+- **MariaDB 10.11.** The RC2 `install.sql` stopped on the hosting's MariaDB
+  10.11 with error 1901: nine foreign keys used `ON UPDATE CASCADE` on columns
+  that a CHECK constraint or a generated column also uses. They now use
+  `ON UPDATE RESTRICT` in `database.sql`, the migrations and `install.sql`;
+  migration 015 converts older databases. Details and the test evidence:
+  [DATABASE_DESIGN.md](DATABASE_DESIGN.md#mariadb-1011-compatibility-rc3-migration-015).
+- **SSH and the database.** On the hosting an SSH session cannot reach the
+  database or the internet, but scheduled tasks can (reported by the site
+  owner). The guide therefore does file work over SSH and runs commands that
+  need the database as one-off scheduled tasks whose output goes to a private
+  file in `var/`, deleted after reading.
+- **Permissions.** `set-permissions.sh` (POSIX sh, no database) shows what it
+  would change, and with `--apply` sets files 0644, private folders 0750,
+  public folders 0755, `config/settings.php` 0600 and `var/` 0700, for the
+  package's own files only. It never uses 0777, never runs `chown`, never
+  follows a link and first writes `restore-permissions.sh`. It was tested with
+  Git for Windows' sh on an NTFS disk, where file modes cannot be observed, so
+  check the result with `ls -l` on the hosting.
+- **Scheduled task.** One dispatcher, `*/5 * * * *`,
+  `php /workspace/dammaanad/cli/cron.php`. The tests run it with `--dry-run`;
+  no task was created or activated anywhere.
+- **Update from RC2.** `Dammaanad-Electronics-RC2-to-RC3-Update.zip` holds only
+  the server files that differ from the RC2 deployment package, with a
+  manifest, checksums, the backup list, the update order, rollback and cache
+  refresh: [deploy/UPDATE-RC2-TO-RC3.md](../deploy/UPDATE-RC2-TO-RC3.md). It needs
+  no SQL. Its procedure was tested on a copy of the RC2 hosting layout with a
+  database created by the site owner's script on a separate MariaDB 10.11.14
+  server, including the rollback; never on the hosting.
+- **Caching.** CSS, JavaScript, JSON and SVG files are sent with
+  `Cache-Control: no-cache` (`web/.htaccess`), because the modules import each
+  other without version numbers: browsers revalidate them on every visit, so
+  after an update they load the new modules instead of mixing cached old ones
+  with new ones (unchanged files are answered with a short 304).

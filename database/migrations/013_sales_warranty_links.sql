@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS account_link_reviews (
   CONSTRAINT fk_link_review_user FOREIGN KEY (user_id) REFERENCES users (id)
     ON UPDATE CASCADE ON DELETE CASCADE,
   CONSTRAINT fk_link_review_customer FOREIGN KEY (customer_id) REFERENCES customers (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT,
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   CONSTRAINT fk_link_review_order FOREIGN KEY (order_id) REFERENCES orders (id)
     ON UPDATE CASCADE ON DELETE SET NULL,
   CONSTRAINT fk_link_review_code FOREIGN KEY (link_code_id) REFERENCES purchase_link_codes (id)

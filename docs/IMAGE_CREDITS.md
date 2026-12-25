@@ -73,6 +73,19 @@ In RC2 Wikimedia Commons was searched again for the 17 models without a photo. E
 
 Rejected after review: S23 (blurred, and the description does not identify the model); MacBook Air M4 (on-screen US retail prices); MacBook Pro M1 Pro (the 16-inch model; the catalog sells a 14-inch-only configuration). For the other twelve models, no usable freely licensed photo of the exact model was found; the table above gives the reasons. As before, every file is stored locally, and nothing is hot-linked.
 
+## Footer artwork and logo (RC3)
+
+These are not product photos and are not covered by the licences above.
+
+| File | What it is | Where it comes from |
+|---|---|---|
+| `web/assets/images/footer-devices-748.webp`, `footer-devices-480.webp` | Decorative picture of a phone and an open laptop on a navy background with a mint glow, in the shop footer | Cut from the footer design picture the owner approved and supplied with the RC3 brief (2172 × 724 px; a generated illustration, not a photograph). Only the device area was used (x 58–806, y 182–602): the logo, the text, the contact details and the WhatsApp button of that picture were left out, and the footer builds them in HTML instead. The edges were faded with a soft mask, so the picture blends into the footer; then it was saved as WebP at 748 and 480 px. The devices are generic illustrations, not models from the catalog, and the picture has empty alt text because it is decorative |
+| `web/assets/images/brand-mark.svg`, `brand-icon-180.png`, `brand-icon-32.png`, the `brand-mark` symbol in `web/assets/icons.svg` | The Dammaanad logo: a shield with a D and a check mark, mint on navy | Drawn for this project as SVG paths, following the logo in the approved design picture. The two PNG icons (browser tab, phone home screen) were rendered from that SVG |
+
+The animated glow along the arc behind the devices is an SVG line drawn in
+the page, not part of the picture. The design picture itself is not stored in
+the repository or the packages.
+
 ## Alt text
 
 Every photo has alt text in English and Somali, describing what the photo shows (for example "Photo of the Apple iPhone 14: back, held in a hand" / "Sawirka Apple iPhone 14: dhinaca dambe, oo gacan lagu hayo"). The Somali phrases are listed for native-speaker review in docs/SOMALI_REVIEW.md.

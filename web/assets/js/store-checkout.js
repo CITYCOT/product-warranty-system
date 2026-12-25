@@ -44,7 +44,7 @@ function signInPrompt(root, next, message) {
         node("p", "muted", message),
         node("div", "store-panel-actions", [
             Object.assign(node("a", "button button-primary", L("Sign in", "Gal")), { href: `?page=login&next=${next}${params().get("mode") ? `&mode=${encodeURIComponent(params().get("mode"))}` : ""}` }),
-            Object.assign(node("a", "button button-secondary", L("Create an account", "Samee akoon")), { href: "?page=register" })
+            Object.assign(node("a", "button button-secondary", L("Create an account", "Isdiiwaangeli")), { href: "?page=register" })
         ])
     ]));
 }
@@ -645,7 +645,7 @@ function returnButton(unit, refresh) {
 /* ------------------------------------------------------------------ register */
 
 export function renderRegister(root) {
-    title(L("Create an account", "Samee akoon"));
+    title(L("Create an account", "Isdiiwaangeli"));
     if (storeUser()) {
         root.replaceChildren(node("section", "store-section store-narrow store-panel", [node("h1", "", L("You are signed in", "Waad gashay")),
             Object.assign(node("a", "button button-primary", L("Open my account", "Fur akoonkayga")), { href: "?page=dashboard" })]));
@@ -681,7 +681,7 @@ export function renderRegister(root) {
     };
     const message = node("div", "store-form-message");
     message.setAttribute("role", "alert");
-    const submit = Object.assign(node("button", "button button-primary button-large button-block", L("Create account", "Samee akoon")), { type: "submit" });
+    const submit = Object.assign(node("button", "button button-primary button-large button-block", L("Create account", "Isdiiwaangeli")), { type: "submit" });
     form.append(row("fullName", L("Full name", "Magaca oo dhan")), row("email", L("Email", "Iimayl"), L("We send a confirmation link to this address.", "Cinwaankan ayaan u dirnaa xiriiriye xaqiijin.")),
         row("phone", L("Phone", "Telefoon"), L("7 to 15 digits, for example +252 …", "7 ilaa 15 lambar, tusaale +252 …")),
         row("password", L("Password", "Furaha sirta"), L("At least 10 characters, without spaces at the start or end, and not your email address.", "Ugu yaraan 10 xaraf, aan bilowga ama dhammaadka ka lahayn meel bannaan, aanna ahayn iimaylkaaga.")),

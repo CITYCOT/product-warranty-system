@@ -174,6 +174,10 @@ check('Unknown settings are refused', $s === 422, (string) $s);
 check('Administrator saves a clearly labelled demo setting', $s === 200, (string) $s);
 [$s, $b] = $c6Anon->request('GET', '/catalog/products/' . $phoneA['slug']);
 check('The WhatsApp enquiry link appears once a number is configured', str_starts_with((string) (d($b)['whatsappUrl'] ?? ''), 'https://wa.me/252000000000?text='), (string) (d($b)['whatsappUrl'] ?? 'none'));
+// RC3: a number WhatsApp cannot open (local, without the country code) gives no link instead of a broken one.
+[$s, $b] = $c6Admin->request('PUT', '/admin/store-settings', ['settings' => ['store_whatsapp' => '0610000000']]);
+[$s2, $b2] = $c6Anon->request('GET', '/catalog/products/' . $phoneA['slug']);
+check('RC3: a local WhatsApp number without country code is kept but gives no WhatsApp link', $s === 200 && $s2 === 200 && array_key_exists('whatsappUrl', d($b2) ?? []) && d($b2)['whatsappUrl'] === null, $s . ' ' . $s2 . ' ' . (string) (d($b2)['whatsappUrl'] ?? 'none'));
 [$s, $b] = $c6Admin->request('PUT', '/admin/store-settings', ['settings' => ['store_whatsapp' => null, 'opening_hours_en' => null]]);
 [$s, $b] = $c6Anon->request('GET', '/catalog/products/' . $phoneA['slug']);
 check('Clearing the number removes the WhatsApp link (null restores the default)', $s === 200 && d($b)['whatsappUrl'] === null);

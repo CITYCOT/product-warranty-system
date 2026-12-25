@@ -334,12 +334,15 @@ function emailHtml(string $lang, string $subject, string $heading, string $greet
         . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;"><tr><td class="dm-outer" align="center" style="padding:24px 12px;">'
         . '<!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0"><tr><td><![endif]-->'
         . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">'
-        . '<tr><td class="dm-pad" bgcolor="#0b1f3a" style="background:#0b1f3a;padding:20px 28px;">'
+        // RC3 brand header: navy band with a mint top line, a mint "D" in a shield-shaped cell
+        // (square in Outlook, which ignores border-radius) and the letter-spaced ELECTRONICS
+        // subtitle. Text only, no image or SVG, so it shows even when images are blocked.
+        . '<tr><td class="dm-pad" bgcolor="#02182d" style="background:#02182d;border-top:4px solid #2ff3c6;padding:20px 28px;">'
         . '<table role="presentation" cellpadding="0" cellspacing="0"><tr>'
-        . '<td width="38" height="38" bgcolor="#047857" style="width:38px;height:38px;background:#047857;border-radius:10px;text-align:center;vertical-align:middle;' . $font . 'font-size:19px;font-weight:700;color:#ffffff;">D</td>'
-        . '<td style="padding-left:12px;vertical-align:middle;">'
-        . '<div style="' . $font . 'font-size:19px;line-height:1.2;font-weight:700;color:#ffffff;">Dammaanad</div>'
-        . '<div style="' . $font . 'font-size:11px;line-height:1.4;letter-spacing:1.2px;color:#6ee7b7;text-transform:uppercase;">' . ($lang === 'so' ? 'Nidaamka dammaanadda' : 'Warranty system') . '</div>'
+        . '<td width="40" height="44" align="center" valign="middle" style="width:40px;height:44px;border:2px solid #2ff3c6;border-radius:10px 10px 20px 20px;text-align:center;vertical-align:middle;' . $font . 'font-size:21px;line-height:1;font-weight:800;color:#2ff3c6;">D</td>'
+        . '<td style="padding-left:14px;vertical-align:middle;">'
+        . '<div style="' . $font . 'font-size:21px;line-height:1.15;font-weight:800;color:#ffffff;">Dammaanad</div>'
+        . '<div style="' . $font . 'font-size:11px;line-height:1.5;font-weight:700;letter-spacing:3.5px;color:#2ff3c6;text-transform:uppercase;">Electronics</div>'
         . '</td></tr></table>'
         . '</td></tr>'
         . '<tr><td class="dm-pad" style="padding:28px 28px 8px;">'
@@ -356,7 +359,7 @@ function emailHtml(string $lang, string $subject, string $heading, string $greet
 
 function emailText(string $greeting, string $heading, array $lines, array $facts, ?array $button, ?string $notice, string $footer, string $preferences, string $support = ''): string
 {
-    $out = ['DAMMAANAD', str_repeat('=', 9), '', $heading, '', $greeting, ''];
+    $out = ['DAMMAANAD ELECTRONICS', str_repeat('=', 21), '', $heading, '', $greeting, ''];
     foreach ($lines as $line) {
         $out[] = (string) $line;
         $out[] = '';

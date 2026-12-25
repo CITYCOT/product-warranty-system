@@ -99,6 +99,33 @@ export function productHref(slug) {
     return `?page=product&slug=${encodeURIComponent(slug)}`;
 }
 
+/**
+ * RC3: a wa.me chat link from the WhatsApp number in the store settings, or null when the
+ * number cannot work as an international WhatsApp number (8-15 digits, not starting with 0,
+ * after removing spaces, "+" and dashes). The text only pre-fills the chat; nothing is sent
+ * until the visitor presses Send in WhatsApp.
+ */
+export function whatsappChatUrl(number, text = "") {
+    const digits = String(number ?? "").replace(/[\s+().-]/g, "");
+    if (!/^[1-9]\d{7,14}$/.test(digits)) return null;
+    return `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ""}`;
+}
+
+/**
+ * RC3: the pre-filled WhatsApp text. On a product page it adds the public product name and
+ * the public product address (built from the slug, never from the current URL, so no other
+ * query value can leak). No customer, order, IMEI, serial number or token is ever included.
+ */
+export function whatsappMessage(language, product = null, origin = "", path = "") {
+    const greeting = language === "so"
+        ? "Salaan Dammaanad Electronics, waxaan rabaa faahfaahin dheeraad ah."
+        : "Hello Dammaanad Electronics, I would like more information.";
+    if (!product?.name || !product?.slug) return greeting;
+    const link = origin ? `${origin}${path}${productHref(product.slug)}` : "";
+    const about = language === "so" ? `Alaabta: ${product.name}` : `Product: ${product.name}`;
+    return [greeting, about, link].filter(Boolean).join("\n");
+}
+
 export function icon(name, className = "icon") {
     return buildIcon(name, className);
 }
@@ -342,6 +369,14 @@ function iconToggle(name, pressed, label) {
     control.setAttribute("aria-label", label);
     control.title = label;
     control.append(icon(name));
+    // RC3: a short "pop" when the visitor presses it (CSS; none with reduced motion). Only on a
+    // click, so cards that are already saved do not animate every time a page is drawn.
+    control.addEventListener("click", () => {
+        control.classList.remove("is-popping");
+        void control.offsetWidth;
+        control.classList.add("is-popping");
+    });
+    control.addEventListener("animationend", () => control.classList.remove("is-popping"));
     return control;
 }
 

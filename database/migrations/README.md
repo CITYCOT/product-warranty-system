@@ -15,6 +15,11 @@ need them, because `database/database.sql` already includes every change below.
 | 8 | `008_product_variants_images.sql` | `product_variants` (unique SKU, condition, RAM, storage, processor option, original and sale price as DECIMAL, warranty override, low-stock level) and `product_images` (gallery metadata, one primary image per product) (Phase 6B) |
 | 9 | `009_inventory_units.sql` | Inventory columns on `product_items` (variant, second IMEI, colour, stock status, acquisition details, internal cost) and `inventory_events` (unit history) (Phase 6B) |
 | 10 | `010_imei_registry.sql` | Optional. `product_item_imeis` and three triggers, so the database itself refuses an IMEI already used in the other IMEI column of another unit (Phase 6B final corrections) |
+| 11 | `011_storefront_customers.sql` | Customer self-registration and email confirmation, `store_settings`, `delivery_zones`, `customer_addresses`, `wishlist_items` (Phase 6C/6D) |
+| 12 | `012_orders_demo_payments.sql` | Carts, orders, order items and units, order history, simulated payments and refunds (Phase 6E/6F) |
+| 13 | `013_sales_warranty_links.sql` | Sale details on warranties, purchase link codes, account link reviews, customer merges (Phase 6D/6G) |
+| 14 | `014_returns.sql` | Returns with inspection and exchange (`return_requests`) and their refund link (Phase 6H) |
+| 15 | `015_foreign_key_update_restrict.sql` | Nine foreign keys from `ON UPDATE CASCADE` to `ON UPDATE RESTRICT`, which MariaDB 10.11 requires; no column, index, constraint or row changes (RC3) |
 
 How to run (manual; none of these has been run against `dammaanad_db`):
 
@@ -31,7 +36,7 @@ How to run (manual; none of these has been run against `dammaanad_db`):
    results, then run the whole file. Running a file twice is safe
    (`IF NOT EXISTS`).
 4. Sign in as an administrator. The dashboard's `system.migrations` should
-   show all ten as `true` (010 may stay `false` where the hosting account
+   show all fifteen as `true` (010 may stay `false` where the hosting account
    cannot create triggers; the application works without it).
 
 Phase 5C (004–006) notes:
@@ -125,6 +130,28 @@ trigger it creates and drops at once to check the privilege, and B.5, which
 deletes rows of its own registry that no longer match their unit. ALTER TABLE commits immediately,
 so to undo, restore the backup or use the commented rollback section at the
 end of each file. Details: [../../docs/DATABASE_DESIGN.md](../../docs/DATABASE_DESIGN.md#migrations).
+
+RC3 (015) notes:
+
+- MariaDB 10.11 refuses `ON UPDATE CASCADE` on a foreign key whose column a
+  CHECK constraint or a generated column also uses (error 1901,
+  MDEV-30606). Nine keys did that; 007, 008, 012, 013 and 014 now define them
+  with `ON UPDATE RESTRICT`, and 015 converts a database created earlier on
+  MariaDB 10.4. Identifiers are never changed by the application, so nothing
+  behaves differently.
+- Section B drops each key only while it still cascades, then adds it with
+  `IF NOT EXISTS`, so it can be run again after an interruption. Run A.2 first:
+  it must return no rows.
+- Section C (rollback) restores `CASCADE` and works only where the server
+  accepts it (MariaDB 10.4.32). MariaDB 10.11 refuses it; if it is tried there
+  by mistake, run section B again.
+- A database created from the corrected install script (such as the live
+  site, per the site owner) already has `RESTRICT`: 015 changes nothing there.
+- Evidence: `tests/phase6b_migrations.php` (RC2 schema with data, 015 twice,
+  rows unchanged, equal to a fresh install, rollback, reapply) on MariaDB
+  10.4.32, and the same migrations plus the full `tests/api_integration.php`
+  on a separate MariaDB 10.11.14 test server. Details:
+  [../../docs/DATABASE_DESIGN.md](../../docs/DATABASE_DESIGN.md#mariadb-1011-compatibility-rc3-migration-015).
 
 The demonstration data cleanup (`../demo_data_cleanup.sql`) is separate and
 can be run before or after these migrations.

@@ -1798,3 +1798,83 @@ Each failure was investigated and fixed; none was rerun until it passed by luck.
 - Payments and refunds are simulated; prices, stock and zones are demonstration data.
 - 15 of 47 models have no licensed photo.
 - No Safari, iOS, Android, screen-reader or real email client testing. The Somali wording, including the owner's "kasoo qaado", needs a native-speaker review.
+
+## Lab 06 — RC3: final visual polish, MariaDB 10.11 compatibility and release finalization (2026-12-25)
+
+Assistant: Claude (Claude Code). Requested by the project owner, as one
+assignment:
+- the footer from an owner-approved design picture, in real HTML and CSS;
+- the logo everywhere, micro-animations, a WhatsApp button and Somali labels;
+- the correction for MariaDB 10.11 that the owner reported;
+- permission and scheduled-task procedures for the hosting;
+- an incremental RC2 to RC3 update;
+- four archives.
+
+No commit, push, merge, deployment, live email, real payment or access to the
+live hosting or its database was allowed.
+
+### What was done
+
+| Area | Change |
+|---|---|
+| Logo | SVG shield with a D and a check mark in the shop, sign-in page, workspace, browser tab (PNG icons rendered from it) and email header (text and colours, no image) |
+| Footer | rebuilt in HTML/CSS/JS: logo with the device picture cut from the design picture (provenance in `docs/IMAGE_CREDITS.md`), shop, help and contact columns from *Store settings*, current year, warranty verification link, academic disclosures kept |
+| Motion | transform and opacity only; off for reduced motion, off screen and in print; a remembered pause button; nothing hidden without JavaScript |
+| WhatsApp button | shown only for a valid saved number (8 to 15 digits, no leading 0, also enforced by the API); `wa.me` with the owner's greeting in Somali or English, editable, never sent automatically; the product's public name and link on product pages |
+| Labels | the owner's Somali labels (*Hubi dammaanadda*, *Isdiiwaangeli*, *Laabtoobyada*, *Qiimo-dhimis*, *Nala soo xiriir*) |
+| MariaDB 10.11 | nine foreign keys from `ON UPDATE CASCADE` to `ON UPDATE RESTRICT` in `database.sql`, migrations 007/008/012/013/014 and the package; new migration 015; dashboard status; schema fingerprint extended to foreign key rules, CHECK clauses and generated expressions |
+| Hosting | `deploy/set-permissions.sh` (dry run first, restore script, never 0777 or `chown`); `DEPLOY-LXI.md` runs database commands as one-off scheduled tasks because SSH cannot reach the database there; one dispatcher `*/5 * * * *` |
+| Update | `Dammaanad-Electronics-RC2-to-RC3-Update.zip`: only the server files that differ from the delivered RC2 package, with manifest, checksums, backup list, update order, rollback, cache refresh and permissions; no SQL |
+| Caching | `Cache-Control: no-cache` for CSS, JS, JSON and SVG, so after an update browsers load the new modules instead of mixing cached old ones with new ones |
+
+### Verification
+
+Everything ran on disposable databases, one suite at a time, on the final code.
+
+On the local MariaDB 10.4.32:
+- `php -l`: 89 files, 0 errors;
+- `run.php`: 184 passed, 0 failed, 0 skipped;
+- integration: 1220 passed, 0 failed;
+- `frontend.html`: Edge 321 passed, 0 failed; Firefox 321 passed, 0 failed;
+- Postman replay: 163 requests, 170 tests: 169 passed, 1 skipped, 0 failed;
+- keyboard: 92 passed, 0 failed;
+- print: Edge 51 passed, 0 failed; Firefox 37 passed, 0 failed;
+- data audit: 11 passed, 0 failed;
+- E2E Edge: 2680 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; groups without a result: 0; data audit after the run: 0 findings);
+- E2E Firefox: 2680 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; groups without a result: 0; data audit after the run: 0 findings);
+- new storefront visual check: Edge 94 passed, 0 failed; Firefox 91 passed, 0 failed, 1 skipped (media emulation, Edge only);
+- package audit: 35 passed, 0 failed.
+
+On a separate MariaDB 10.11.14 server (the official Windows build, checksum
+verified, started only for these tests and stopped at the end):
+- the integration suite: 1206 passed, 0 failed; 1 section skipped by design: 10.11 refuses the RC2 keys, so the RC2 database that 015 converts cannot exist there (those checks run on 10.4);
+- SQL checks: 14 passed, 0 failed;
+- the RC2 to RC3 update on a copy of the RC2 hosting layout, with the rollback: 24 passed, 0 failed.
+
+During the work:
+- one real regression (the phone menu shrank and was centred after the menu became a grid) was found in the screenshot review, fixed, and covered by a new check proved to fail with the old rule;
+- a review of the RC3 code found that the dashboard could report migration 015 as installed on a database without its nine keys. The status now needs all nine, with new checks; on the real schemas it had already been right;
+- two full suite runs were stopped for these fixes, so that every suite ran again on the final code;
+- the other failures were test, tool and migration-draft defects, listed with their causes in `docs/API_TESTS.md` ("RC3 verification").
+
+None was rerun until it passed by luck.
+
+- **Unchanged:**
+  - `dammaanad_db` and `dammaanad_test` (same last-change times before and after);
+  - `app/` and `stitch-reference/`;
+  - Apache, XAMPP, `php.ini`, the firewall and Windows scheduled tasks;
+  - Git history and settings;
+  - the LXI hosting and the live database.
+- **Archives:** the RC2 archives in Downloads were not changed (same SHA-256 before and after). The four RC3 archives are new files.
+
+### Remaining limitations
+
+- The site owner's reports about the live site were not verified by the developers:
+  - PHP 8.4.28 and MariaDB 10.11.14;
+  - working email, scheduled task and WhatsApp links;
+  - the catalog counts.
+- The update and `set-permissions.sh` were not run on the hosting. File modes could not be observed on NTFS.
+- MariaDB 10.11 was tested on a separate server, not on the hosting's.
+- PHP 8.3 and 8.4, Safari, iOS, Android, screen readers, real email clients and the WhatsApp app were not tested. "Reduce motion" was emulated in Edge only.
+- The device picture is cut from a generated design illustration; the devices are generic, not catalog models.
+- The new Somali texts need a native-speaker review.

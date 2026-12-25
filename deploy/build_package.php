@@ -15,11 +15,12 @@ declare(strict_types=1);
  * Layout (one top folder, Dammaanad-Electronics-Deployment/):
  *   DEPLOY-LXI.md                    step-by-step instructions
  *   SHA256SUMS.txt                   checksum of every file
+ *   set-permissions.sh               file modes after an upload (SSH, no database)
  *   private/       upload to /workspace/dammaanad (NOT inside public_html)
  *     api/ cli/                      application code and command-line tools
  *     vendor/                        PHPMailer (LGPL-2.1) for SMTP; no Composer needed
  *     config/settings.example.php    copy to config/settings.php, fill in
- *     database/install.sql           schema (migrations 001-014) and the roles;
+ *     database/install.sql           schema (migrations 001-015) and the roles;
  *                                    no CREATE DATABASE, no USE, no triggers
  *     database/install-triggers.sql  optional: migration 010 (IMEI registry
  *                                    triggers; needs the TRIGGER privilege)
@@ -156,6 +157,8 @@ DirectoryIndex index.php
 HTACCESS);
 
 copy($root . '/deploy/DEPLOY-LXI.md', $top . '/DEPLOY-LXI.md');
+// RC3: file modes after an upload, run over SSH (no database). Always LF: it runs on Linux.
+file_put_contents($top . '/set-permissions.sh', str_replace("\r\n", "\n", (string) file_get_contents($root . '/deploy/set-permissions.sh')));
 
 // ----------------------------------------------------------------- checks
 $problems = [];
@@ -165,7 +168,7 @@ $identities = array_values(array_filter([(string) getenv('USERNAME'), (string) g
     static fn (string $value): bool => strlen($value) >= 4 && !in_array(strtolower($value), ['root', 'user', 'admin', 'administrator', 'runner', 'ubuntu', 'www-data', 'workspace'], true)));
 foreach (['private/api/index.php', 'private/cli/create_admin.php', 'private/cli/catalog_seed.php', 'private/vendor/autoload.php', 'private/config/settings.example.php',
     'private/database/install.sql', 'private/database/install-triggers.sql', 'private/database/catalog/store_catalog.json', 'private/database/catalog/images/manifest.json',
-    'public_html/index.php', 'public_html/.htaccess', 'public_html/api/index.php', 'public_html/api/.htaccess', 'public_html/web/index.php', 'public_html/web/uploads/.htaccess', 'DEPLOY-LXI.md'] as $required) {
+    'public_html/index.php', 'public_html/.htaccess', 'public_html/api/index.php', 'public_html/api/.htaccess', 'public_html/web/index.php', 'public_html/web/uploads/.htaccess', 'DEPLOY-LXI.md', 'set-permissions.sh'] as $required) {
     if (!in_array($required, $files, true)) {
         $problems[] = 'Missing ' . $required;
     }
@@ -296,9 +299,11 @@ function installSql(string $root): array
 --
 -- Import into the EMPTY database created for the site (phpMyAdmin: select the
 -- database, then Import; or: mysql -h HOST -u USER -p DATABASE < install.sql).
--- It creates the tables of migrations 001-014 and the four roles. It has no
+-- It creates the tables of migrations 001-015 and the four roles. It has no
 -- CREATE DATABASE or USE statement: it only ever works on the database you
 -- selected. It never drops anything and can be run again safely.
+-- Works on MariaDB 10.4 to 10.11 (foreign keys on columns used by CHECK
+-- constraints or generated columns use ON UPDATE RESTRICT).
 --
 -- Not included: the three optional IMEI registry triggers (migration 010).
 -- They need the TRIGGER privilege; see install-triggers.sql. Without them the

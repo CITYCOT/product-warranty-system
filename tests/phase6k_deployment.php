@@ -150,7 +150,7 @@ foreach ($sumLines as $line) {
     }
 }
 check('Every file matches its checksum and every file is listed', $sumLines !== [] && $badSums === [] && count($sumLines) === count($packageFiles) - 1, implode(', ', array_slice($badSums, 0, 5)) . ' ' . count($sumLines) . '/' . count($packageFiles));
-$misplaced = array_values(array_filter($packageFiles, static fn (string $f): bool => !preg_match('#^(DEPLOY-LXI\.md|SHA256SUMS\.txt|private/|public_html/)#', $f)
+$misplaced = array_values(array_filter($packageFiles, static fn (string $f): bool => !preg_match('#^(DEPLOY-LXI\.md|SHA256SUMS\.txt|set-permissions\.sh|private/|public_html/)#', $f)
     || preg_match('#(^|/)(tests?|docs|app|stitch-reference|migrations|\.git)/#', $f) === 1
     || preg_match('#(^|/)(seed\.sql|demo_data_cleanup\.sql|integrity_audit\.sql|fixtures\.json|settings\.php|README\.md\.bak|\.env)$#', $f) === 1
     || preg_match('#^public_html/(?!index\.php$|\.htaccess$|api/(index\.php|\.htaccess)$|web/)#', $f) === 1
@@ -158,6 +158,39 @@ $misplaced = array_values(array_filter($packageFiles, static fn (string $f): boo
     || str_ends_with($f, 'get_oauth_token.php')));
 check('Code, settings and database scripts are outside public_html; no tests, documents, development data or settings', $misplaced === [] && in_array('private/config/settings.example.php', $packageFiles, true)
     && in_array('public_html/web/uploads/.htaccess', $packageFiles, true) && is_dir($top . '/public_html/web/uploads/products'), implode(', ', array_slice($misplaced, 0, 8)));
+// RC3: the permissions script (run over SSH on Linux; touches only the files listed in SHA256SUMS.txt).
+$permissionsScript = (string) @file_get_contents($top . '/set-permissions.sh');
+$permissionsCode = (string) preg_replace('/^\s*#.*$/m', '', $permissionsScript);
+check('set-permissions.sh is packaged with LF line endings and never uses 0777, chown or a recursive chmod', str_starts_with($permissionsScript, "#!/bin/sh\n")
+    && !str_contains($permissionsScript, "\r") && preg_match('/\b0?777\b|\bchown\b|chmod\s+-[a-zA-Z]*R/', $permissionsCode) !== 1 && str_contains($permissionsCode, 'SHA256SUMS.txt'));
+$shell = getenv('POSIX_SH') ?: 'sh';
+$runShell = static function (array $arguments, array $extraEnv = []) use ($shell, $top): array {
+    $process = @proc_open(array_merge([$shell], $arguments), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $top, array_merge(getenv(), $extraEnv));
+    if (!is_resource($process)) {
+        return [-1, '', ''];
+    }
+    $out = (string) stream_get_contents($pipes[1]);
+    $err = (string) stream_get_contents($pipes[2]);
+    return [proc_close($process), $out, $err];
+};
+[$shellCode] = $runShell(['-c', 'command -v stat >/dev/null && command -v find >/dev/null']);
+if ($shellCode !== 0) {
+    echo "  SKIP  no POSIX sh with stat and find on this computer (set POSIX_SH); set-permissions.sh was only checked statically\n";
+} else {
+    $layout = ['PRIVATE_DIR' => str_replace('\\', '/', $top . '/private'), 'PUBLIC_DIR' => str_replace('\\', '/', $top . '/public_html')];
+    [$syntaxCode, , $syntaxErr] = $runShell(['-n', 'set-permissions.sh']);
+    [$dryCode, $dryOut, $dryErr] = $runShell(['set-permissions.sh'], $layout);
+    check('set-permissions.sh: valid sh syntax; a run without --apply lists the planned modes and changes nothing', $syntaxCode === 0 && $dryCode === 0
+        && preg_match('/(to change|Nothing to change)/', $dryOut) === 1 && preg_match('/[(,] ?0 listed files not found on the server\./', $dryOut) === 1
+        && !file_exists($top . '/restore-permissions.sh'), $syntaxCode . ' ' . $dryCode . ' ' . trim($syntaxErr . ' ' . $dryErr) . ' ' . substr($dryOut, -200));
+    [$applyCode, $applyOut, $applyErr] = $runShell(['set-permissions.sh', '--apply'], $layout);
+    $restoreLines = array_values(array_filter(explode("\n", (string) @file_get_contents($top . '/restore-permissions.sh')), static fn (string $l): bool => str_starts_with($l, 'chmod ')));
+    $outside = array_filter($restoreLines, static fn (string $l): bool => preg_match("/^chmod [0-7]{3,4} '(" . preg_quote($layout['PRIVATE_DIR'], '/') . '|' . preg_quote($layout['PUBLIC_DIR'], '/') . ")(\/[^']*)?'$/", $l) !== 1);
+    [$wrongCode] = $runShell(['set-permissions.sh', '--everything'], $layout);
+    check('set-permissions.sh --apply writes a restore script that names only package paths; an unknown option is refused', $applyCode === 0 && $outside === [] && $wrongCode === 2
+        && (str_contains($applyOut, 'Nothing to change') || ($restoreLines !== [] && str_contains($applyOut, 'restore-permissions.sh'))), $applyCode . ' ' . $wrongCode . ' ' . trim($applyErr) . ' ' . implode(' | ', array_slice($outside, 0, 3)));
+    @unlink($top . '/restore-permissions.sh');
+}
 // Identities of this machine, read now and never written anywhere: the account name and the Git email.
 $identities = array_values(array_filter([getenv('USERNAME') ?: '', basename((string) (getenv('USERPROFILE') ?: '')), trim((string) @shell_exec('git config user.email'))],
     static fn (string $v): bool => strlen($v) >= 4));

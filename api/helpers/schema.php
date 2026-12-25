@@ -209,6 +209,29 @@ function returnsEnabled(?PDO $pdo = null): bool
         && schemaColumnExists($pdo, 'demo_refunds', 'return_request_id');
 }
 
+/**
+ * Migration 015 (RC3): the nine foreign keys whose column is also used by a CHECK
+ * constraint or a generated column use ON UPDATE RESTRICT (MariaDB 10.11 refuses
+ * ON UPDATE CASCADE there). Applied when all nine exist and none still cascades;
+ * nothing in the application depends on it (identifiers never change).
+ */
+function foreignKeyUpdateRestrictApplied(?PDO $pdo = null): bool
+{
+    $pdo ??= schemaConnection();
+    // All nine keys must exist (migrations 007-014) and all must use RESTRICT: on a database
+    // without those migrations none of them exists, and 015 is not installed there either.
+    $statement = $pdo->query(
+        "SELECT COUNT(*) AS total, COALESCE(SUM(update_rule = 'RESTRICT'), 0) AS restricted
+         FROM information_schema.referential_constraints
+         WHERE constraint_schema = DATABASE()
+           AND constraint_name IN ('fk_products_brand', 'fk_products_category', 'fk_product_images_product',
+             'fk_replacements_decider', 'fk_replacements_item', 'fk_order_item_units_unit',
+             'fk_demo_payments_order', 'fk_link_review_customer', 'fk_returns_unit')"
+    );
+    $row = $statement->fetch(PDO::FETCH_ASSOC) ?: [];
+    return (int) ($row['total'] ?? 0) === 9 && (int) ($row['restricted'] ?? 0) === 9;
+}
+
 /** Online orders, the point of sale and returns need migrations 007-014 (010 stays optional). */
 function requireCommerceSchema(PDO $pdo, bool $returns = false): void
 {
@@ -273,5 +296,6 @@ function schemaStatus(PDO $pdo): array
         '012_orders_demo_payments' => ordersEnabled($pdo),
         '013_sales_warranty_links' => salesWarrantyEnabled($pdo),
         '014_returns' => returnsEnabled($pdo),
+        '015_foreign_key_update_restrict' => foreignKeyUpdateRestrictApplied($pdo),
     ];
 }

@@ -631,8 +631,26 @@
             check("specification fields keep the API name and get a safe id", [spec.control.name, spec.control.id], ["specifications.display", "formA-specifications-display"]);
         }
 
+        // RC3: WhatsApp chat links. The number comes from the store settings only; nothing is sent automatically.
+        {
+            const core = await import("../web/assets/js/store-core.js");
+            check("WhatsApp link: international number with spaces and +, text encoded", core.whatsappChatUrl("+252 61 234 5678", "Salaan & mahadsanid?"), "https://wa.me/252612345678?text=Salaan%20%26%20mahadsanid%3F");
+            check("WhatsApp link without text; brackets, dots and dashes are separators", [core.whatsappChatUrl("252612345678"), core.whatsappChatUrl("(252) 61-234.5678")], ["https://wa.me/252612345678", "https://wa.me/252612345678"]);
+            check("WhatsApp link refused: empty, missing, local number, too short, too long, letters",
+                [core.whatsappChatUrl(""), core.whatsappChatUrl(null), core.whatsappChatUrl(undefined), core.whatsappChatUrl("0612345678"), core.whatsappChatUrl("+252 61"), core.whatsappChatUrl("1234567890123456"), core.whatsappChatUrl("+252 61 CALL ME")],
+                [null, null, null, null, null, null, null]);
+            check("WhatsApp link accepts 8 to 15 digits", [core.whatsappChatUrl("12345678"), core.whatsappChatUrl("123456789012345"), core.whatsappChatUrl("1234567")], ["https://wa.me/12345678", "https://wa.me/123456789012345", null]);
+            check("WhatsApp greeting in Somali and English", [core.whatsappMessage("so"), core.whatsappMessage("en")],
+                ["Salaan Dammaanad Electronics, waxaan rabaa faahfaahin dheeraad ah.", "Hello Dammaanad Electronics, I would like more information."]);
+            check("WhatsApp product text: greeting, public name and public link only",
+                core.whatsappMessage("so", { id: 7, name: "Galaxy S22", slug: "galaxy-s22", price: "499.00", stock: 3 }, "https://shop.example", "/web/"),
+                "Salaan Dammaanad Electronics, waxaan rabaa faahfaahin dheeraad ah.\nAlaabta: Galaxy S22\nhttps://shop.example/web/?page=product&slug=galaxy-s22");
+            check("WhatsApp product text in English; without a slug only the greeting", [core.whatsappMessage("en", { name: "ThinkPad E14", slug: "thinkpad-e14" }, "https://shop.example", "/web/"), core.whatsappMessage("en", { name: "No slug" })],
+                ["Hello Dammaanad Electronics, I would like more information.\nProduct: ThinkPad E14\nhttps://shop.example/web/?page=product&slug=thinkpad-e14", "Hello Dammaanad Electronics, I would like more information."]);
+        }
+
         // Every screen module must link (a missing export breaks the whole app).
-        for (const path of ["dashboard.js", "modules.js", "records.js", "warranties.js", "service.js", "admin.js", "ui.js", "auth.js", "users.js", "profile.js", "reports.js", "pickers.js", "charts.js", "qr-code.js", "notifications.js", "recovery.js", "catalog.js", "inventory.js", "catalog-format.js"]) {
+        for (const path of ["dashboard.js", "modules.js", "records.js", "warranties.js", "service.js", "admin.js", "ui.js", "auth.js", "users.js", "profile.js", "reports.js", "pickers.js", "charts.js", "qr-code.js", "notifications.js", "recovery.js", "catalog.js", "inventory.js", "catalog-format.js", "store-core.js"]) {
             try {
                 await import(`../web/assets/js/${path}`);
                 check(`module loads: ${path}`, true, true);

@@ -143,3 +143,35 @@ New error texts (RC2), also for native-speaker review:
 | You already have the most unpaid orders allowed. Pay for or cancel one of them first. | Waxaad haysataa tirada ugu badan ee dalabyo aan lacagtooda la bixin. Marka hore bixi lacagta mid ka mid ah ama jooji. |
 | Your online orders that are not handed over yet already hold the most devices allowed. Collect or cancel an order first, or buy larger quantities at the store. | Dalabyadaada online ee aan weli laguu dhiibin waxay hayaan tirada ugu badan ee qalab la oggol yahay. Marka hore qaado ama jooji dalab, ama tiro badan ka iibso dukaanka. |
 | Devices and warranties / Return until (printed order summary) | Qalabka iyo dammaanadda / Celin ilaa |
+
+## RC3: labels from the owner and new texts
+
+**Applied as the owner listed them** (shop menu, footer, buttons, page titles
+and the staff screens that use the same words):
+
+| English | Before RC3 | RC3 |
+|---|---|---|
+| Verify a warranty | Hubi dammaanad | Hubi dammaanadda |
+| Create an account | Samee akoon | Isdiiwaangeli |
+| Laptops | Laabtoobyo | Laabtoobyada |
+| Offers (header menu, as written in the page before the script runs) | Dalabyo gaar ah | Qiimo-dhimis (the word the script, the footer and the offers page already used) |
+| Contact (footer column) | Xiriir | Nala soo xiriir |
+| Phone (footer contact line) | Telefoon | Na soo wac ("Call us") |
+
+The pickup wording "Dukaanka kasoo qaado — Free" is unchanged.
+
+**New texts in RC3, for native-speaker review:**
+
+| English | Somali (current) |
+|---|---|
+| WhatsApp greeting (the owner's wording) | Salaan Dammaanad Electronics, waxaan rabaa faahfaahin dheeraad ah. |
+| Second line on a product page | Alaabta: *product name*, then the product's link |
+| Chat with us on WhatsApp (opens WhatsApp) | Nagala soo xiriir WhatsApp (wuxuu furayaa WhatsApp) |
+| Chat on WhatsApp (tooltip) | Nagala soo xiriir WhatsApp |
+| QR warranty verification (footer) | Hubinta dammaanadda QR |
+| Pause animation / Play animation (footer button) | Jooji dhaqdhaqaaqa / Daar dhaqdhaqaaqa |
+| Database compatibility (MariaDB 10.11) (dashboard) | Ku habboonaanta kaydka xogta (MariaDB 10.11) |
+
+The English greeting is the owner's: "Hello Dammaanad Electronics, I would
+like more information." Visitors can edit either greeting in WhatsApp before
+sending it.

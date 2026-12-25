@@ -123,11 +123,11 @@ ALTER TABLE products
 ALTER TABLE products
   ADD CONSTRAINT fk_products_brand
     FOREIGN KEY IF NOT EXISTS (brand_id) REFERENCES brands (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT;
+    ON UPDATE RESTRICT ON DELETE RESTRICT;
 ALTER TABLE products
   ADD CONSTRAINT fk_products_category
     FOREIGN KEY IF NOT EXISTS (category_id) REFERENCES catalog_categories (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT;
+    ON UPDATE RESTRICT ON DELETE RESTRICT;
 
 -- Verification: expect 2 tables and 15 columns.
 SELECT COUNT(*) AS new_tables FROM information_schema.tables

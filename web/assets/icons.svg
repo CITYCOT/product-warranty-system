@@ -63,5 +63,11 @@
   <symbol id="zoom" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="7.3"/><path d="m16.2 16.2 4.3 4.3M10.8 7.8v6M7.8 10.8h6"/></symbol>
   <symbol id="return" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
   <symbol id="cash" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></symbol>
+  <!-- RC3 brand identity: shield with a D and a verification check (one colour: currentColor). The check is cut out of the D
+       (even-odd fill) and its long arm leaves the D, so the mark works on any background. -->
+  <symbol id="brand-mark" viewBox="0 0 64 72"><path d="M32 5 56 13v20.5C56 50 46 61 32 66.5 18 61 8 50 8 33.5V13Z" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/><path d="M18.5 20H30c11 0 17 6.5 17 15.75S41 51.5 30 51.5H18.5ZM27 38.5l3-3 3.5 3.5L46 26.5l3 3L33.5 45Z" fill="currentColor" fill-rule="evenodd" stroke="none"/></symbol>
+  <!-- RC3: chat-bubble with a handset, drawn for this project (outline bubble, filled handset). -->
+  <symbol id="whatsapp" viewBox="0 0 24 24"><path d="M12 3.2a8.8 8.8 0 0 0-7.6 13.3L3.2 20.8l4.4-1.2A8.8 8.8 0 1 0 12 3.2Z"/><path d="M9.1 7.6c.3 0 .5 0 .7.5l.8 1.8c.1.3 0 .6-.1.8l-.6.7c-.2.2-.2.4 0 .7a7.6 7.6 0 0 0 3 2.7c.3.1.5.1.7-.1l.7-.9c.2-.2.4-.3.7-.2l1.8.9c.3.1.4.3.4.5 0 .6-.3 1.5-1 1.9-.7.4-1.6.5-2.6.2a10.8 10.8 0 0 1-5.6-4.9c-.8-1.4-.9-2.8-.3-3.7.4-.6.9-.9 1.4-.9Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="phone-call" viewBox="0 0 24 24"><path d="M5.2 3.5h3l1.6 4-2 1.3a11 11 0 0 0 5.4 5.4l1.3-2 4 1.6v3c0 1-.8 1.8-1.8 1.8A15.6 15.6 0 0 1 3.4 5.3c0-1 .8-1.8 1.8-1.8Z"/></symbol>
   <symbol id="link" viewBox="0 0 24 24"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/></symbol>
 </svg>

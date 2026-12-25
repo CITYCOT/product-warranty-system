@@ -902,3 +902,46 @@ Full E2E suite in headless Edge: 2680 passed, 0 failed, no PHP errors or
 warnings from the API server. Firefox: 2680 passed, 0 failed. Frontend unit
 tests: Edge 313/0, Firefox 313/0. Print check: Edge 51/0, Firefox 37/0.
 Keyboard check: 92/0.
+
+## RC3 visual polish (25 December 2026)
+
+### Logo and footer
+
+- `assets/icons.svg#brand-mark` is the logo (shield, D and check mark). It is used in the shop header, the footer, the sign-in page and the workspace sidebar. `assets/images/brand-mark.svg` (navy tile) and `brand-icon-32.png` / `brand-icon-180.png` are the browser and home-screen icons, and the theme colour is `#02182d`.
+- The footer (`partials/store.php`, `renderFooter` in `assets/js/store.js`) has:
+  - the logo with the device picture: `footer-devices-748.webp` and `-480.webp` via `srcset`, decorative, with an SVG arc for the moving light;
+  - the shop, help and contact columns. Contact details come from *Store settings* and are written as text; empty settings hide their line;
+  - the year, the demonstration note, the pause button and the QR verification link.
+
+### Motion
+
+The RC3 motion section in `assets/css/store.css`, `initializeFooterMotion` in `store.js`:
+- animations use `transform` and `opacity` only, inside `@media (prefers-reduced-motion: no-preference)`;
+- an `IntersectionObserver` reveals the footer once and pauses its animation off screen;
+- the pause button stores `paused` or `running` in `localStorage` (`dammaanad-motion`) and is not offered with reduced motion;
+- print turns all of it off;
+- the reveal is added by the script, so without JavaScript nothing is hidden.
+
+Buttons get a short press effect, toasts fade out and the confirmation dialog fades in (`assets/css/app.css`, `assets/js/ui.js`).
+
+### WhatsApp button
+
+`#storeWhatsAppFab` in `partials/store.php`, `renderWhatsAppFab` in `store.js`, and `whatsappChatUrl` and `whatsappMessage` in `assets/js/store-core.js`:
+- it shows on the home, shop, product, compare and wishlist pages, and only when *Store settings* holds a valid number (8 to 15 digits, no leading 0; separators allowed);
+- it opens `https://wa.me/<digits>?text=…` in a new tab with `noopener noreferrer`;
+- the greeting is the owner's, in the page language; on a product page a second line names the product and its public address, built from its slug;
+- the footer's bottom line keeps clear of the button.
+
+### Labels
+
+The owner's Somali labels: *Hubi dammaanadda*, *Isdiiwaangeli*, *Laabtoobyada*, *Qiimo-dhimis*, *Nala soo xiriir*, *Na soo wac* ([../docs/SOMALI_REVIEW.md](../docs/SOMALI_REVIEW.md)).
+
+### Caching
+
+`web/.htaccess` sends CSS, JS, JSON and SVG with `Cache-Control: no-cache`.
+The modules import each other without version numbers, so a browser must ask
+again after an update.
+
+### Results
+
+Full E2E suite in headless Edge: 2680 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; groups without a result: 0; data audit after the run: 0 findings). Firefox: 2680 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; groups without a result: 0; data audit after the run: 0 findings). Frontend unit tests: Edge 321 passed, 0 failed; Firefox 321 passed, 0 failed. Print check: Edge 51 passed, 0 failed; Firefox 37 passed, 0 failed. Keyboard check: 92 passed, 0 failed. Storefront visual check (new): Edge 94 passed, 0 failed; Firefox 91 passed, 0 failed, 1 skipped (media emulation, Edge only).

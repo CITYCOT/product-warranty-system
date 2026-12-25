@@ -22,7 +22,7 @@ project folder (`cd C:\xampp\htdocs\lab3`). `php` means
 | --- | --- |
 | PHP | 8.2 or newer, with `pdo_mysql`, `json`, sessions and `openssl`; `mbstring` recommended |
 | PHP `gd` | Needed to upload product photos on the Store catalog screen |
-| Database | MariaDB 10.4+ (as in XAMPP) or MySQL 8, utf8mb4 |
+| Database | MariaDB 10.4+ (tested on 10.4.32 as in XAMPP and on 10.11.14) or MySQL 8, utf8mb4 |
 | Web server | Apache 2.4 with `mod_rewrite` and `.htaccess` overrides allowed for the project (`AllowOverride All`) |
 | Composer | Optional for using the site (captured emails need no extra package). Needed for real SMTP email, for building the deployment package and for the automated tests |
 | Browser | A current Microsoft Edge or Mozilla Firefox |
@@ -75,7 +75,7 @@ The rest of this guide uses `dammaanad_review` as the example name.
 > application needs them.
 
 Choose one of the two ways below. Both give the same tables (migrations
-001 to 014) and the four roles.
+001 to 015) and the four roles.
 
 ### Option A: an edited copy of `database.sql`
 

@@ -1,5 +1,8 @@
--- Dammaanad schema for MariaDB / MySQL (XAMPP), including migrations 001-014
+-- Dammaanad schema for MariaDB / MySQL (XAMPP), including migrations 001-015
 -- (the optional IMEI registry of migration 010 included).
+-- MariaDB 10.4 to 10.11: a foreign key whose column is also used by a CHECK
+-- constraint or a generated column uses ON UPDATE RESTRICT (MariaDB 10.11
+-- refuses ON UPDATE CASCADE there, error 1901, MDEV-30606; see migration 015).
 -- Fresh installs only. Existing databases: apply database/migrations/ in order.
 -- Non-destructive: creates the database if absent and never drops objects.
 -- Final policy choices (identifier scope, warranty dates/statuses, role
@@ -131,9 +134,9 @@ CREATE TABLE IF NOT EXISTS products (
   CONSTRAINT chk_products_publishable CHECK (is_published = 0 OR
     (archived_at IS NULL AND slug IS NOT NULL AND name IS NOT NULL AND brand_id IS NOT NULL AND category_id IS NOT NULL)),
   CONSTRAINT fk_products_brand FOREIGN KEY (brand_id) REFERENCES brands (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT,
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   CONSTRAINT fk_products_category FOREIGN KEY (category_id) REFERENCES catalog_categories (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT,
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   INDEX idx_products_brand_model (brand, model),
   INDEX idx_products_category (category),
   INDEX idx_products_catalog (is_published, archived_at, category_id),
@@ -202,7 +205,7 @@ CREATE TABLE IF NOT EXISTS product_images (
   CONSTRAINT chk_product_images_mime CHECK (mime_type IN ('image/webp', 'image/jpeg')),
   CONSTRAINT chk_product_images_primary CHECK (is_primary IN (0, 1)),
   CONSTRAINT fk_product_images_product FOREIGN KEY (product_id) REFERENCES products (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT,
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   CONSTRAINT fk_product_images_uploader FOREIGN KEY (uploaded_by) REFERENCES users (id)
     ON UPDATE CASCADE ON DELETE SET NULL,
   INDEX idx_product_images_order (product_id, sort_order)
@@ -418,9 +421,9 @@ CREATE TABLE IF NOT EXISTS replacements (
   CONSTRAINT fk_replacements_requester FOREIGN KEY (requested_by) REFERENCES users (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_replacements_decider FOREIGN KEY (decision_by) REFERENCES users (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT,
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   CONSTRAINT fk_replacements_item FOREIGN KEY (replacement_product_item_id) REFERENCES product_items (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT,
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   CONSTRAINT fk_replacements_warranty FOREIGN KEY (replacement_warranty_id) REFERENCES warranties (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT uq_replacements_item UNIQUE (replacement_product_item_id),
@@ -763,7 +766,7 @@ CREATE TABLE IF NOT EXISTS order_item_units (
   CONSTRAINT fk_order_item_units_item FOREIGN KEY (order_item_id) REFERENCES order_items (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_order_item_units_unit FOREIGN KEY (product_item_id) REFERENCES product_items (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT,
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   CONSTRAINT fk_order_item_units_handover FOREIGN KEY (handed_over_by) REFERENCES users (id)
     ON UPDATE CASCADE ON DELETE SET NULL,
   INDEX idx_order_item_units_item (order_item_id),
@@ -808,7 +811,7 @@ CREATE TABLE IF NOT EXISTS demo_payments (
   CONSTRAINT chk_demo_payments_simulated CHECK (is_simulated = 1),
   CONSTRAINT chk_demo_payments_amount CHECK (amount > 0),
   CONSTRAINT fk_demo_payments_order FOREIGN KEY (order_id) REFERENCES orders (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT,
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   CONSTRAINT fk_demo_payments_creator FOREIGN KEY (created_by) REFERENCES users (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_demo_payments_resolver FOREIGN KEY (resolved_by) REFERENCES users (id)
@@ -916,7 +919,7 @@ CREATE TABLE IF NOT EXISTS account_link_reviews (
   CONSTRAINT fk_link_review_user FOREIGN KEY (user_id) REFERENCES users (id)
     ON UPDATE CASCADE ON DELETE CASCADE,
   CONSTRAINT fk_link_review_customer FOREIGN KEY (customer_id) REFERENCES customers (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT,
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   CONSTRAINT fk_link_review_order FOREIGN KEY (order_id) REFERENCES orders (id)
     ON UPDATE CASCADE ON DELETE SET NULL,
   CONSTRAINT fk_link_review_code FOREIGN KEY (link_code_id) REFERENCES purchase_link_codes (id)
@@ -956,7 +959,7 @@ CREATE TABLE IF NOT EXISTS return_requests (
   CONSTRAINT fk_returns_order FOREIGN KEY (order_id) REFERENCES orders (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_returns_unit FOREIGN KEY (order_item_unit_id) REFERENCES order_item_units (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT,
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   CONSTRAINT fk_returns_customer FOREIGN KEY (customer_id) REFERENCES customers (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_returns_requested_by FOREIGN KEY (requested_by) REFERENCES users (id)

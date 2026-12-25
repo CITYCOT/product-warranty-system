@@ -454,7 +454,7 @@ const dictionaries = {
         "login.trustedDescription": "Diiwaanno dijitaal ah. Daboolis cad.",
         "login.footer": "Kalsooni loo dhisay, daryeelna loogu talagalay.",
         "login.newCustomer": "Macmiil cusub?",
-        "login.createAccount": "Samee akoon",
+        "login.createAccount": "Isdiiwaangeli",
         "login.backToShop": "Ku noqo dukaanka",
         "nav.shop": "Dukaanka",
         "nav.orders": "Dalabyada",

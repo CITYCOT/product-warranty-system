@@ -85,14 +85,30 @@ These depend on the live hosting and were **not** performed. The provider
 confirmed the SMTP settings (ticket #640) and scheduled tasks (ticket #639);
 these checks confirm that this application works with them.
 
-- [ ] `/usr/bin/php /workspace/dammaanad/cli/check_config.php --db` shows no errors, and no `Email:` errors.
+- [ ] `check_config.php --db`, run as a one-off scheduled task (an SSH session cannot reach the database; see [deploy/DEPLOY-LXI.md](../deploy/DEPLOY-LXI.md), "Commands that need the database"), shows no errors, and no `Email:` errors.
 - [ ] Register a customer with a real address. The Somali confirmation email arrives within a few minutes, from `noreply@dammaanad.lxi.be`, and its link opens the https site.
 - [ ] Request a password reset. The email arrives, the link works once, and a second use is refused.
-- [ ] `/usr/bin/php /workspace/dammaanad/cli/cron.php --dry-run` lists the steps and changes nothing.
+- [ ] `cron.php --dry-run`, run as a one-off scheduled task, lists the steps and changes nothing.
 - [ ] The scheduled task "Dammaanad dispatcher" (`*/5 * * * *`, UTC, `php /workspace/dammaanad/cli/cron.php`) runs. `/workspace/dammaanad/var/dammaanad-cron-state.json` shows today's business date after 07:00 Somalia time.
 - [ ] An order email (for example "ready for pickup") arrives within one dispatcher interval.
 - [ ] *Audit log*: the address recorded for your own sign-in is your public address, not one of the hosting (otherwise set `TRUSTED_PROXIES`).
 - [ ] The database user's `TRIGGER` privilege: `install-triggers.sql` runs, or its absence is recorded.
+
+## RC3 update and design (on the live site and real devices)
+
+Not performed by the developers (no access to the hosting). The automated
+checks ran in headless Edge and Firefox on the development computer.
+
+- [ ] Before the update: the read-only query in [deploy/UPDATE-RC2-TO-RC3.md](../deploy/UPDATE-RC2-TO-RC3.md) (step 2) shows `RESTRICT` / `RESTRICT` for all nine keys.
+- [ ] The update follows that guide: checksums, backup count equal to `backup-list.txt`, private files first, then public files.
+- [ ] `sh set-permissions.sh` lists the changes; after `--apply`, `ls -l /workspace/dammaanad/config/settings.php` shows `-rw-------`, and the shop and photo uploads still work.
+- [ ] After Ctrl+F5 (and purging the hosting cache, if any): the new logo in the shop header, footer, sign-in page, staff workspace and browser tab; the footer shows the saved contact details and the current year; *Hubi dammaanadda* opens warranty verification.
+- [ ] Somali (default) and English, light and dark mode, on a real Android phone and an iPhone (Safari), and on a desktop browser: nothing overlaps, the menu opens and closes, the WhatsApp button does not cover the footer links.
+- [ ] With a WhatsApp number saved in *Store settings*: the button opens the WhatsApp app with the greeting ready to edit, and nothing is sent until you press send. On a product page the message names the product and its link. With the number removed, the button disappears.
+- [ ] With "Reduce motion" switched on (Android: *Remove animations*; iPhone: *Reduce Motion*), the footer glow and the floating artwork stand still; the pause button in the footer stops them too, and the choice is kept on the next visit.
+- [ ] A confirmation or password reset email shows the new navy header with the mint line in Gmail, Outlook and a phone mail app, and the text-only version starts with "DAMMAANAD ELECTRONICS".
+- [ ] The administrator dashboard lists all fifteen database updates as installed, *Database compatibility (MariaDB 10.11)* included.
+- [ ] The scheduled task still runs: `ls -l /workspace/dammaanad/var/dammaanad-cron-state.json` shows a time within the last five minutes.
 
 ## Printing (RC2)
 

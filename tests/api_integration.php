@@ -259,7 +259,7 @@ try {
         runSqlScript((string) file_get_contents($root . '/database/database.sql'), $db, $mysqlCli);
         $accounts = seedAccounts($pdo, true);
     } else {
-        runSqlScript($legacy, $db, $mysqlCli);
+        runSqlScript(historicalSchemaForServer($legacy, $pdo), $db, $mysqlCli);
         $accounts = seedAccounts($pdo, false);
         $admin = new Client($base);
         [$s, $b] = $admin->login($accounts['admin']['email'], $accounts['admin']['password']);
@@ -267,6 +267,9 @@ try {
         [$s, $b] = $admin->request('GET', '/dashboard');
         $migrations = d($b)['system']['migrations'] ?? [];
         check('A: dashboard reports migrations as not applied', $s === 200 && ($migrations['001_warranty_transfer_links'] ?? null) === false && ($migrations['002_user_password_change_flag'] ?? null) === false, json_encode($migrations));
+        // RC3: 015 is not reported as installed on a schema without migrations 007-014 (seven of its
+        // nine keys are missing; the two of replacements still cascade).
+        check('A: dashboard reports migration 015 as not applied on the unmigrated schema', ($migrations['015_foreign_key_update_restrict'] ?? null) === false, json_encode($migrations));
         [$s, $b] = $admin->request('GET', '/users');
         check('A: user directory works without password flag column', $s === 200 && (d($b)[0]['passwordChangeRequired'] ?? null) === false, (string) $s);
         [$s, $b] = $admin->request('GET', '/warranties?status=transferred');
@@ -289,7 +292,7 @@ try {
         [$s, $b] = $admin->request('GET', '/reports/sales');
         check('A: sales reports refuse with 503 MIGRATION_REQUIRED', $s === 503 && code($b) === 'MIGRATION_REQUIRED', (string) $s);
 
-        section('Migrations 001-014 on the Lab 05 schema (with data), applied twice');
+        section('Migrations 001-015 on the Lab 05 schema (with data), applied twice');
         foreach ([1, 2] as $run) {
             foreach (glob($root . '/database/migrations/0*.sql') as $file) {
                 runSqlScript((string) file_get_contents($file), $db, $mysqlCli);
@@ -299,7 +302,7 @@ try {
         [$s, $b] = $admin->request('GET', '/dashboard');
         $migrations = d($b)['system']['migrations'] ?? [];
         $migrationFiles = count(glob($root . '/database/migrations/0*.sql'));
-        check('Dashboard reports all migrations applied', $s === 200 && !in_array(false, $migrations, true) && count($migrations) === $migrationFiles && $migrationFiles === 14, json_encode($migrations));
+        check('Dashboard reports all migrations applied', $s === 200 && !in_array(false, $migrations, true) && count($migrations) === $migrationFiles && $migrationFiles === 15, json_encode($migrations));
         $migratedFingerprint = schemaFingerprint($pdo);
     }
 
@@ -1068,6 +1071,8 @@ try {
         $installPhotos = (int) $pdo->query('SELECT COUNT(*) FROM product_images')->fetchColumn();
         check('The store catalog loads into the new installation (47 models, 32 photos, labelled demo zones)', $code === 0 && $installProducts === 47 && $installPhotos === 32
             && (int) $pdo->query('SELECT COUNT(*) FROM delivery_zones WHERE is_demo = 1')->fetchColumn() > 0, $code . ' ' . $installProducts . '/' . $installPhotos . ' ' . trim($err));
+        $installConflicts = foreignKeyActionConflicts($pdo);
+        check('The package install.sql has no foreign key that MariaDB 10.11 refuses (error 1901: ON UPDATE CASCADE on a column used by a CHECK constraint or a generated column)', $installConflicts === [], json_encode($installConflicts));
         runSqlScript((string) file_get_contents($packageSql . 'install-triggers.sql'), $db, $mysqlCli);
         check('With the optional trigger script the schema equals the migrated one', schemaFingerprint($pdo) === $migratedFingerprint
             && (int) $pdo->query('SELECT COUNT(*) FROM product_item_imeis')->fetchColumn() === (int) $pdo->query('SELECT COUNT(imei) + COUNT(secondary_imei) FROM product_items')->fetchColumn());
@@ -1075,7 +1080,7 @@ try {
     if (isset($migratedFingerprint)) {
         dropSchemaTables($pdo);
         runSqlScript((string) file_get_contents($root . '/database/database.sql'), $db, $mysqlCli);
-        check('database/database.sql matches Lab 05 schema + migrations 001-014', schemaFingerprint($pdo) === $migratedFingerprint);
+        check('database/database.sql matches Lab 05 schema + migrations 001-015', schemaFingerprint($pdo) === $migratedFingerprint);
     }
     runSqlScript((string) file_get_contents($root . '/database/seed.sql'), $db, $mysqlCli);
     $seeded = (int) $pdo->query('SELECT COUNT(*) FROM warranties')->fetchColumn();

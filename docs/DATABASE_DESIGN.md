@@ -4,13 +4,15 @@
 
 The script [`../database/database.sql`](../database/database.sql) creates
 `dammaanad_db` for a fresh install without dropping existing databases or
-tables; it includes migrations 001–014 (with the optional IMEI registry of
+tables; it includes migrations 001–015 (with the optional IMEI registry of
 migration 010). Existing databases are upgraded with
 the additive scripts in [`../database/migrations/`](../database/migrations/)
 (see [Migrations](#migrations)). Lab 06 Phase 2 tests run against a
 disposable `test` database only. It targets
-MariaDB/MySQL using InnoDB and utf8mb4; verify the exact XAMPP engine version
-and check-constraint support before use. `BIGINT UNSIGNED` identifiers are
+MariaDB/MySQL using InnoDB and utf8mb4. It was tested on MariaDB 10.4.32
+(XAMPP) and, separately, on MariaDB 10.11.14 (see
+[MariaDB 10.11 compatibility](#mariadb-1011-compatibility-rc3-migration-015));
+other engine versions remain to be verified. `BIGINT UNSIGNED` identifiers are
 auto-incrementing unless noted. Timestamps use server-local `DATETIME`;
 production timezone policy remains to be agreed.
 
@@ -395,6 +397,7 @@ statement):
 | 12 | `012_orders_demo_payments.sql` | `carts`, `cart_items`, `orders`, `order_items`, `order_item_units`, `order_status_history`, `demo_payments`, `demo_refunds`; new values in `inventory_events.event_type` and the notification categories | The customer's cart, wishlist, addresses and devices return 503 `MIGRATION_REQUIRED` (they need 011 and 012), and so does everything listed for 13 |
 | 13 | `013_sales_warranty_links.sql` | Sale columns on `warranties`, `customers.merged_into_customer_id`, `purchase_link_codes`, `account_link_reviews` | Checkout, orders, simulated payments, the point of sale, purchase linking and sales reports return 503 `MIGRATION_REQUIRED` (they need 011, 012 and 013) |
 | 14 | `014_returns.sql` | `return_requests`, `demo_refunds.return_request_id` | The returns endpoints answer 503 `MIGRATION_REQUIRED`; orders and sales work |
+| 15 | `015_foreign_key_update_restrict.sql` | Nine foreign keys from `ON UPDATE CASCADE` to `ON UPDATE RESTRICT` (no column, index, constraint or row changes) | Everything works the same; only the dashboard lists it as not installed. Needed so the schema can be re-created on MariaDB 10.11 |
 
 Each file starts with read-only preflight queries (selected database, current
 columns, duplicate checks) and ends with commented rollback statements.
@@ -416,6 +419,64 @@ read-only query that confirms a required earlier migration is present (for
 order (014, 013, 012, 011) and delete the store data. Before the 012 rollback
 narrows the `inventory_events` and notification ENUMs again, it deletes the
 rows that use the new values. See "Phase 6C–6H store tables" below.
+
+Migration 015 needs 014. It changes only the update rule of nine foreign
+keys; see the next section.
+
+## MariaDB 10.11 compatibility (RC3, migration 015)
+
+MariaDB 10.11 refuses a foreign key with `ON UPDATE CASCADE` on a column that
+a CHECK constraint or a generated column also uses (MDEV-30606), with
+ERROR 1901, for example: *Function or expression 'brand_id' cannot be used in
+the CHECK clause of `chk_products_publishable`*. MariaDB 10.4.32 (XAMPP)
+accepts the same definition, so the RC2 `install.sql` worked locally but
+stopped at the hosting's MariaDB 10.11.14. Nine keys were affected:
+
+| Table | Foreign key | Column | Also used by |
+|---|---|---|---|
+| `products` | `fk_products_brand` | `brand_id` | CHECK `chk_products_publishable` |
+| `products` | `fk_products_category` | `category_id` | CHECK `chk_products_publishable` |
+| `product_images` | `fk_product_images_product` | `product_id` | generated `primary_product_id` |
+| `replacements` | `fk_replacements_decider` | `decision_by` | CHECK `chk_replacements_decision` |
+| `replacements` | `fk_replacements_item` | `replacement_product_item_id` | CHECK `chk_replacements_finalize` |
+| `order_item_units` | `fk_order_item_units_unit` | `product_item_id` | generated `active_item_id` |
+| `demo_payments` | `fk_demo_payments_order` | `order_id` | generated `succeeded_order_id` |
+| `account_link_reviews` | `fk_link_review_customer` | `customer_id` | generated `pending_key` |
+| `return_requests` | `fk_returns_unit` | `order_item_unit_id` | generated `open_unit_id` |
+
+All nine now use `ON UPDATE RESTRICT ON DELETE RESTRICT` in `database.sql`,
+in migrations 007, 008, 012, 013 and 014, and in the package's `install.sql`.
+`ON DELETE`, unique keys, CHECK constraints, generated columns and the IMEI
+registry are unchanged. Identifiers are `AUTO_INCREMENT` keys that the
+application never changes, so no behaviour changes: changing a referenced
+identifier by hand is now refused (error 1451) instead of copied to the rows
+that use it. Migration 015 converts a database created before RC3 on
+MariaDB 10.4; on a database that already has `RESTRICT` (such as one created
+from the corrected script on MariaDB 10.11) each of its statements changes
+nothing. Its rollback (section C) restores `CASCADE` and therefore works only
+on a server that accepts it, such as 10.4.32.
+
+Evidence (disposable databases only, never the live database,
+`dammaanad_db` or `dammaanad_test`):
+
+- On MariaDB 10.4.32: `tests/phase6b_migrations.php` loads the RC2 schema
+  (commit `03036c0`) with data, finds exactly these nine conflicts, applies
+  015 twice, proves no row changed and that the result equals a fresh
+  `database.sql`, proves the rollback restores the RC2 rules, and applies 015
+  again. `tests/api_integration.php` applies 001–015 twice to the Lab 05 schema
+  with data and checks that neither `database.sql` nor `install.sql` holds a
+  key MariaDB 10.11 refuses.
+- On a separate, portable MariaDB 10.11.14 server (official Windows build,
+  started only for this test, on its own port and data folder): the RC2
+  `install.sql` fails with ERROR 1901; the RC3 `install.sql` imports twice and
+  gives the same schema (38 tables, 80 foreign keys, 58 CHECK constraints,
+  6 generated columns) as the site owner's corrected script
+  `install-RC2-MariaDB-10.11-v2.sql`; migrations 001–015 apply twice and equal
+  a fresh install; 015's rollback is refused as expected; and the whole
+  `tests/api_integration.php` suite passes on it.
+- The live database was not inspected. The site owner reports that it was
+  created with the corrected script, so it already has `RESTRICT`; the
+  read-only query in `deploy/UPDATE-RC2-TO-RC3.md` confirms it.
 
 ## Database verification scenarios
 

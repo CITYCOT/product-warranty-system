@@ -283,7 +283,16 @@ export function showToast(message, type = "success", timeout = 4800) {
     closeIcon.append(closeUse);
     dismiss.append(closeIcon);
 
-    const removeToast = () => toast.remove();
+    // RC3: a short fade-out first (none with reduced motion); the message stays readable until then.
+    const removeToast = () => {
+        if (toast.classList.contains("is-leaving")) return;
+        if (!toast.isConnected || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+            toast.remove();
+            return;
+        }
+        toast.classList.add("is-leaving");
+        window.setTimeout(() => toast.remove(), 170);
+    };
     dismiss.addEventListener("click", removeToast);
     toast.append(icon, text, dismiss);
     region.append(toast);

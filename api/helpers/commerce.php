@@ -172,11 +172,16 @@ function storeSettings(PDO $pdo): array
     return $settings;
 }
 
-/** WhatsApp link for an enquiry, only when a number is configured. */
+/**
+ * WhatsApp link for an enquiry, only when a number is configured that can work on wa.me:
+ * the international form, 8-15 digits without a leading 0 (RC3: the same rule as the shop's
+ * floating WhatsApp button, store-core.js whatsappChatUrl). A local number such as
+ * "061 234 5678" is still shown in the footer as text, but gets no WhatsApp link.
+ */
 function whatsappLink(?string $number, string $text): ?string
 {
     $digits = preg_replace('/\D/', '', (string) $number) ?? '';
-    if (strlen($digits) < 7) {
+    if (preg_match('/^[1-9]\d{7,14}$/D', $digits) !== 1) {
         return null;
     }
     return 'https://wa.me/' . $digits . '?text=' . rawurlencode($text);

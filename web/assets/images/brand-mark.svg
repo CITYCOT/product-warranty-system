@@ -1,6 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
-  <rect width="48" height="48" rx="14" fill="#0B1F3A"/>
-  <path d="M24 7.5 38 13v10.5c0 8.3-5.8 14.8-14 17-8.2-2.2-14-8.7-14-17V13L24 7.5Z" stroke="#10B981" stroke-width="2.4" stroke-linejoin="round"/>
-  <path d="M19.2 23.8h5.2c3.1 0 5-1.6 5-4s-1.9-4-5-4h-5.2v16.4" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="m20.6 25.8 3.2 3.2 6.4-7" stroke="#6EE7B7" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Dammaanad Electronics mark (RC3): mint shield with a D and a verification check on a navy tile.
+       Used as the favicon and wherever a fixed-colour mark is needed; theme-aware pages use
+       the "brand-mark" symbol in icons.svg (currentColor). -->
+  <rect width="48" height="48" rx="12" fill="#03192E"/>
+  <g transform="translate(7.36 5.28) scale(0.52)">
+    <path d="M32 5 56 13v20.5C56 50 46 61 32 66.5 18 61 8 50 8 33.5V13Z" stroke="#2FF3C6" stroke-width="5.6" stroke-linejoin="round"/>
+    <path d="M18.5 20H30c11 0 17 6.5 17 15.75S41 51.5 30 51.5H18.5ZM27 38.5l3-3 3.5 3.5L46 26.5l3 3L33.5 45Z" fill="#2FF3C6" fill-rule="evenodd"/>
+  </g>
 </svg>
