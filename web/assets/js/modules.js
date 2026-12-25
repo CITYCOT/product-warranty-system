@@ -5,6 +5,7 @@ import { renderAdminModule } from "./admin.js";
 import { renderNotificationCentre } from "./notifications.js";
 import { renderCatalogModule } from "./catalog.js";
 import { renderInventoryModule } from "./inventory.js";
+import { renderCommerceModule } from "./commerce.js";
 import { errorMessage } from "./api.js";
 import { t } from "./i18n.js";
 import { localText, node } from "./module-ui.js";
@@ -32,8 +33,19 @@ const moduleTitles = {
     profile: ["My profile", "Xogtayda"],
     notifications: ["Notifications", "Ogeysiisyada"],
     catalog: ["Store catalog", "Kaydka dukaanka"],
-    inventory: ["Inventory", "Kaydka bakhaarka"]
+    inventory: ["Inventory", "Kaydka bakhaarka"],
+    orders: ["Orders", "Dalabyada"],
+    pos: ["Point of sale", "Goobta iibka"],
+    returns: ["Returns", "Celinta"],
+    "sales-reports": ["Sales reports", "Warbixinnada iibka"],
+    "store-settings": ["Shop settings", "Dejinta dukaanka"],
+    "link-reviews": ["Purchase links", "Isku-xidhka iibka"],
+    "my-orders": ["My orders", "Dalabyadayda"],
+    "my-devices": ["My devices", "Qalabkayga"],
+    "my-addresses": ["My addresses", "Cinwaannadayda"],
+    "link-purchase": ["Link a store purchase", "Isku xidh iib dukaan"]
 };
+const commerceModules = ["orders", "pos", "returns", "sales-reports", "store-settings", "link-reviews", "my-orders", "my-devices", "my-addresses", "link-purchase"];
 
 function captureFormState(root) {
     return Array.from(root.querySelectorAll("input[name], select[name], textarea[name]"))
@@ -80,6 +92,7 @@ export async function renderModule(module, user, options = {}) {
         else if (module === "notifications") cleanup = await renderNotificationCentre(root, user);
         else if (module === "catalog") cleanup = await renderCatalogModule(root, id, user);
         else if (module === "inventory") cleanup = await renderInventoryModule(root, id, user);
+        else if (commerceModules.includes(module)) cleanup = await renderCommerceModule(root, module, id, user);
         else if (["reports", "users-and-roles", "settings", "profile"].includes(module)) {
             cleanup = await renderAdminModule(root, module, user, id);
         } else {

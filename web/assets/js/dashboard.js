@@ -290,7 +290,11 @@ function migrationLabel(key) {
         "007_catalog_foundation": localText("Store catalog, brands and categories", "Liiska dukaanka, summadaha iyo qaybaha"),
         "008_product_variants_images": localText("Product variants, prices and images", "Noocyada alaabta, qiimayaasha iyo sawirrada"),
         "009_inventory_units": localText("Inventory units and stock history", "Qalabka kaydka iyo taariikhdiisa"),
-        "010_imei_registry": localText("IMEI uniqueness in both SIM slots (database)", "IMEI aan soo noqnoqon labada SIM (kaydka xogta)")
+        "010_imei_registry": localText("IMEI uniqueness in both SIM slots (database)", "IMEI aan soo noqnoqon labada SIM (kaydka xogta)"),
+        "011_storefront_customers": localText("Online store, delivery zones and customer accounts", "Dukaanka onlaynka, aagagga gaarsiinta iyo akoonnada macaamiisha"),
+        "012_orders_demo_payments": localText("Carts, orders and demo payments", "Dambiisha, dalabyada iyo lacag-bixinta tijaabada"),
+        "013_sales_warranty_links": localText("Store sales on warranties and purchase linking", "Iibka dukaanka ee dammaanadda iyo isku xidhka iibka"),
+        "014_returns": localText("Returns and demo refunds", "Soo celinta iyo lacag-celinta tijaabada")
     };
     return labels[key] ?? key;
 }
@@ -358,7 +362,7 @@ function renderAdministrator(data, content) {
         ),
         monthlyPanel(data.charts, [
             { key: "customers", label: localText("Customers", "Macaamiil"), tone: "tone-violet" },
-            { key: "productItems", label: localText("Product units", "Unugyada alaabta"), tone: "tone-blue" },
+            { key: "productItems", label: localText("Product units", "Qalabka alaabta"), tone: "tone-blue" },
             { key: "warranties", label: localText("Warranties", "Dammaanado"), tone: "tone-emerald" },
             { key: "claims", label: localText("Claims", "Codsiyo"), tone: "tone-amber" }
         ], localText("System activity", "Hawlaha nidaamka")),
@@ -440,7 +444,7 @@ function renderStaff(data, content) {
                 shortcut(route("warranty-registration"), "shield", t("dashboard.registerWarranty"), t("dashboard.registerWarrantyHint")),
                 shortcut(route("qr-verification"), "qr", t("dashboard.verifyQr"), t("dashboard.verifyQrHint"), "shortcut-blue"),
                 shortcut(route("customers"), "search", localText("Find a customer", "Raadi macmiil"), localText("Search by name, phone or email", "Ku raadi magac, telefoon ama iimayl")),
-                shortcut(`${route("products")}#unitLookupForm`, "box", localText("Find a unit by serial or IMEI", "Ku raadi unug lambarka taxanaha ama IMEI"), localText("See availability and warranty history", "Arag helitaanka iyo taariikhda dammaanadda"), "shortcut-blue")
+                shortcut(`${route("products")}#unitLookupForm`, "box", localText("Find a unit by serial or IMEI", "Ku raadi qalab lambarka taxanaha ama IMEI"), localText("See availability and warranty history", "Arag helitaanka iyo taariikhda dammaanadda"), "shortcut-blue")
             ]),
             claims.card
         ),
@@ -540,7 +544,7 @@ function warrantyCardTile(warranty) {
     const remaining = warranty.status === "active" && days !== null
         ? localText(days > 0 ? `${countText(days, "day", "days")} of coverage left` : "Coverage ends today", days > 0 ? `${countText(days, "maalin", "maalmood")} oo daboolis ah ayaa haray` : "Dammaanaddu maanta ayay dhammaanaysaa")
         : warranty.status === "transferred"
-            ? localText("Moved to a replacement unit", "Loo wareejiyey unug beddel ah")
+            ? localText("Moved to a replacement unit", "Loo wareejiyey qalab beddel ah")
             : localText(`Ended ${formatDate(warranty.expiresOn)}`, `Dhammaaday ${formatDate(warranty.expiresOn)}`);
     tile.append(
         top,
@@ -586,7 +590,11 @@ function renderCustomer(data, content, user) {
             expiringPanel(data.expiringSoon, true),
             shortcutPanel(localText("Quick actions", "Ficillo degdeg ah"), [
                 shortcut(route("submit-claim"), "clipboard", localText("Submit a claim", "Gudbi codsi"), localText("Report a problem with a covered product", "Soo sheeg dhibaato alaab daboolan")),
-                shortcut(route("qr-verification"), "qr", t("dashboard.verifyQr"), localText("Check a warranty code", "Hubi koodhka dammaanadda"), "shortcut-blue"),
+                // Phase 6I: orders, devices with days left, and the shop.
+                shortcut(route("my-orders"), "receipt", localText("My orders", "Dalabyadayda"), localText("Track online orders and store purchases", "La soco dalabyada online iyo iibka dukaanka"), "shortcut-blue"),
+                shortcut(route("my-devices"), "phone", localText("My devices", "Qalabkayga"), localText("Warranty days left for each device", "Maalmaha dammaanadda ee haray qalab kasta")),
+                shortcut("?page=shop", "bag", localText("Shop", "Dukaanka"), localText("Phones and laptops with a warranty", "Taleefanno iyo laabtoobyo dammaanad leh"), "shortcut-blue"),
+                shortcut(route("qr-verification"), "qr", t("dashboard.verifyQr"), localText("Check a warranty code", "Hubi koodhka dammaanadda")),
                 shortcut(route("profile"), "id-card", localText("Profile and security", "Xogta iyo ammaanka"), localText("Update your details and password", "Cusboonaysii xogtaada iyo furaha sirta")),
                 shortcut(route("settings"), "settings", localText("Language and appearance", "Luqadda iyo muuqaalka"), localText("English or Somali, light or dark", "Ingiriis ama Soomaali, iftiin ama madow"), "shortcut-blue")
             ])

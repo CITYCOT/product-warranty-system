@@ -166,7 +166,8 @@ final class InventoryController
         $current->execute(['id' => $itemId]);
         $warrantyId = $current->fetchColumn();
         $unit['currentWarrantyId'] = $warrantyId === false ? null : (int) $warrantyId;
-        $unit['allowedTransitions'] = $this->allowedTransitions((string) $unit['stockStatus'], $user, $unit['currentWarrantyId'] !== null);
+        $unit['returnedFaulty'] = $this->returnedFaulty($itemId);
+        $unit['allowedTransitions'] = $this->allowedTransitions((string) $unit['stockStatus'], $user, $unit['currentWarrantyId'] !== null, $unit['returnedFaulty']);
         sendSuccess($status, $unit);
     }
 
@@ -313,6 +314,9 @@ final class InventoryController
             }
             if (inventoryTransitionRequiresManager($from, $to) && $actor['role'] !== 'manager') {
                 apiError(403, 'MANAGER_REQUIRED', 'Only a manager decides what happens to a returned unit.');
+            }
+            if ($to === 'in_stock' && $actor['role'] !== 'manager' && $this->returnedFaulty($itemId)) {
+                apiError(403, 'MANAGER_REQUIRED', 'This unit came back from a customer as damaged or faulty. Only a manager can put it back on sale.');
             }
             if ($to === 'in_stock') {
                 $active = $this->pdo->prepare('SELECT id FROM warranties cw WHERE cw.product_item_id = :id AND ' . warrantyActiveSql('cw') . ' LIMIT 1 FOR UPDATE');
@@ -581,7 +585,7 @@ final class InventoryController
     }
 
     /** Statuses this user may choose next for a unit (for the status menu). */
-    private function allowedTransitions(string $from, array $user, bool $underWarranty): array
+    private function allowedTransitions(string $from, array $user, bool $underWarranty, bool $returnedFaulty = false): array
     {
         if (!in_array($user['role'], self::WRITE_ROLES, true)) {
             return [];
@@ -591,8 +595,28 @@ final class InventoryController
         }
         return array_values(array_filter(
             INVENTORY_MANUAL_TRANSITIONS[$from] ?? [],
-            static fn (string $to): bool => !($to === 'in_stock' && $underWarranty)
+            static fn (string $to): bool => !($to === 'in_stock' && ($underWarranty || ($returnedFaulty && $user['role'] !== 'manager')))
         ));
+    }
+
+    /**
+     * True when the unit's last customer return was inspected as damaged or
+     * faulty and it has not been sold since: putting it back on sale (by any
+     * route, such as damaged -> unavailable -> in stock) is a manager decision.
+     */
+    private function returnedFaulty(int $itemId): bool
+    {
+        if (!returnsEnabled($this->pdo)) {
+            return false;
+        }
+        $last = $this->pdo->prepare(
+            "SELECT r.inspection_result FROM return_requests r JOIN order_item_units u ON u.id = r.order_item_unit_id
+             WHERE u.product_item_id = :id AND r.inspection_result IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM order_item_units later WHERE later.product_item_id = u.product_item_id AND later.id > u.id)
+             ORDER BY r.id DESC LIMIT 1"
+        );
+        $last->execute(['id' => $itemId]);
+        return in_array($last->fetchColumn(), ['damaged', 'faulty'], true);
     }
 
     private function unitColumns(): string

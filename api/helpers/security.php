@@ -111,10 +111,25 @@ function throttleError(string $code, string $message, int $minutes): never
 /**
  * Refuses a sign-in attempt after repeated failures for the same account (since
  * its last successful sign-in) or from the same network address.
+ * RC2: failures for an email address without an account are counted the same
+ * way (by a hash of the address), so the answer after five failures is the
+ * same whether or not the account exists: sign-in cannot reveal which
+ * addresses have accounts.
  */
-function assertLoginAllowed(PDO $pdo, ?int $userId, ?string $ip): void
+function assertLoginAllowed(PDO $pdo, ?int $userId, ?string $ip, string $email = ''): void
 {
     $window = LOGIN_THROTTLE_WINDOW_MINUTES;
+    if ($userId === null && $email !== '' && auditDetailsEnabled($pdo)) {
+        $statement = $pdo->prepare(
+            "SELECT COUNT(*) FROM audit_logs
+             WHERE action = 'auth.login_failed' AND entity_type = 'login_email' AND entity_id IS NULL
+               AND details = :details AND occurred_at > (NOW() - INTERVAL {$window} MINUTE)"
+        );
+        $statement->execute(['details' => loginFailureDetails($email)]);
+        if ((int) $statement->fetchColumn() >= LOGIN_MAX_ACCOUNT_FAILURES) {
+            throttleError('LOGIN_THROTTLED', 'Too many failed sign-in attempts. Try again later.', $window);
+        }
+    }
     if ($userId !== null) {
         $statement = $pdo->prepare(
             "SELECT COUNT(*) FROM audit_logs
@@ -135,9 +150,20 @@ function assertLoginAllowed(PDO $pdo, ?int $userId, ?string $ip): void
     }
 }
 
-function recordLoginFailure(PDO $pdo, ?int $userId): void
+function recordLoginFailure(PDO $pdo, ?int $userId, string $email = ''): void
 {
+    if ($userId === null && $email !== '') {
+        // No account: keyed by a hash of the address (the address itself is not stored).
+        writeAudit($pdo, null, 'auth.login_failed', 'login_email', null, json_decode(loginFailureDetails($email), true));
+        return;
+    }
     writeAudit($pdo, null, 'auth.login_failed', 'user', $userId);
+}
+
+/** The audit details that identify failures for one email address without an account. */
+function loginFailureDetails(string $email): string
+{
+    return json_encode(['emailHash' => hash('sha256', 'login:' . strtolower(trim($email)))], JSON_UNESCAPED_SLASHES);
 }
 
 /** Limits wrong current-password attempts on profile and password changes. */

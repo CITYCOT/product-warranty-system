@@ -277,8 +277,19 @@ try {
         check('A: finalization refuses with 503 MIGRATION_REQUIRED', $s === 503 && code($b) === 'MIGRATION_REQUIRED', $s . ' ' . code($b));
         [$s, $b] = $admin->request('POST', '/users', ['fullName' => 'Legacy Staff', 'email' => 'legacy.staff@integration.example.test', 'roleId' => 3]);
         check('A: account creation works without password flag column', $s === 201 && isset(d($b)['temporaryPassword']), (string) $s);
+        $publicA = new Client($base);
+        [$s, $b] = $publicA->request('GET', '/store/settings');
+        check('A: store settings answer before migrations, reporting the shop and orders as not ready', $s === 200 && d($b)['storeReady'] === false && d($b)['ordersReady'] === false && d($b)['deliveryZones'] === [], (string) $s);
+        [$s, $b] = $publicA->request('GET', '/catalog/products');
+        check('A: the public catalog refuses with 503 MIGRATION_REQUIRED', $s === 503 && code($b) === 'MIGRATION_REQUIRED', (string) $s);
+        [$s, $b] = $publicA->request('POST', '/auth/register', ['fullName' => 'Too Early', 'email' => 'early@integration.example.test', 'phone' => '0610000000', 'password' => 'Early-Password-1!', 'passwordConfirm' => 'Early-Password-1!']);
+        check('A: registration refuses with 503 MIGRATION_REQUIRED (no half-created account)', $s === 503 && code($b) === 'MIGRATION_REQUIRED', (string) $s);
+        [$s, $b] = $staff->request('GET', '/orders');
+        check('A: orders refuse with 503 MIGRATION_REQUIRED', $s === 503 && code($b) === 'MIGRATION_REQUIRED', (string) $s);
+        [$s, $b] = $admin->request('GET', '/reports/sales');
+        check('A: sales reports refuse with 503 MIGRATION_REQUIRED', $s === 503 && code($b) === 'MIGRATION_REQUIRED', (string) $s);
 
-        section('Migrations 001-010 on the Lab 05 schema (with data), applied twice');
+        section('Migrations 001-014 on the Lab 05 schema (with data), applied twice');
         foreach ([1, 2] as $run) {
             foreach (glob($root . '/database/migrations/0*.sql') as $file) {
                 runSqlScript((string) file_get_contents($file), $db, $mysqlCli);
@@ -288,7 +299,7 @@ try {
         [$s, $b] = $admin->request('GET', '/dashboard');
         $migrations = d($b)['system']['migrations'] ?? [];
         $migrationFiles = count(glob($root . '/database/migrations/0*.sql'));
-        check('Dashboard reports all migrations applied', $s === 200 && !in_array(false, $migrations, true) && count($migrations) === $migrationFiles && $migrationFiles === 10, json_encode($migrations));
+        check('Dashboard reports all migrations applied', $s === 200 && !in_array(false, $migrations, true) && count($migrations) === $migrationFiles && $migrationFiles === 14, json_encode($migrations));
         $migratedFingerprint = schemaFingerprint($pdo);
     }
 
@@ -990,6 +1001,18 @@ try {
     // Phase 6B final corrections: mixed stock, IMEI registry (010), linking
     // older units, unknown session ids (tests/phase6b_corrections.php).
     require __DIR__ . '/phase6b_corrections.php';
+    // Phases 6C-6H: storefront, customer accounts, cart and checkout, simulated
+    // payments, point of sale, warranties at hand-over, purchase linking,
+    // returns and sales reports (tests/phase6c_commerce.php).
+    require __DIR__ . '/phase6c_commerce.php';
+
+    // Phase 6K: deployment preparation (private settings file, first
+    // administrator on a new installation; tests/phase6k_deployment.php).
+    require __DIR__ . '/phase6k_deployment.php';
+
+    // RC2: protected databases in every command-line tool, bounded email delivery (local SMTP
+    // fixture), production email settings, the scheduled-task dispatcher and security corrections.
+    require __DIR__ . '/rc2_operations.php';
 
     // =======================================================================
     section('Throttling (run last: it blocks the test address)');
@@ -1003,6 +1026,20 @@ try {
     check('Sign-in is throttled after 5 failures, even with the right password (429 LOGIN_THROTTLED)', $codes === [401, 401, 401, 401, 401] && $s === 429 && code($b) === 'LOGIN_THROTTLED', implode(',', $codes) . ' then ' . $s);
     [$s] = $throttled->login($accounts['manager']['email'], $accounts['manager']['password']);
     check('Other accounts can still sign in', $s === 200, (string) $s);
+    // RC2: an address without an account is throttled after the same number of failures, so the
+    // answer does not reveal which addresses have accounts. Another unknown address is unaffected.
+    $ghostEmail = 'rc2.no.account.' . bin2hex(random_bytes(3)) . '@example.test';
+    $codes = [];
+    for ($i = 0; $i < 5; $i++) {
+        [$s] = $throttled->login($ghostEmail, 'Wrong-password-' . $i);
+        $codes[] = $s;
+    }
+    [$s, $b] = $throttled->login($ghostEmail, 'Wrong-password-x');
+    [$otherStatus] = $throttled->login('rc2.other.' . bin2hex(random_bytes(3)) . '@example.test', 'Wrong-password-y');
+    check('An address without an account is throttled after the same 5 failures (429): sign-in does not reveal which accounts exist', $codes === [401, 401, 401, 401, 401]
+        && $s === 429 && code($b) === 'LOGIN_THROTTLED' && $otherStatus === 401
+        && (int) $pdo->query("SELECT COUNT(*) FROM audit_logs WHERE action = 'auth.login_failed' AND details LIKE '%" . substr($ghostEmail, 0, 4) . "%'")->fetchColumn() === 0,
+        implode(',', $codes) . ' then ' . $s . ', other ' . $otherStatus);
     $codes = [];
     for ($i = 0; $i < 5; $i++) {
         [$s] = $anon->request('POST', '/verification/qr', ['opaqueToken' => str_repeat('0', 63) . $i]);
@@ -1015,10 +1052,30 @@ try {
 
     // =======================================================================
     section('Fresh install schema equals migrated schema; seed data loads');
+    // Phase 6K: a new installation from the deployment package, as DEPLOY-LXI.md describes it.
+    $packageSql = isset($packageDir) ? $packageDir . '/x/Dammaanad-Electronics-Deployment/private/database/' : '';
+    if (isset($migratedFingerprint) && is_file($packageSql . 'install.sql')) {
+        dropSchemaTables($pdo);
+        runSqlScript((string) file_get_contents($packageSql . 'install.sql'), $db, $mysqlCli);
+        runSqlScript((string) file_get_contents($packageSql . 'install.sql'), $db, $mysqlCli);
+        $installRoles = $pdo->query('SELECT GROUP_CONCAT(name ORDER BY id) FROM roles')->fetchColumn();
+        check('The package install.sql creates the schema and the four roles, and can be imported twice', $installRoles === 'administrator,manager,staff,customer'
+            && (int) $pdo->query('SELECT COUNT(*) FROM users')->fetchColumn() === 0 && (int) $pdo->query('SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE()')->fetchColumn() === 0, (string) $installRoles);
+        [$code, $out] = runCliTool($php, $root, $db, ['cli/create_admin.php', '--email=package.admin@example.test', '--name=Package Admin', '--json']);
+        check('A new installation gets its first administrator', $code === 0 && (json_decode($out, true)['email'] ?? '') === 'package.admin@example.test', $code . ' ' . substr($out, 0, 120));
+        [$code, $out, $err] = runCliTool($php, $root, $db, ['cli/catalog_seed.php', 'store', '--apply', '--json'], ['PRODUCT_IMAGE_DIR' => $p6ImageDir]);
+        $installProducts = (int) $pdo->query('SELECT COUNT(*) FROM products')->fetchColumn();
+        $installPhotos = (int) $pdo->query('SELECT COUNT(*) FROM product_images')->fetchColumn();
+        check('The store catalog loads into the new installation (47 models, 32 photos, labelled demo zones)', $code === 0 && $installProducts === 47 && $installPhotos === 32
+            && (int) $pdo->query('SELECT COUNT(*) FROM delivery_zones WHERE is_demo = 1')->fetchColumn() > 0, $code . ' ' . $installProducts . '/' . $installPhotos . ' ' . trim($err));
+        runSqlScript((string) file_get_contents($packageSql . 'install-triggers.sql'), $db, $mysqlCli);
+        check('With the optional trigger script the schema equals the migrated one', schemaFingerprint($pdo) === $migratedFingerprint
+            && (int) $pdo->query('SELECT COUNT(*) FROM product_item_imeis')->fetchColumn() === (int) $pdo->query('SELECT COUNT(imei) + COUNT(secondary_imei) FROM product_items')->fetchColumn());
+    }
     if (isset($migratedFingerprint)) {
         dropSchemaTables($pdo);
         runSqlScript((string) file_get_contents($root . '/database/database.sql'), $db, $mysqlCli);
-        check('database/database.sql matches Lab 05 schema + migrations 001-009', schemaFingerprint($pdo) === $migratedFingerprint);
+        check('database/database.sql matches Lab 05 schema + migrations 001-014', schemaFingerprint($pdo) === $migratedFingerprint);
     }
     runSqlScript((string) file_get_contents($root . '/database/seed.sql'), $db, $mysqlCli);
     $seeded = (int) $pdo->query('SELECT COUNT(*) FROM warranties')->fetchColumn();

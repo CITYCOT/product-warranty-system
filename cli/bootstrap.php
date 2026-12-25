@@ -66,12 +66,99 @@ function cliDatabase(): PDO
     return $pdo;
 }
 
+/** dammaanad_db, dammaanad_test and any names listed in CLI_PROTECTED_DATABASES (lower case). */
+function cliProtectedDatabases(): array
+{
+    $names = ['dammaanad_db', 'dammaanad_test'];
+    foreach (explode(',', (string) apiEnv('CLI_PROTECTED_DATABASES', '')) as $extra) {
+        $extra = strtolower(trim($extra));
+        if ($extra !== '') {
+            $names[] = $extra;
+        }
+    }
+    return array_values(array_unique($names));
+}
+
+/**
+ * RC2: every tool that reads or writes the database calls this before it
+ * connects. A protected database is
+ *   - always refused when APP_ENV is test (automated tests use disposable
+ *     databases only, even if a protected name is repeated);
+ *   - allowed with --confirm-database=<exact name>;
+ *   - refused when its name only comes from the built-in default (DB_NAME set
+ *     neither in the environment nor in the private settings file): a
+ *     forgotten setting must not reach the real database;
+ *   - for the long-standing operational jobs ($operational: notifications,
+ *     maintenance, cron), also allowed when DB_NAME names it explicitly, as the
+ *     local scheduled task "\Dammaanad\Notifications" does. Other tools still
+ *     need --confirm-database.
+ */
+function cliGuardProtectedDatabase(array $options, bool $operational = false): void
+{
+    if (!in_array(strtolower(DB_NAME), cliProtectedDatabases(), true)) {
+        return;
+    }
+    $refuse = static function (string $reason): never {
+        cliFail('Refusing to use the protected database ' . DB_NAME . ': ' . $reason, 2);
+    };
+    if (APP_ENV === 'test') {
+        $refuse('APP_ENV=test (automated tests use disposable databases only).');
+    }
+    if (($options['confirm-database'] ?? null) === DB_NAME) {
+        return;
+    }
+    $explicit = getenv('DB_NAME') !== false || array_key_exists('DB_NAME', apiPrivateSettings());
+    if (!$explicit) {
+        $refuse('the name comes from the built-in default, not from a DB_NAME setting. Set DB_NAME, or repeat its exact name with --confirm-database.');
+    }
+    if (!$operational) {
+        $refuse('repeat its exact name with --confirm-database to proceed.');
+    }
+}
+
+/** CLI_STATE_DIR, created (owner only) when missing. Lock files and the dispatcher's state live here. */
+function cliStateDirectory(): string
+{
+    $directory = CLI_STATE_DIR !== '' ? CLI_STATE_DIR : sys_get_temp_dir();
+    if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
+        cliFail('CLI_STATE_DIR does not exist and cannot be created.', 2);
+    }
+    return $directory;
+}
+
+/**
+ * Takes the lock of one job without waiting; null when another process holds
+ * it. The operating system releases the lock when a process ends, also when it
+ * is killed, so a stopped run never leaves a stale lock behind.
+ */
+function cliTryLock(string $name)
+{
+    $handle = @fopen(cliStateDirectory() . DIRECTORY_SEPARATOR . 'dammaanad-' . $name . '.lock', 'c');
+    if ($handle === false) {
+        cliFail('Cannot open the lock file in CLI_STATE_DIR.', 2);
+    }
+    if (!flock($handle, LOCK_EX | LOCK_NB)) {
+        fclose($handle);
+        return null;
+    }
+    return $handle;
+}
+
 /** One run at a time: a scheduled task that starts while the last one is still running exits. */
 function cliSingleInstance(string $name)
 {
-    $handle = fopen(sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dammaanad-' . $name . '.lock', 'c');
-    if ($handle === false || !flock($handle, LOCK_EX | LOCK_NB)) {
+    $handle = cliTryLock($name);
+    if ($handle === null) {
         cliFail('Another "' . $name . '" run is still in progress.', 3);
     }
     return $handle;
+}
+
+/** Replaces a small JSON state file in one step (write a temporary file, then rename it). */
+function cliWriteState(string $file, array $state): void
+{
+    $temporary = $file . '.tmp';
+    if (@file_put_contents($temporary, json_encode($state, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX) !== false) {
+        @rename($temporary, $file);
+    }
 }

@@ -65,8 +65,11 @@ foreach ($accounts as $prefix => [$roleId, $name]) {
     $insert->execute(['role' => $roleId, 'name' => $name, 'email' => $email, 'hash' => password_hash($password, PASSWORD_DEFAULT)]);
     $env[$prefix . 'Password'] = $password;
     if ($prefix === 'customer') {
+        $customerUserId = (int) $pdo->lastInsertId();
         $pdo->prepare('INSERT INTO customers (user_id, full_name, email) VALUES (:user, :name, :email)')
-            ->execute(['user' => (int) $pdo->lastInsertId(), 'name' => $name, 'email' => 'replay.customer@contact.example.test']);
+            ->execute(['user' => $customerUserId, 'name' => $name, 'email' => 'replay.customer@contact.example.test']);
+        // Phase 6D: checkout needs a confirmed email address (the store folder places an order).
+        $pdo->prepare('UPDATE users SET email_verified_at = UTC_TIMESTAMP() WHERE id = :id')->execute(['id' => $customerUserId]);
     }
 }
 

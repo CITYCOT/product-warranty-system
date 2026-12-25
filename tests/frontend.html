@@ -344,6 +344,60 @@
         check("chart keeps a fixed height", sizedSvg?.getAttribute("height"), "220");
         const tickChart = chartsSo.monthlyBarChart([{ month: "2026-12", warranties: 21 }], series);
         check("chart axis uses whole-number ticks", [...tickChart.querySelectorAll("text.chart-axis")].map((label) => label.textContent).filter((label) => /^\d+$/.test(label)).join(","), "0,5,10,15,20,25");
+
+        // RC2: the chart box (<chart-frame>) draws the chart at its own width as soon as it is
+        // attached, follows later size changes, and stops observing when it leaves the page.
+        const waitUntil = async (condition, ms = 3000) => {
+            const end = Date.now() + ms;
+            while (Date.now() < end) {
+                if (condition()) return true;
+                await new Promise((resolve) => setTimeout(resolve, 25));
+            }
+            return condition();
+        };
+        const chartHost = document.createElement("div");
+        chartHost.style.width = "700px";
+        document.body.append(chartHost);
+        const live = chartsSo.monthlyBarChart([{ month: "2026-11", warranties: 2 }, { month: "2026-12", warranties: 5 }], series);
+        const liveFrame = live.querySelector("chart-frame.chart-scroll");
+        const liveWidth = () => live.querySelector("svg.chart-svg")?.getAttribute("width");
+        check("chart box is a chart-frame element", Boolean(liveFrame), true);
+        Object.assign(liveFrame.style, { display: "block", overflowX: "auto" }); // the app.css rules (not loaded here)
+        live.style.margin = "0"; // app.css: .chart { margin: 0; } (a figure has 40px side margins by default)
+        check("a chart not yet on the page is drawn at the fallback width", liveWidth(), "640");
+        chartHost.append(live);
+        check("the chart is redrawn at its box's width as soon as it is attached", liveWidth(), "700");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        let chartRedraws = 0;
+        const drawChart = liveFrame.drawAt;
+        liveFrame.drawAt = (width) => { chartRedraws += 1; drawChart(width); };
+        liveFrame.fit();
+        liveFrame.fit();
+        check("an unchanged width does not redraw the chart", chartRedraws, 0);
+        chartHost.style.width = "520px";
+        check("the chart follows a narrower box", await waitUntil(() => liveWidth() === "520"), true);
+        check("one size change redraws the chart once", chartRedraws, 1);
+        chartHost.style.width = "300px";
+        check("below 440px the chart keeps 440px", await waitUntil(() => liveWidth() === "440"), true);
+        check("a narrow box scrolls the chart sideways", liveFrame.scrollWidth > liveFrame.clientWidth, true);
+        chartHost.style.display = "none";
+        chartHost.style.width = "800px";
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        check("a hidden box keeps its drawing", liveWidth(), "440");
+        chartHost.style.display = "block";
+        check("a hidden box is redrawn when it is shown", await waitUntil(() => liveWidth() === "800"), true);
+        let observerStopped = false;
+        const stopObserver = liveFrame.observer.disconnect.bind(liveFrame.observer);
+        liveFrame.observer.disconnect = () => { observerStopped = true; stopObserver(); };
+        chartHost.remove();
+        check("the size observer stops when the chart leaves the page", observerStopped, true);
+        const otherHost = document.createElement("div");
+        otherHost.style.width = "600px";
+        document.body.append(otherHost);
+        otherHost.append(live);
+        check("a chart moved to another box is redrawn at once", liveWidth(), "600");
+        check("the chart months stay keyboard focusable after a redraw", live.querySelectorAll(".chart-month[tabindex='0'][aria-label]").length, 2);
+        otherHost.remove();
         check("repair next step: open repair on a resolved claim asks to finish it", /already resolved/.test(svc.repairNextStep({ status: "requested", claimStatus: "resolved", claimId: 2 }, "staff")?.text ?? ""), true);
 
         // Phase 5C: IMEI check digit, notifications, recovery link handling, translations.

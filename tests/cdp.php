@@ -232,8 +232,11 @@ final class EdgeSession
         $codes = ['Tab' => [9, 'Tab'], 'Enter' => [13, 'Enter'], 'Escape' => [27, 'Escape'], ' ' => [32, 'Space'], 'ArrowDown' => [40, 'ArrowDown'], 'ArrowUp' => [38, 'ArrowUp'], 'Home' => [36, 'Home'], 'End' => [35, 'End']];
         [$code, $name] = $codes[$key] ?? [0, $key];
         $base = ['key' => $key, 'code' => $name, 'windowsVirtualKeyCode' => $code, 'nativeVirtualKeyCode' => $code, 'modifiers' => $modifiers];
-        // Home and End are dropped as rawKeyDown in headless Edge; keyDown delivers them.
-        $type = in_array($key, ['Home', 'End'], true) ? 'keyDown' : 'rawKeyDown';
+        // Once Tab has moved focus past the end of the page and back, headless Edge's
+        // own focus handling keeps taking rawKeyDown arrows, Home and End before the
+        // page sees them (Phase 6C: the dashboard Tab loop now wraps). keyDown still
+        // goes through the same input pipeline and reaches the page.
+        $type = in_array($key, ['Home', 'End', 'ArrowDown', 'ArrowUp'], true) ? 'keyDown' : 'rawKeyDown';
         $this->send('Input.dispatchKeyEvent', $base + ['type' => $type] + ($key === 'Enter' ? ['text' => "\r"] : ($key === ' ' ? ['text' => ' '] : [])));
         if ($key === 'Enter' || $key === ' ') {
             $this->send('Input.dispatchKeyEvent', $base + ['type' => 'char', 'text' => $key === 'Enter' ? "\r" : ' ']);

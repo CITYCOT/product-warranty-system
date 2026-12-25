@@ -20,7 +20,13 @@ declare(strict_types=1);
  *            APP_ENV is local or test; refused in production.
  *
  * Schedule it with Windows Task Scheduler (see README.md, "Reminders and email
- * processing"); this command never registers a scheduled task itself.
+ * processing"); this command never registers a scheduled task itself. On hosting
+ * that allows one scheduled task (LXI), schedule cli/cron.php instead: it runs
+ * the same reminders and outbox steps within the hosting's time limit.
+ * outbox stops starting new messages before OUTBOX_TIME_BUDGET (30 s) runs out
+ * and looks at OUTBOX_BATCH_LIMIT (50) messages at most; --limit overrides that.
+ * Safety: dammaanad_db and dammaanad_test are refused unless DB_NAME names them
+ * explicitly or --confirm-database repeats the name; a test run never uses them.
  * Exit codes: 0 success, 1 error, 2 usage, 3 another run in progress.
  */
 
@@ -37,6 +43,7 @@ if (!in_array($command, ['reminders', 'outbox', 'run', 'status'], true)) {
 if (!businessTimezoneValid()) {
     cliFail('BUSINESS_TIMEZONE "' . BUSINESS_TIMEZONE . '" is not a valid time zone.');
 }
+cliGuardProtectedDatabase($options, true);
 $pdo = cliDatabase();
 if (!notificationsEnabled($pdo)) {
     cliFail('Database "' . DB_NAME . '" needs migration 006_notifications.sql.');
@@ -87,8 +94,8 @@ if ($command === 'outbox' || $command === 'run') {
     if ($configError !== null && !$dryRun) {
         cliFail('Email is not configured: ' . $configError);
     }
-    $limit = isset($options['limit']) ? max(1, min(500, (int) $options['limit'])) : 50;
-    $result['outbox'] = processOutbox($pdo, $limit, $dryRun);
+    $limit = isset($options['limit']) ? max(1, min(500, (int) $options['limit'])) : OUTBOX_BATCH_LIMIT;
+    $result['outbox'] = processOutbox($pdo, $limit, $dryRun, microtime(true) + OUTBOX_TIME_BUDGET);
     $result['transport'] = MAIL_TRANSPORT;
 }
 cliOutput($result, $json);

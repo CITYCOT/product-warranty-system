@@ -352,7 +352,7 @@ of these, and showing them would be fake.
 
 - **Counted nouns (correcting Phase 5A):** feminine nouns take their counted
   form after numbers above one: *1 maalin* but *30 maalmood*, *1 dammaanad* but
-  *134 dammaanadood*. Masculine nouns (*codsi*, *beddel*, *saf*, *unug*) stay
+  *134 dammaanadood*. Masculine nouns (*codsi*, *beddel*, *saf*, *qalab*) stay
   singular.
 - **Other changes:**
   - dialog *Cancel* is *Ka noqo* ("go back"), so it is never confused with
@@ -788,10 +788,9 @@ unchanged (the new entries are under "More" on phones).
   filters), "Agabka la heli karo" (available units), "Qalabka waa lagu daray
   kaydka." (unit received), "Xadka kaydka hoose" (low-stock level), "Kaydku wuu
   yar yahay" (low stock), "Kaydku wuu dhammaaday" (out of stock), "Meel dhig"
-  and "Meel la dhigay" (archive, archived), "Waxyeelloobay" (damaged). Older
-  replacement screens from Phase 5 still use "unug" in a few places; they were
-  left unchanged for the native-speaker review rather than changed outside
-  this phase's screens.
+  and "Meel la dhigay" (archive, archived), "Waxyeelloobay" (damaged). The older
+  Phase 5 screens that still said "unug" were brought in line in Phase 6J
+  (see [docs/SOMALI_REVIEW.md](../docs/SOMALI_REVIEW.md)).
 - **Print:** printing a product page or a unit record (browser print) leaves
   out navigation, filters, forms, the status-change and linking cards and copy
   buttons, keeps badges readable without colour, and lets long identifiers
@@ -808,3 +807,98 @@ unchanged (the new entries are under "More" on phones).
   buttons, badges and identifiers extending past their card, and for fully
   visible identifiers), `tests/print_check.php` (product page and unit
   record).
+
+## Phases 6C–6I changes (25 December 2026)
+
+### Public shop (`?page=home`, the default page)
+
+Public pages, no sign-in needed: `home`, `shop` (filters, sorting, pages),
+`product` (variants, colours with a stock band, gallery with zoom, photo
+credit), `compare`, `wishlist`, `cart`, `checkout`, `order` (the customer's
+order page with the simulated payment), `register` and `verify-email`.
+Files: `assets/css/store.css`, `assets/js/store-core.js` (shared state,
+cards, cart and wishlist), `assets/js/store.js` (shop pages) and
+`assets/js/store-checkout.js` (cart, checkout, order page, registration).
+Guests keep the cart, wishlist and comparison in the browser; a signed-in
+customer's cart and wishlist are kept on the server (merged at sign-in).
+Somali is the default for a new visitor; a saved choice is kept. Every
+price, fee and stock answer comes from the API; the page never computes a
+price itself. The page shows "Demo price in USD. No VAT is added." and a
+demonstration banner.
+
+### Workspace modules (`assets/js/commerce.js`)
+
+| Module | Roles | Purpose |
+|---|---|---|
+| `orders` | staff, manager, administrator (read) | Online orders and in-store sales: status steps, simulated payment, hand-over (starts the warranties), cancellation, discount decision, refund, purchase-link code, "Print summary" |
+| `pos` | staff, manager | Point of sale with the 5% staff discount limit |
+| `returns` | all store roles; customers (own) | Return requests, decision, receipt, inspection, refund or exchange |
+| `sales-reports` | manager, administrator | Sales report and CSV (demonstration data) |
+| `store-settings` | administrator | Shop details and delivery zones |
+| `link-reviews` | manager (decides), administrator (read) | Purchase-link requests to review |
+| `my-orders`, `my-devices`, `my-addresses`, `link-purchase` | customer | The customer's orders, devices with days of warranty left, saved addresses and in-store purchase linking |
+
+### Tests added
+
+- `tests/e2e_runner.html`: group `phase6c` (205 checks): the shop journey
+  from the home page to a handed-over order, in both languages and themes
+  and at 360 to 1920 px, with no horizontal overflow (the failure detail
+  names the elements that overflow).
+- `tests/print_check.php`: the staff "Print summary" of an in-store sale.
+  The printout now carries the order number and date, and buttons inside a
+  printed area are hidden.
+- `tests/keyboard_check.php`: English is chosen first, because Somali is
+  now the default.
+
+### Layout fixes found in review
+
+- Somali shop at 360 px: the sorting toolbar made the page 387 px wide; it
+  now wraps.
+- Shop cards: a tall photo stretched its card; the picture area now keeps
+  its square shape.
+
+## RC2 corrections (25 December 2026)
+
+### Charts (`assets/js/charts.js`)
+
+Each chart is drawn inside a `<chart-frame>` element. The element measures
+its card as soon as it is attached, checks again once the current script
+has finished, and then follows size changes with a `ResizeObserver`; it
+stops watching when it is removed. A chart no longer waits for a rendered
+frame before it knows its width, which was the cause of the intermittent
+headless-Edge failure "chart fills its card". `tests/frontend.html` has 13
+chart checks; the full E2E suite checks the chart at 1366 and 1920 px.
+
+### Owner's pickup wording
+
+Everywhere the customer chooses or sees pickup (checkout, cart, order page,
+shop home, order emails), the text is "Store pickup — Free" / "Dukaanka
+kasoo qaado — Free". The pickup fee is always 0.00 and is shown as "Free"
+in both languages. Store settings keep any delivery note an administrator
+saved; only the built-in default note changed.
+
+### Printed order summary
+
+"Print summary" now adds a print-only table "Devices and warranties" /
+"Qalabka iyo dammaanadda": each device with its IMEI or serial number, the
+warranty reference and end date (or "ended (returned)"), and the return
+limit. The table is not shown on screen. The printout adds nothing beyond
+what the order page already shows staff (the customer's name, phone and
+email were already part of the summary). `tests/print_check.php` checks that the PDF lists the device and
+that the summary stays on one A4 page.
+
+### Other
+
+- New error texts for the open-order limits: `error.TOO_MANY_OPEN_ORDERS`
+  and `error.TOO_MANY_UNITS_HELD` (English and Somali).
+- Somali wording: "Xaaladda qalabka" (inventory), "ku galsan" (password
+  reset).
+- `tests/e2e_runner.html`: the catalog, inventory and shop layout checks
+  now also run at 1024 px (360, 390, 768, 1024, 1366, 1920).
+
+### Results
+
+Full E2E suite in headless Edge: 2680 passed, 0 failed, no PHP errors or
+warnings from the API server. Firefox: 2680 passed, 0 failed. Frontend unit
+tests: Edge 313/0, Firefox 313/0. Print check: Edge 51/0, Firefox 37/0.
+Keyboard check: 92/0.

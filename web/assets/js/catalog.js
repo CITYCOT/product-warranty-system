@@ -667,7 +667,7 @@ function imageUploadForm(product, reload) {
     file.control.accept = imageTypes.join(",");
     const altEn = scopedField(scope, { label: localText("Description (English)", "Sharaxaad (Ingiriisi)"), name: "altEn", required: true, maxLength: 200, placeholder: localText("e.g. Front and back of the phone in blue", "tusaale: Hore iyo gadaal taleefanka buluugga ah") });
     const altSo = scopedField(scope, { label: localText("Description (Somali)", "Sharaxaad (Soomaali)"), name: "altSo", maxLength: 200 });
-    const sourceNote = scopedField(scope, { label: localText("Photo source (internal)", "Isha sawirka (gudaha)"), name: "sourceNote", maxLength: 255, placeholder: localText("e.g. Taken in store, 2026", "tusaale: Dukaanka lagu qaaday, 2026") });
+    const sourceNote = scopedField(scope, { label: localText("Photo credit (shown in the shop)", "Xuquuqda sawirka (waxaa lagu muujiyaa dukaanka)"), name: "sourceNote", maxLength: 255, placeholder: localText("e.g. Taken in store, 2026", "tusaale: Dukaanka lagu qaaday, 2026") });
     const primary = checkboxField(scope, "makePrimary", localText("Use as the main photo", "Ka dhig sawirka koowaad"), product.images.length === 0);
     const message = node("div", "form-feedback");
     const submit = button(localText("Upload photo", "Soo geli sawirka"), "button button-primary", "submit");
@@ -717,7 +717,7 @@ function imageEditForm(image, reload, close) {
     const scope = "imageEdit";
     const altEn = scopedField(scope, { label: localText("Description (English)", "Sharaxaad (Ingiriisi)"), name: "altEn", required: true, maxLength: 200, value: image.altEn ?? "" });
     const altSo = scopedField(scope, { label: localText("Description (Somali)", "Sharaxaad (Soomaali)"), name: "altSo", maxLength: 200, value: image.altSo ?? "" });
-    const sourceNote = scopedField(scope, { label: localText("Photo source (internal)", "Isha sawirka (gudaha)"), name: "sourceNote", maxLength: 255, value: image.sourceNote ?? "" });
+    const sourceNote = scopedField(scope, { label: localText("Photo credit (shown in the shop)", "Xuquuqda sawirka (waxaa lagu muujiyaa dukaanka)"), name: "sourceNote", maxLength: 255, value: image.sourceNote ?? "" });
     const replace = scopedField(scope, { label: localText("Replace the photo file (optional)", "Beddel faylka sawirka (ikhtiyaari)"), name: "image", type: "file" });
     replace.control.accept = imageTypes.join(",");
     const message = node("div", "form-feedback");

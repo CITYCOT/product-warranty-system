@@ -52,6 +52,89 @@ function legend(series) {
     return list;
 }
 
+// Below this width a chart keeps it and its box scrolls sideways (phones).
+const CHART_MIN_WIDTH = 440;
+// Width of the first drawing, used until the chart is on the page (and by
+// code that reads a chart before attaching it).
+const CHART_FALLBACK_WIDTH = 640;
+
+/** Width available inside the box, in whole CSS pixels (rounded down so the chart never overflows by a fraction). */
+function contentWidth(element) {
+    const style = getComputedStyle(element);
+    const edges = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"]
+        .reduce((sum, property) => sum + (parseFloat(style[property]) || 0), 0);
+    return Math.floor(element.getBoundingClientRect().width - edges);
+}
+
+/*
+ * The scroll box of a monthly chart: <chart-frame class="chart-scroll">.
+ * The chart must be drawn at the box's real width (1 SVG unit = 1 CSS pixel),
+ * which is only known once the box is on the page. connectedCallback runs
+ * synchronously when the box is inserted, so the chart is redrawn at the right
+ * width straight away, without waiting for a rendering frame. It is checked
+ * once more after the current task, in case content added in the same task
+ * (other cards, the page scroll bar) changed the width. After that a
+ * ResizeObserver redraws it when the box changes size, including a box that
+ * was hidden and becomes visible. The observer stops when the box leaves the
+ * page, and the chart is only redrawn when its whole-pixel width changes.
+ */
+class ChartFrame extends HTMLElement {
+    constructor() {
+        super();
+        this.drawAt = null;
+        this.drawnWidth = CHART_FALLBACK_WIDTH;
+        this.observer = null;
+    }
+
+    connectedCallback() {
+        this.fit();
+        queueMicrotask(() => this.fit());
+        if (!this.observer && typeof ResizeObserver === "function") this.observer = new ResizeObserver(() => this.fit());
+        this.observer?.observe(this);
+    }
+
+    disconnectedCallback() {
+        this.observer?.disconnect();
+    }
+
+    fit() {
+        if (!this.isConnected || typeof this.drawAt !== "function") return;
+        const available = contentWidth(this);
+        // A hidden box (display: none) has no width: keep the current drawing until it is shown.
+        if (available <= 0) return;
+        const width = Math.max(CHART_MIN_WIDTH, available);
+        if (width === this.drawnWidth) return;
+        this.drawnWidth = width;
+        this.drawAt(width);
+    }
+}
+
+if (typeof customElements !== "undefined" && !customElements.get("chart-frame")) customElements.define("chart-frame", ChartFrame);
+
+/** A chart scroll box that calls drawAt(width) whenever the chart needs drawing at a new width. */
+function chartFrame(drawAt) {
+    if (typeof customElements !== "undefined" && customElements.get("chart-frame") === ChartFrame) {
+        const frame = document.createElement("chart-frame");
+        frame.className = "chart-scroll";
+        frame.drawAt = drawAt;
+        return frame;
+    }
+    // Without custom elements, a ResizeObserver alone redraws the chart.
+    const box = node("div", "chart-scroll");
+    let drawnWidth = CHART_FALLBACK_WIDTH;
+    if (typeof ResizeObserver === "function") {
+        new ResizeObserver(() => {
+            const available = contentWidth(box);
+            if (available <= 0) return;
+            const width = Math.max(CHART_MIN_WIDTH, available);
+            if (width === drawnWidth) return;
+            drawnWidth = width;
+            drawAt(width);
+        }).observe(box);
+    }
+    return box;
+}
+
 /**
  * Grouped monthly bar chart.
  * rows: [{ month: "2026-01", <key>: number, … }]
@@ -180,24 +263,13 @@ function drawMonthly(data, series) {
     });
     return svg;
     };
-    let currentWidth = 640;
-    let svg = build(currentWidth);
-    const scroll = node("div", "chart-scroll");
+    let svg = build(CHART_FALLBACK_WIDTH);
+    const scroll = chartFrame((width) => {
+        const fresh = build(width);
+        svg.replaceWith(fresh);
+        svg = fresh;
+    });
     scroll.append(svg, tooltip);
-    if (typeof ResizeObserver === "function") {
-        const observer = new ResizeObserver((entries) => {
-            const available = Math.round(entries[0]?.contentRect?.width ?? 0);
-            if (available <= 0) return;
-            // Below 440px the chart keeps 440px and the container scrolls sideways.
-            const next = Math.max(440, available);
-            if (Math.abs(next - currentWidth) < 8) return;
-            currentWidth = next;
-            const fresh = build(next);
-            svg.replaceWith(fresh);
-            svg = fresh;
-        });
-        observer.observe(scroll);
-    }
     fragment.append(scroll, legend(series), node("p", "chart-summary", monthlySummary(data, series, valueOf)), accessibleTable(
         [localText("Month", "Bil"), ...series.map((entry) => entry.label)],
         data.map((row) => [monthLabel(row.month, true), ...series.map((entry) => formatNumber(valueOf(row, entry)))])

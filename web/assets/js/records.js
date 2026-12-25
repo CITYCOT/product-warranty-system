@@ -408,7 +408,7 @@ function productCreateForm(open) {
     details.id = "productCreate";
     details.open = open;
     const summary = node("summary", "", localText("Add a product model to the catalog", "Ku dar nooc alaab kaydka"));
-    const card = createCard("", localText("Add the model once. Individual units (serial number or IMEI) are registered on the product page.", "Ku dar noocan hal mar. Unugyada gaarka ah (lambarka taxanaha ama IMEI) waxaa lagu diiwaangeliyaa bogga alaabta."));
+    const card = createCard("", localText("Add the model once. Individual units (serial number or IMEI) are registered on the product page.", "Ku dar noocan hal mar. Qalabka gaarka ah (lambarka taxanaha ama IMEI) waxaa lagu diiwaangeliyaa bogga alaabta."));
     const fields = productFields();
     const form = node("form", "module-form");
     form.id = "productCreateForm";
@@ -426,7 +426,7 @@ function productCreateForm(open) {
         setBusy(submit, true);
         try {
             const response = await apiRequest("/products", { method: "POST", body: productPayload(fields) });
-            showToast(localText("Product added. Register its units below.", "Alaabta waa la daray. Hoos ka diiwaangeli unugyadeeda."));
+            showToast(localText("Product added. Register its units below.", "Alaabta waa la daray. Hoos ka diiwaangeli qalabkeeda."));
             window.location.assign(route("products", response.data.id));
         } catch (requestError) {
             appendError(error, requestError);
@@ -441,7 +441,7 @@ function productCreateForm(open) {
 
 /** Finds one unit by serial number or IMEI and shows its warranty history. */
 function unitLookup(user) {
-    const card = createCard(localText("Find a unit", "Hel unug"), localText(
+    const card = createCard(localText("Find a unit", "Hel qalab"), localText(
         "Look up one device by its exact serial number or IMEI to see its availability and warranty history.",
         "Ku raadi hal qalab lambarkiisa taxanaha ama IMEI-giisa saxda ah si aad u aragto heerkiisa iyo taariikhda dammaanaddiisa."
     ));
@@ -451,7 +451,7 @@ function unitLookup(user) {
     const kind = createField({ label: localText("Search by", "Ku raadi"), name: "unitKind", options: [{ value: "serialNumber", label: localText("Serial number", "Lambarka taxanaha") }, { value: "imei", label: "IMEI" }] });
     kind.control.querySelector('option[value=""]')?.remove();
     const value = createField({ label: localText("Serial number or IMEI", "Lambarka taxanaha ama IMEI"), name: "unitValue", type: "search", required: true, maxLength: 100, autocomplete: "off" });
-    form.append(kind.wrapper, value.wrapper, button(localText("Find unit", "Hel unugga"), "button button-secondary", "submit"));
+    form.append(kind.wrapper, value.wrapper, button(localText("Find unit", "Hel qalabka"), "button button-secondary", "submit"));
     const result = node("div", "form-result-slot");
     card.append(form, result);
     form.addEventListener("submit", async (event) => {
@@ -469,7 +469,7 @@ function unitLookup(user) {
             const response = await apiRequest(`/product-items?${queryString({ [kind.control.value]: filterValue, limit: 5 })}`);
             result.replaceChildren();
             if (!response.data.length) {
-                result.append(node("p", "muted", localText("No unit with this identifier is registered.", "Unug aqoonsigan leh lama diiwaangelin.")));
+                result.append(node("p", "muted", localText("No unit with this identifier is registered.", "Qalab aqoonsigan leh lama diiwaangelin.")));
                 return;
             }
             for (const item of response.data) result.append(await unitDetail(item.id, user));
@@ -493,7 +493,7 @@ async function unitDetail(itemId, user) {
     head.append(copy);
     box.append(head);
     if (item.issuedByReplacement) {
-        box.append(node("p", "muted", localText("Issued as a replacement unit.", "Waxaa loo bixiyey unug beddel ah.")));
+        box.append(node("p", "muted", localText("Issued as a replacement unit.", "Waxaa loo bixiyey qalab beddel ah.")));
     }
     const history = item.warranties ?? [];
     box.append(table(
@@ -504,11 +504,11 @@ async function unitDetail(itemId, user) {
             `${formatDate(warranty.coverageStart)} – ${formatDate(warranty.expiresOn)}`,
             statusBadge(warranty.status)
         ]),
-        localText("This unit has never been registered to a warranty.", "Unuggan weligiis looma diiwaangelin dammaanad.")
+        localText("This unit has never been registered to a warranty.", "Qalabkan weligiis looma diiwaangelin dammaanad.")
     ));
     if (recordEditorRoles.includes(user.role) && item.eligibility?.warrantyRegistration) {
         const actions = node("div", "module-actions");
-        actions.append(link(`${route("warranty-registration")}&item=${item.id}`, localText("Register a warranty for this unit", "U diiwaangeli dammaanad unuggan"), "button button-primary"));
+        actions.append(link(`${route("warranty-registration")}&item=${item.id}`, localText("Register a warranty for this unit", "U diiwaangeli dammaanad qalabkan"), "button button-primary"));
         box.append(actions);
     }
     return box;
@@ -589,9 +589,9 @@ async function renderProductList(content, user) {
 }
 
 function productItemForm(product, onCreated) {
-    const card = createCard(localText("Register a unit", "Diiwaangeli hal unug"), localText(
+    const card = createCard(localText("Register a unit", "Diiwaangeli hal qalab"), localText(
         "Record the serial number and/or IMEI of a unit when it arrives in stock. Its warranty can then be registered when it is sold.",
-        "Diiwaangeli lambarka taxanaha iyo/ama IMEI-ga unugga marka uu kaydka yimaado. Kadib dammaanaddiisa waa la diiwaangelin karaa marka la iibiyo."
+        "Diiwaangeli lambarka taxanaha iyo/ama IMEI-ga qalabka marka uu kaydka yimaado. Kadib dammaanaddiisa waa la diiwaangelin karaa marka la iibiyo."
     ));
     const serial = createField({ label: localText("Serial number", "Lambarka taxanaha"), name: "serialNumber", maxLength: 100, autocomplete: "off" });
     const imei = createField({
@@ -609,7 +609,7 @@ function productItemForm(product, onCreated) {
     form.append(formGrid(serial, imei));
     const error = node("div", "form-error-slot");
     const result = node("div", "form-result-slot");
-    const submit = button(localText("Register unit", "Diiwaangeli unugga"), "button button-primary", "submit");
+    const submit = button(localText("Register unit", "Diiwaangeli qalabka"), "button button-primary", "submit");
     form.append(error, submit, result);
     imei.control.addEventListener("input", () => {
         const digits = imei.control.value.replace(/\D/g, "").slice(0, 15);
@@ -644,7 +644,7 @@ function productItemForm(product, onCreated) {
         setBusy(submit, true);
         try {
             const response = await apiRequest(`/products/${product.id}/items`, { method: "POST", body: { serialNumber: serialValue || null, imei: imeiValue || null } });
-            const success = node("p", "inline-success", localText(`Unit ${itemDescription(response.data)} registered and in stock.`, `Unugga ${itemDescription(response.data)} waa la diiwaangeliyey wuxuuna ku jiraa kaydka.`));
+            const success = node("p", "inline-success", localText(`Unit ${itemDescription(response.data)} registered and in stock.`, `Qalabka ${itemDescription(response.data)} waa la diiwaangeliyey wuxuuna ku jiraa kaydka.`));
             const actions = node("div", "module-actions");
             actions.append(link(`${route("warranty-registration")}&item=${encodeURIComponent(response.data.id)}`, localText("Register its warranty now", "Hadda diiwaangeli dammaanaddiisa"), "button button-primary"));
             result.append(success, actions);
@@ -663,9 +663,9 @@ function productItemForm(product, onCreated) {
 }
 
 function productItemsCard(product, user) {
-    const card = createCard(localText("Units", "Unugyada"), localText(
+    const card = createCard(localText("Units", "Qalabka"), localText(
         "Every registered unit of this model and whether it can be sold with a new warranty.",
-        "Unug kasta oo diiwaangashan oo noocan ah iyo haddii lagu iibin karo dammaanad cusub."
+        "Qalab kasta oo diiwaangashan oo noocan ah iyo haddii lagu iibin karo dammaanad cusub."
     ));
     card.id = "productUnits";
     const toolbar = preserveFilterState(node("form", "module-toolbar"));
@@ -674,7 +674,7 @@ function productItemsCard(product, user) {
         label: localText("Availability", "Heerka"),
         name: "availability",
         options: ["in_stock", "under_warranty", "previously_registered"].map((value) => ({ value, label: availabilityLabel(value) })),
-        blankLabel: localText("All units", "Dhammaan unugyada")
+        blankLabel: localText("All units", "Dhammaan qalabka")
     });
     const search = createField({ label: localText("Serial number or IMEI", "Lambarka taxanaha ama IMEI"), name: "itemQuery", type: "search" });
     toolbar.append(search.wrapper, availability.wrapper, button(localText("Show", "Muuji"), "button button-secondary", "submit"));
@@ -684,12 +684,12 @@ function productItemsCard(product, user) {
     const canRegister = recordEditorRoles.includes(user.role);
     let filters = {};
     const load = async (page = 1) => {
-        results.replaceChildren(loadingState(localText("Loading units…", "Unugyada waa la soo rarayaa…")));
+        results.replaceChildren(loadingState(localText("Loading units…", "Qalabka waa la soo rarayaa…")));
         try {
             const response = await apiRequest(`/product-items?${queryString({ productId: product.id, ...filters, page, limit: 20 })}`);
             results.replaceChildren(
                 table(
-                    [localText("Unit", "Unug"), localText("Availability", "Heerka"), localText("Current warranty", "Dammaanadda hadda"), ""],
+                    [localText("Unit", "Qalab"), localText("Availability", "Heerka"), localText("Current warranty", "Dammaanadda hadda"), ""],
                     response.data.map((item) => {
                         const actions = node("span", "row-actions");
                         const history = button(localText("History", "Taariikh"), "button button-secondary button-small");
@@ -715,8 +715,8 @@ function productItemsCard(product, user) {
                         ];
                     }),
                     Object.values(filters).some(Boolean)
-                        ? localText("No units match these filters.", "Unug u dhigma shaandhayntan lama helin.")
-                        : localText("No units of this model have been registered yet.", "Weli unug noocan ah lama diiwaangelin.")
+                        ? localText("No units match these filters.", "Qalab u dhigma shaandhayntan lama helin.")
+                        : localText("No units of this model have been registered yet.", "Weli qalab noocan ah lama diiwaangelin.")
                 ),
                 pagination(response.meta, (next) => void load(next))
             );
@@ -779,8 +779,8 @@ async function renderProductDetails(content, productId, onEdit, user) {
 export async function renderProductModule(root, id, user) {
     const canEdit = recordEditorRoles.includes(user?.role);
     const content = createPage(root, localText("Product catalog", "Kaydka alaabta"), canEdit
-        ? localText("Manage product models and register individual units by serial number or IMEI.", "Maamul noocyada alaabta oo diiwaangeli unug kasta lambarka taxanaha ama IMEI.")
-        : localText("Product models and their registered units (view only).", "Noocyada alaabta iyo unugyadooda diiwaangashan (eegis keliya)."));
+        ? localText("Manage product models and register individual units by serial number or IMEI.", "Maamul noocyada alaabta oo diiwaangeli qalab kasta lambarka taxanaha ama IMEI.")
+        : localText("Product models and their registered units (view only).", "Noocyada alaabta iyo qalabkooda diiwaangashan (eegis keliya)."));
     if (!id) {
         await renderProductList(content, user);
         return;

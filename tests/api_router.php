@@ -84,6 +84,7 @@ if (getenv('E2E_WEB') === '1' && !str_starts_with($path, '/lab3/api/v1')) {
         // capture, as a person would open their inbox. Only on this test server
         // (APP_ENV=test, capture transport, a dmdmail-* folder in the temp dir),
         // and only the newest link sent to the e2e.*@example.test address asked for.
+        // Phase 6C: also the newest email-verification link (storefront group).
         header('Content-Type: application/json');
         header('Cache-Control: no-store');
         $folder = (string) getenv('MAIL_CAPTURE_DIR');
@@ -101,6 +102,7 @@ if (getenv('E2E_WEB') === '1' && !str_starts_with($path, '/lab3/api/v1')) {
         $messages = 0;
         $link = null;
         $subject = null;
+        $verifyLink = null;
         foreach ($files as $file) {
             [$head] = explode("\r\n\r\n", (string) file_get_contents($file), 2);
             if (preg_match('/^To: .*<' . preg_quote($to, '/') . '>\r?$/mi', $head) !== 1) {
@@ -112,8 +114,11 @@ if (getenv('E2E_WEB') === '1' && !str_starts_with($path, '/lab3/api/v1')) {
                 $link = html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5);
                 $subject = preg_match('/^Subject: (.*)$/mi', $head, $s) === 1 ? trim($s[1]) : null;
             }
+            if (preg_match('#href="([^"]*\?page=verify-email\#token=[A-Za-z0-9_-]{43})"#', $html, $m) === 1) {
+                $verifyLink = html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5);
+            }
         }
-        echo json_encode(['messages' => $messages, 'resetLink' => $link, 'subject' => $subject]);
+        echo json_encode(['messages' => $messages, 'resetLink' => $link, 'subject' => $subject, 'verifyLink' => $verifyLink]);
         exit;
     }
     http_response_code(404);

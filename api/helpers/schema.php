@@ -165,6 +165,59 @@ function imeiRegistryEnabled(?PDO $pdo = null): bool
     return (int) $statement->fetchColumn() === 3;
 }
 
+/** Migration 011: storefront settings, delivery zones and customer accounts (Phase 6C/6D). */
+function storefrontEnabled(?PDO $pdo = null): bool
+{
+    $pdo ??= schemaConnection();
+    return schemaColumnExists($pdo, 'users', 'email_verified_at')
+        && schemaTableExists($pdo, 'email_verification_tokens')
+        && schemaTableExists($pdo, 'store_settings')
+        && schemaTableExists($pdo, 'delivery_zones')
+        && schemaTableExists($pdo, 'customer_addresses')
+        && schemaTableExists($pdo, 'wishlist_items');
+}
+
+/** Migration 012: carts, orders and demo payments (Phase 6E/6F). */
+function ordersEnabled(?PDO $pdo = null): bool
+{
+    $pdo ??= schemaConnection();
+    return schemaTableExists($pdo, 'carts')
+        && schemaTableExists($pdo, 'orders')
+        && schemaTableExists($pdo, 'order_items')
+        && schemaTableExists($pdo, 'order_item_units')
+        && schemaTableExists($pdo, 'order_status_history')
+        && schemaTableExists($pdo, 'demo_payments')
+        && schemaTableExists($pdo, 'demo_refunds');
+}
+
+/** Migration 013: sale details on warranties and purchase linking (Phase 6D/6G). */
+function salesWarrantyEnabled(?PDO $pdo = null): bool
+{
+    $pdo ??= schemaConnection();
+    return schemaColumnExists($pdo, 'warranties', 'order_item_unit_id')
+        && schemaColumnExists($pdo, 'warranties', 'terms_so')
+        && schemaColumnExists($pdo, 'customers', 'merged_into_customer_id')
+        && schemaTableExists($pdo, 'purchase_link_codes')
+        && schemaTableExists($pdo, 'account_link_reviews');
+}
+
+/** Migration 014: returns (Phase 6H). */
+function returnsEnabled(?PDO $pdo = null): bool
+{
+    $pdo ??= schemaConnection();
+    return schemaTableExists($pdo, 'return_requests')
+        && schemaColumnExists($pdo, 'demo_refunds', 'return_request_id');
+}
+
+/** Online orders, the point of sale and returns need migrations 007-014 (010 stays optional). */
+function requireCommerceSchema(PDO $pdo, bool $returns = false): void
+{
+    requireCatalogSchema($pdo);
+    if (!storefrontEnabled($pdo) || !ordersEnabled($pdo) || !salesWarrantyEnabled($pdo) || ($returns && !returnsEnabled($pdo))) {
+        apiError(503, 'MIGRATION_REQUIRED', 'Orders and store sales need database migrations 011, 012, 013' . ($returns ? ' and 014.' : '.'));
+    }
+}
+
 /** Catalog management needs all three Phase 6B migrations. */
 function requireCatalogSchema(PDO $pdo): void
 {
@@ -216,5 +269,9 @@ function schemaStatus(PDO $pdo): array
         '008_product_variants_images' => variantsEnabled($pdo),
         '009_inventory_units' => inventoryEnabled($pdo),
         '010_imei_registry' => imeiRegistryEnabled($pdo),
+        '011_storefront_customers' => storefrontEnabled($pdo),
+        '012_orders_demo_payments' => ordersEnabled($pdo),
+        '013_sales_warranty_links' => salesWarrantyEnabled($pdo),
+        '014_returns' => returnsEnabled($pdo),
     ];
 }

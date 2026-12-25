@@ -35,9 +35,14 @@ waxaa loo bixiyey beddel ahaan" now use "Alaabta" / "Alaabtan".
 
 Kept on purpose:
 
-- "Unugga asalka" (the original unit) and "unug" for an individual stock unit,
-  where it refers to one physical item in the product catalogue.
 - "daboolis" used as a noun for coverage in general.
+
+Phase 6J: "unug" (a single physical stock unit) was replaced everywhere it
+remained, 65 places across the warranty, repair, replacement, record, report,
+picker, dashboard and notification screens. It now matches the catalog and
+inventory screens: "qalab" (for example "Unugga asalka" became "Qalabka
+asalka", "Unugyada" became "Qalabka"). For a handset the storefront says
+"taleefan", and for a phone number it says "telefoon".
 
 ## Phrases for native-speaker review (uncertain)
 
@@ -70,5 +75,71 @@ New in Phase 5D:
 | Need help? Contact the store where your product was registered, or your Dammaanad administrator. (emails) | Caawimaad ma u baahan tahay? La xiriir dukaanka aad ka diiwaangelisay alaabta ama maamulaha Dammaanad. |
 | CSV column headings and status words (reports export) | Dammaanad, Macmiil, SKU, Summad, Nooc, Qayb, Lambarka taxanaha, IMEI, … Xaalad; Shaqaynaya, Dhacay, La buriyey, … (same words as the on-screen report) |
 
+New in Phase 6C (storefront and product photos):
+
+| English | Somali (current) |
+|---|---|
+| Cart / My orders / My warranties / Price | Dambiisha / Dalabyadayda / Dammaanadahayga / Qiimaha |
+| In stock / Out of stock | Waa la heli karaa / Wuu dhammaaday |
+| Add to cart / Buy now | Ku dar dambiisha / Hadda iibso |
+| Store pickup / Delivery / Days left | Dukaanka kasoo qaado / Gaarsiin / Maalmaha haray (RC2: owner's spelling, see below) |
+| Smartphones / Laptops (shop menu) | Taleefannada / Laabtoobyo |
+| Photo of the {model}: front / back / back and front | Sawirka {model}: dhinaca hore / dhinaca dambe / dhinaca dambe iyo dhinaca hore |
+| …on a shop display stand / held in a hand | …oo saaran istaandka bandhigga dukaan / oo gacan lagu hayo |
+| …beside its box / resting on its box / still in its packaging film | …oo ag yaal sanduuqiisa / oo saaran sanduuqiisa / oo weli ku jira duubka baakadka |
+| …with the S Pen / showing the lock screen | …oo uu la socdo qalinka S Pen / oo muujinaya shaashadda qufulka |
+| Photo not yet available. This drawing is a placeholder, not the product. | Sawir weli lama hayo. Sawirkan waa meel-haye, ma aha alaabta. |
+| Demonstration only: payments are simulated and no money moves. | Tijaabo keliya: lacag-bixintu waa jilid, lacagna ma dhaqaaqdo. |
+| Photo credit (shown in the shop) — catalog photo form | Xuquuqda sawirka (waxaa lagu muujiyaa dukaanka) |
+
+The terms in the first five rows come from the project brief. The rest are
+new wording.
+
 Earlier phases' review lists (still open) are in [web/README.md](../web/README.md):
 "Somali wording" (Phase 5B) and "Somali wording added in Phase 5C".
+
+## RC2: store pickup wording and terminology review
+
+**Store pickup (owner's wording, applied).** The shop owner chose the wording
+for the free pickup option:
+
+| English | Somali |
+|---|---|
+| Store pickup — Free | Dukaanka kasoo qaado — Free |
+
+"Free" is the same in both languages, as the owner wrote it. Before RC2 the
+pickup option had five spellings across the shop, the staff screens and the
+emails: "Dukaanka ka qaado: bilaash", "Dukaanka ka qaadasho", "Dukaanka ka
+soo qaado bilaash", "Ka qaadasho bilaash" and "Dukaanka ka qaadashadu waa
+bilaash". There is now one spelling:
+- the option with its price is "Store pickup — Free" / "Dukaanka kasoo qaado — Free";
+- the method's name alone is "Store pickup" / "Dukaanka kasoo qaado";
+- the pickup fee is shown as "Free" in both languages;
+- "Collect at the store in Boosaaso" is "Dukaanka Boosaaso kasoo qaado".
+
+This applies to the checkout, order confirmation, home page, menu, staff order
+page, delivery-zone settings, the order emails and the user manual. The
+built-in delivery note on the home page now starts with the same words:
+"Dukaanka kasoo qaado — Free. Kharashka gaarsiintu wuxuu ku xiran yahay
+xaafaddaada, waxaana lagu tusayaa ka hor intaadan dalbin." (A note an
+administrator already saved in Store settings is kept as it is.) Pickup costs nothing in the
+API as well (`pickupFee` is `0.00`, which the automated tests check).
+
+**Other corrections (applied):**
+- "Xaalad qalab" (Condition, inventory filter and unit record) → "Xaaladda qalabka", the definite form that other labels use ("Xaaladda", "Lambarka dalabka").
+- Password reset: "qalab kasta oo akoonkan ku jira / ku jiray" → "ku galsan / ku galsanaa", matching "Ku gal" (sign in) used everywhere else.
+
+**Reviewed and kept:**
+- "unug" no longer appears anywhere in the interface or the emails. "qalab" is used for a device throughout.
+- "telefoon" for a phone number and "taleefan" for a handset stay as decided in Phase 6J.
+
+**For native-speaker review:** "kasoo qaado" written as one word (the owner's
+spelling; "ka soo qaado" is the separated form), and "ku galsan" for "signed in".
+
+New error texts (RC2), also for native-speaker review:
+
+| English | Somali (current) |
+|---|---|
+| You already have the most unpaid orders allowed. Pay for or cancel one of them first. | Waxaad haysataa tirada ugu badan ee dalabyo aan lacagtooda la bixin. Marka hore bixi lacagta mid ka mid ah ama jooji. |
+| Your online orders that are not handed over yet already hold the most devices allowed. Collect or cancel an order first, or buy larger quantities at the store. | Dalabyadaada online ee aan weli laguu dhiibin waxay hayaan tirada ugu badan ee qalab la oggol yahay. Marka hore qaado ama jooji dalab, ama tiro badan ka iibso dukaanka. |
+| Devices and warranties / Return until (printed order summary) | Qalabka iyo dammaanadda / Celin ilaa |

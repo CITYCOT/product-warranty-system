@@ -453,7 +453,7 @@ function addDays(iso, days) {
 const wizardSteps = [
     ["Customer", "Macmiil"],
     ["Product", "Alaab"],
-    ["Unit", "Unug"],
+    ["Unit", "Qalab"],
     ["Coverage", "Daboolis"],
     ["Review", "Dib u eeg"]
 ];
@@ -485,7 +485,7 @@ function stepIndicator(current, onJump = null) {
 /** Inline unit registration (staff and managers) used inside the wizard. */
 function inlineItemForm(product, onCreated) {
     const wrapper = node("details", "inline-item-form");
-    wrapper.append(node("summary", "", localText("The unit is not listed — register it now", "Unuggu kuma jiro liiska — hadda diiwaangeli")));
+    wrapper.append(node("summary", "", localText("The unit is not listed — register it now", "Qalabku kuma jiro liiska — hadda diiwaangeli")));
     const serial = createField({ label: localText("Serial number", "Lambarka taxanaha"), name: "newSerialNumber", maxLength: 100, autocomplete: "off" });
     const imei = createField({
         label: "IMEI",
@@ -501,7 +501,7 @@ function inlineItemForm(product, onCreated) {
         if (digits !== imei.control.value) imei.control.value = digits;
     });
     const error = node("div", "form-error-slot");
-    const save = button(localText("Register unit", "Diiwaangeli unugga"), "button button-secondary");
+    const save = button(localText("Register unit", "Diiwaangeli qalabka"), "button button-secondary");
     save.addEventListener("click", async () => {
         error.replaceChildren();
         const serialValue = serial.control.value.trim();
@@ -522,7 +522,7 @@ function inlineItemForm(product, onCreated) {
             serial.control.value = "";
             imei.control.value = "";
             wrapper.open = false;
-            showToast(localText("Unit registered.", "Unugga waa la diiwaangeliyey."));
+            showToast(localText("Unit registered.", "Qalabka waa la diiwaangeliyey."));
             onCreated({ ...response.data, brand: product.brand, model: product.model, sku: product.sku, category: product.category, availability: "in_stock" });
         } catch (requestError) {
             appendError(error, requestError);
@@ -546,7 +546,7 @@ function registrationSuccess(data, state, onAnother) {
         )),
         detailGrid([
             [localText("Product", "Alaab"), productName(state.product)],
-            [localText("Unit", "Unug"), itemDescription(state.item)],
+            [localText("Unit", "Qalab"), itemDescription(state.item)],
             [localText("Status", "Xaalad"), statusBadge(data.status)],
             [localText("Coverage starts", "Dammaanaddu waxay bilaabataa"), formatDate(data.coverageStart)],
             [localText("Expires", "Wuxuu dhacayaa"), formatDate(data.expiresOn)]
@@ -568,7 +568,7 @@ async function renderWarrantyRegistration(content, user) {
     const state = { step: 0, customer: null, product: null, item: null, coverage: null };
     const shell = createCard(localText("Register a warranty", "Diiwaangeli dammaanad"), localText(
         "Follow the steps: choose the customer, the product and the exact unit sold, set the coverage, then confirm.",
-        "Raac tallaabooyinka: dooro macmiilka, alaabta iyo unugga saxda ah ee la iibiyey, deji daboolista, kadibna xaqiiji."
+        "Raac tallaabooyinka: dooro macmiilka, alaabta iyo qalabka saxda ah ee la iibiyey, deji daboolista, kadibna xaqiiji."
     ));
     shell.id = "warrantyWizard";
     const steps = node("div", "wizard-indicator");
@@ -628,7 +628,7 @@ async function renderWarrantyRegistration(content, user) {
         if (state.product) {
             productRow.append(productImage(state.product, "sm"));
             const copy = node("div");
-            copy.append(node("strong", "", productName(state.product)), node("small", "muted", state.item ? itemDescription(state.item) : localText("Unit not chosen yet", "Unugga weli lama dooran")));
+            copy.append(node("strong", "", productName(state.product)), node("small", "muted", state.item ? itemDescription(state.item) : localText("Unit not chosen yet", "Qalabka weli lama dooran")));
             productRow.append(copy);
         } else {
             productRow.append(node("p", "muted", localText("Choose the customer and the product to see the warranty here.", "Dooro macmiilka iyo alaabta si aad dammaanadda halkan ugu aragto.")));
@@ -682,13 +682,13 @@ async function renderWarrantyRegistration(content, user) {
             const picker = itemPicker({
                 productId: state.product.id,
                 availability: "eligible_for_warranty",
-                legend: localText(`Which ${productName(state.product)} unit?`, `Unuggee ${productName(state.product)}?`),
-                emptyText: localText("No unit of this product is available for a new warranty. Register the unit below.", "Unug alaabtan ah oo diyaar u ah dammaanad cusub ma jiro. Hoos ka diiwaangeli unugga.")
+                legend: localText(`Which ${productName(state.product)} unit?`, `Qalabkee ${productName(state.product)}?`),
+                emptyText: localText("No unit of this product is available for a new warranty. Register the unit below.", "Qalab alaabtan ah oo diyaar u ah dammaanad cusub ma jiro. Hoos ka diiwaangeli qalabka.")
             });
             if (state.item) picker.select(state.item);
             const help = node("p", "field-help", localText(
                 "Only units without a current warranty are listed. Units issued as replacements already carry a warranty.",
-                "Waxaa la muujiyaa oo keliya unugyada aan haysan dammaanad hadda socota. Unugyada loo bixiyey beddel ahaan horey ayay dammaanad u leeyihiin."
+                "Waxaa la muujiyaa oo keliya qalabka aan haysan dammaanad hadda socota. Qalabka loo bixiyey beddel ahaan horey ayay dammaanad u leeyihiin."
             ));
             const inline = registrationRoles.includes(user.role)
                 ? inlineItemForm(state.product, (item) => {
@@ -697,7 +697,7 @@ async function renderWarrantyRegistration(content, user) {
                 })
                 : null;
             const { row } = navRow(() => go(1), localText("Continue", "Sii wad"), () => {
-                if (!picker.validate(localText("Choose the unit that was sold.", "Dooro unugga la iibiyey."))) return;
+                if (!picker.validate(localText("Choose the unit that was sold.", "Dooro qalabka la iibiyey."))) return;
                 state.item = picker.value;
                 go(3);
             });

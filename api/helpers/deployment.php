@@ -95,9 +95,21 @@ function deploymentConfigurationErrors(): array
             break;
         }
     }
+    if (!in_array(DEMO_PAYMENTS, ['on', 'off'], true) || !in_array(ACADEMIC_DEMO_SITE, ['on', 'off'], true)) {
+        $errors[] = 'DEMO_PAYMENTS and ACADEMIC_DEMO_SITE must be on or off.';
+    }
     if (APP_ENV === 'production') {
+        if (DEMO_PAYMENTS === 'on' && ACADEMIC_DEMO_SITE !== 'on') {
+            $errors[] = 'DEMO_PAYMENTS=on in production requires ACADEMIC_DEMO_SITE=on: simulated payments are for a labelled academic demonstration only.';
+        }
         if ($scheme !== 'https') {
             $errors[] = 'Production requires an https APP_PUBLIC_URL (QR codes and email links use it).';
+        }
+        // The development defaults (database dammaanad_db, user root) are never used in production.
+        foreach (['DB_NAME', 'DB_USER'] as $name) {
+            if (trim((string) apiEnv($name, '')) === '') {
+                $errors[] = 'Production requires ' . $name . ' to be set (environment or private settings file).';
+            }
         }
         foreach (CORS_ALLOWED_ORIGINS as $origin) {
             if ($origin === '*' || !str_starts_with(strtolower($origin), 'https://')) {
@@ -127,9 +139,17 @@ function deploymentConfigurationWarnings(): array
         if (in_array($host, ['localhost', '127.0.0.1', '::1'], true)) {
             $warnings[] = 'APP_PUBLIC_URL points to this computer: phones and email recipients cannot open it.';
         }
-        if ((int) (getenv('HSTS_MAX_AGE') ?: 0) <= 0) {
+        if (DEMO_PAYMENTS === 'on') {
+            $warnings[] = 'Simulated payments are on (academic demonstration). Turn DEMO_PAYMENTS off before any real trading.';
+        }
+        if ((int) (apiEnv('HSTS_MAX_AGE') ?: 0) <= 0) {
             $warnings[] = 'HSTS_MAX_AGE is not set: browsers are not told to insist on https (enable it once https works everywhere).';
         }
+    }
+    if (MAIL_MESSAGE_TIME_LIMIT < MAIL_MESSAGE_TIME_LIMIT_REQUESTED) {
+        // RC2: one message must fit into a run, or no run would ever start one.
+        $warnings[] = 'MAIL_MESSAGE_TIME_LIMIT is lowered from ' . MAIL_MESSAGE_TIME_LIMIT_REQUESTED . ' to ' . MAIL_MESSAGE_TIME_LIMIT
+            . ' seconds so that one message fits into OUTBOX_TIME_BUDGET and CRON_TIME_BUDGET (with 5 seconds to spare).';
     }
     return $warnings;
 }

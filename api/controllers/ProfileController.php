@@ -62,6 +62,12 @@ final class ProfileController
                 $userFields['email'] = $email;
             }
             updateColumns($this->pdo, 'users', $userId, $userFields);
+            if ($emailChanges && storefrontEnabled($this->pdo)) {
+                // Phase 6D: a new sign-in email must be confirmed again; open links for the old one stop working.
+                $this->pdo->prepare('UPDATE users SET email_verified_at = NULL WHERE id = :id')->execute(['id' => $userId]);
+                $this->pdo->prepare('UPDATE email_verification_tokens SET invalidated_at = UTC_TIMESTAMP() WHERE user_id = :id AND used_at IS NULL AND invalidated_at IS NULL')
+                    ->execute(['id' => $userId]);
+            }
 
             if ($customerId !== null) {
                 $customerFields = [];

@@ -6,6 +6,7 @@ declare(strict_types=1);
  *
  *   php cli/catalog_seed.php plan      [--apply] [--confirm-database=NAME] [--json]
  *   php cli/catalog_seed.php fixtures  [--apply] [--confirm-database=NAME] [--json]
+ *   php cli/catalog_seed.php store     [--apply] [--confirm-database=NAME] [--json]
  *
  *   plan      database/catalog/catalog_plan.json: the 47 store models (names,
  *             brands, categories, SKUs) as unpublished drafts without
@@ -14,6 +15,12 @@ declare(strict_types=1);
  *   fixtures  database/catalog/fixtures.json: a small, entirely fictional set
  *             (brand "Sample ...") with variants, demonstration prices and
  *             synthetic units, for functional tests and screenshots.
+ *   store     database/catalog/store_catalog.json (Phase 6C): the same 47
+ *             models with specifications from manufacturer sources, variants
+ *             with DEMONSTRATION prices and store warranty periods, synthetic
+ *             stock units (test-range IMEIs), published; plus the labelled demo
+ *             delivery zones (migration 011) and the licensed product photos
+ *             listed in database/catalog/images/manifest.json, if present.
  *
  * Without --apply nothing is written: the tool lists what it would create or
  * reuse. Running it again changes nothing that already exists: brands are
@@ -23,26 +30,27 @@ declare(strict_types=1);
  *
  * Safety: the protected databases dammaanad_db and dammaanad_test are refused
  * unless --confirm-database repeats the exact name (the check happens before
- * connecting). Needs migrations 007-009. Configuration: the API's environment
+ * connecting); a test run (APP_ENV=test) never uses them. Needs migrations 007-009. Configuration: the API's environment
  * variables (DB_NAME and the other DB_* settings).
  */
 
 require __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/../api/helpers/catalog.php';
 require_once __DIR__ . '/../api/helpers/inventory.php';
-
-const CATALOG_SEED_PROTECTED = ['dammaanad_db', 'dammaanad_test'];
+require_once __DIR__ . '/../api/helpers/images.php';
 
 $options = cliOptions($argv);
 $set = $options['_'][0] ?? '';
-if (!in_array($set, ['plan', 'fixtures'], true)) {
-    cliFail('Usage: php cli/catalog_seed.php plan|fixtures [--apply] [--confirm-database=NAME] [--json]', 2);
+if (!in_array($set, ['plan', 'fixtures', 'store'], true)) {
+    cliFail('Usage: php cli/catalog_seed.php plan|fixtures|store [--apply] [--confirm-database=NAME] [--json]', 2);
 }
-if (in_array(strtolower(DB_NAME), CATALOG_SEED_PROTECTED, true) && ($options['confirm-database'] ?? null) !== DB_NAME) {
-    cliFail('Refusing to use the protected database ' . DB_NAME . '. Repeat its exact name with --confirm-database to proceed.', 2);
-}
+cliGuardProtectedDatabase($options);
 $apply = isset($options['apply']);
-$file = dirname(__DIR__) . '/database/catalog/' . ($set === 'plan' ? 'catalog_plan.json' : 'fixtures.json');
+$file = dirname(__DIR__) . '/database/catalog/' . match ($set) {
+    'plan' => 'catalog_plan.json',
+    'store' => 'store_catalog.json',
+    default => 'fixtures.json',
+};
 try {
     $data = json_decode((string) file_get_contents($file), true, 64, JSON_THROW_ON_ERROR);
 } catch (JsonException) {
@@ -64,9 +72,16 @@ function runCatalogSeed(PDO $pdo, string $set, array $data, bool $apply): array
 {
     $report = ['brands' => ['created' => 0, 'existing' => 0], 'products' => ['created' => 0, 'reused' => 0, 'linked' => 0],
         'variants' => ['created' => 0, 'existing' => 0], 'units' => ['created' => 0, 'existing' => 0]];
+    if ($set === 'store') {
+        $report['deliveryZones'] = ['created' => 0, 'existing' => 0, 'skipped' => 0];
+        $report['images'] = ['created' => 0, 'existing' => 0, 'missing' => 0];
+    }
     $categories = array_column($pdo->query('SELECT id, slug, name_en FROM catalog_categories')->fetchAll(), null, 'slug');
     $work = function () use ($pdo, $set, $data, $apply, $categories, &$report): void {
         $brandIds = [];
+        // The product each catalog SKU resolved to (an existing product may be
+        // reused by brand and model under another SKU); the photos follow it.
+        $productIds = [];
         foreach ($data['products'] ?? [] as $entry) {
             $brandName = (string) $entry['brand'];
             if (!isset($brandIds[$brandName])) {
@@ -77,7 +92,8 @@ function runCatalogSeed(PDO $pdo, string $set, array $data, bool $apply): array
                 throw new RuntimeException('Unknown category ' . $entry['category'] . ' for ' . $entry['sku'] . '.');
             }
             $productId = seedProduct($pdo, $entry, $brandIds[$brandName], $brandName, $category, $apply, $report);
-            if ($set !== 'fixtures') {
+            $productIds[(string) $entry['sku']] = $productId;
+            if ($set === 'plan') {
                 continue;
             }
             foreach ($entry['variants'] ?? [] as $variant) {
@@ -96,6 +112,10 @@ function runCatalogSeed(PDO $pdo, string $set, array $data, bool $apply): array
                         ->execute(['id' => $productId]);
                 }
             }
+        }
+        if ($set === 'store') {
+            seedDeliveryZones($pdo, $data['deliveryZones'] ?? [], $apply, $report);
+            seedProductImages($pdo, $apply, $report, $productIds);
         }
         if ($apply) {
             writeAudit($pdo, null, 'catalog.seed_applied', 'catalog', null, ['set' => $set] + $report);
@@ -152,6 +172,13 @@ function seedProduct(PDO $pdo, array $entry, ?int $brandId, string $brandName, a
         $report['products']['reused']++;
         if (!$apply) {
             return (int) $existing['id'];
+        }
+        // A plan draft created under a short model name gets the official one
+        // (only while it still carries exactly the former plan name).
+        if (isset($entry['formerModel'])) {
+            $formerName = $brandName . ' ' . $entry['formerModel'];
+            $pdo->prepare('UPDATE products SET model = :model, name = :name WHERE id = :id AND model = :former AND (name IS NULL OR name = :former_name)')
+                ->execute(['model' => $entry['model'], 'name' => $name, 'id' => $existing['id'], 'former' => $entry['formerModel'], 'former_name' => $formerName]);
         }
         // Reused product: only empty catalog fields are filled; sku, brand,
         // model, category text and description are never changed.
@@ -226,12 +253,13 @@ function seedVariant(PDO $pdo, ?int $productId, array $variant, bool $apply, arr
     $sale = parseMoneyCents($variant['salePrice'] ?? null, 'salePrice', false);
     assertValidSalePrice($list, $sale);
     $pdo->prepare(
-        'INSERT INTO product_variants (product_id, sku, item_condition, ram_gb, storage_gb, processor, list_price, sale_price, price_is_demo, low_stock_threshold)
-         VALUES (:product, :sku, :condition, :ram, :storage, :processor, :list, :sale, 1, :threshold)'
+        'INSERT INTO product_variants (product_id, sku, item_condition, ram_gb, storage_gb, processor, list_price, sale_price, price_is_demo, warranty_days, low_stock_threshold)
+         VALUES (:product, :sku, :condition, :ram, :storage, :processor, :list, :sale, 1, :warranty, :threshold)'
     )->execute([
         'product' => $productId, 'sku' => $variant['sku'], 'condition' => $variant['condition'] ?? 'new',
         'ram' => $variant['ramGb'] ?? null, 'storage' => $variant['storageGb'] ?? null, 'processor' => $variant['processor'] ?? null,
-        'list' => centsToDecimal($list), 'sale' => centsToDecimal($sale), 'threshold' => (int) ($variant['lowStockThreshold'] ?? 2),
+        'list' => centsToDecimal($list), 'sale' => centsToDecimal($sale), 'warranty' => isset($variant['warrantyDays']) ? (int) $variant['warrantyDays'] : null,
+        'threshold' => (int) ($variant['lowStockThreshold'] ?? 2),
     ]);
     return (int) $pdo->lastInsertId();
 }
@@ -261,4 +289,95 @@ function seedUnit(PDO $pdo, ?int $productId, ?int $variantId, array $unit, bool 
          VALUES (:product, :variant, :serial, :imei, :secondary, :color, \'in_stock\', \'supplier\', UTC_TIMESTAMP())'
     )->execute(['product' => $productId, 'variant' => $variantId, 'serial' => $serial, 'imei' => $imei, 'secondary' => $secondary, 'color' => $unit['color'] ?? null]);
     recordInventoryEvent($pdo, (int) $pdo->lastInsertId(), 'received', null, 'in_stock', 'Synthetic fixture unit (catalog seed).', null);
+}
+
+/** Labelled demonstration delivery zones (matched by English name; needs migration 011). */
+function seedDeliveryZones(PDO $pdo, array $zones, bool $apply, array &$report): void
+{
+    if (!storefrontEnabled($pdo)) {
+        $report['deliveryZones']['skipped'] = count($zones);
+        return;
+    }
+    $find = $pdo->prepare('SELECT id FROM delivery_zones WHERE name_en = :name');
+    foreach ($zones as $zone) {
+        $find->execute(['name' => $zone['nameEn']]);
+        if ($find->fetchColumn() !== false) {
+            $report['deliveryZones']['existing']++;
+            continue;
+        }
+        $report['deliveryZones']['created']++;
+        if ($apply) {
+            $pdo->prepare('INSERT INTO delivery_zones (name_en, name_so, fee, is_active, is_demo, sort_order) VALUES (:en, :so, :fee, 1, 1, :sort)')
+                ->execute(['en' => $zone['nameEn'], 'so' => $zone['nameSo'], 'fee' => centsToDecimal((int) parseMoneyCents($zone['fee'], 'fee', true, true)), 'sort' => (int) ($zone['sortOrder'] ?? 0)]);
+        }
+    }
+}
+
+/**
+ * Licensed product photos (database/catalog/images/manifest.json): each entry
+ * names a product SKU, the prepared WebP files and the licence credit. Files
+ * are copied into the product image directory under content-derived names, so
+ * a second run finds them and changes nothing. The names have the same form as
+ * the upload API's (<32 hex>.webp and <32 hex>-thumb.webp), which the upload
+ * folder's .htaccess serves and the catalog screen's image removal deletes.
+ */
+function seedProductImages(PDO $pdo, bool $apply, array &$report, array $productIds = []): void
+{
+    $base = dirname(__DIR__) . '/database/catalog/images';
+    $manifestFile = $base . '/manifest.json';
+    if (!is_file($manifestFile)) {
+        return;
+    }
+    $manifest = json_decode((string) file_get_contents($manifestFile), true, 64, JSON_THROW_ON_ERROR);
+    $product = $pdo->prepare('SELECT id FROM products WHERE sku = :sku');
+    $exists = $pdo->prepare('SELECT COUNT(*) FROM product_images WHERE file_name = :file');
+    $hasPrimary = $pdo->prepare('SELECT COUNT(*) FROM product_images WHERE product_id = :id AND is_primary = 1');
+    $nextOrder = $pdo->prepare('SELECT COALESCE(MAX(sort_order) + 1, 0) FROM product_images WHERE product_id = :id');
+    foreach ($manifest['images'] ?? [] as $image) {
+        $source = $base . '/' . basename((string) $image['file']);
+        $thumb = $base . '/' . basename((string) $image['thumb']);
+        if (!is_file($source) || !is_file($thumb)) {
+            $report['images']['missing']++;
+            continue;
+        }
+        $imageId = substr(hash_file('sha256', $source), 0, 32);
+        $fileName = $imageId . '.webp';
+        $thumbName = $imageId . '-thumb.webp';
+        $exists->execute(['file' => $fileName]);
+        if ((int) $exists->fetchColumn() > 0) {
+            $report['images']['existing']++;
+            continue;
+        }
+        $report['images']['created']++;
+        if (!$apply) {
+            continue;
+        }
+        $productId = $productIds[(string) $image['sku']] ?? null;
+        if ($productId === null) {
+            $product->execute(['sku' => $image['sku']]);
+            $productId = $product->fetchColumn();
+        }
+        if ($productId === false || $productId === null) {
+            throw new RuntimeException('Image manifest names an unknown product ' . $image['sku'] . '.');
+        }
+        $directory = productImageDirectory();
+        foreach ([[$source, $fileName], [$thumb, $thumbName]] as [$from, $to]) {
+            if (!is_file($directory . DIRECTORY_SEPARATOR . $to) && !copy($from, $directory . DIRECTORY_SEPARATOR . $to)) {
+                throw new RuntimeException('Could not copy ' . basename($from) . ' into the product image directory.');
+            }
+        }
+        $hasPrimary->execute(['id' => (int) $productId]);
+        $nextOrder->execute(['id' => (int) $productId]);
+        $size = getimagesize($source);
+        $pdo->prepare(
+            'INSERT INTO product_images (product_id, file_name, thumb_file_name, mime_type, width, height, byte_size, alt_en, alt_so, sort_order, is_primary, source_note)
+             VALUES (:product, :file, :thumb, \'image/webp\', :width, :height, :bytes, :alt_en, :alt_so, :sort, :primary, :credit)'
+        )->execute([
+            'product' => (int) $productId, 'file' => $fileName, 'thumb' => $thumbName,
+            'width' => (int) ($size[0] ?? 0), 'height' => (int) ($size[1] ?? 0), 'bytes' => (int) filesize($source),
+            'alt_en' => mb_substr((string) $image['altEn'], 0, 200), 'alt_so' => mb_substr((string) $image['altSo'], 0, 200),
+            'sort' => (int) $nextOrder->fetchColumn(), 'primary' => (int) $hasPrimary->fetchColumn() === 0 ? 1 : 0,
+            'credit' => mb_substr((string) $image['credit'], 0, 255),
+        ]);
+    }
 }

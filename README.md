@@ -765,6 +765,139 @@ when an IMEI is used in both columns, and its verification is exact in both
 directions. API integration: 816 passed, 0 failed (17 new checks). See
 `docs/API_TESTS.md` ("Phase 6B finalization").
 
+## Lab 06 Phases 6C–6L — store, sales, returns and deployment preparation
+
+The warranty system stays at the centre: a device gets its warranty only
+when it is **paid and handed over**, and every earlier feature (claims,
+repairs, replacements, QR verification, notifications) works as before.
+Payments and refunds are **simulated** (no money moves, no payment details
+are collected). Prices are demonstration prices in USD; there is no VAT.
+
+What changed:
+
+- **Shop (landing page):** the public shop at `/lab3/web/` with search,
+  filters, sorting, product pages with variants and credited photos (30 of
+  47 models; the others show a neutral drawing), wishlist, comparison and
+  cart. Somali is the default for a new visitor; a saved language is kept.
+  Light and dark, 360 px to 1920 px.
+- **Customer accounts:** registration with email confirmation, a dashboard
+  with orders, devices and warranties, claims and returns, and a one-time
+  code to link a purchase made in the store.
+- **Checkout and orders:** free store pickup or delivery to a neighbourhood
+  zone (administrator-configured demonstration fees). The server
+  recalculates every price. Units are reserved for 24 hours; a customer may
+  hold at most 3 unpaid online orders.
+- **Simulated payments:** EVC Plus, ZAAD and eDahab (success, failure,
+  cancellation, pending) and Pay at the store. Refunds are recorded by
+  managers; a paid order that is still open is refunded by cancelling it.
+- **Point of sale:** staff sell in the store; a discount over 5% per device
+  waits for a manager.
+- **Hand-over:** starts each device's warranty and QR code.
+- **Returns:** within 7 days of hand-over, decided by a manager, then
+  inspected and refunded or exchanged. A faulty returned unit goes back on
+  sale only by a manager.
+- **Reports:** sales report and CSV (paid orders only, marked as
+  demonstration data).
+- **Database:** migrations 011–014 (additive, each with a tested rollback).
+  See [database/migrations/README.md](database/migrations/README.md) and
+  [docs/DATABASE_DESIGN.md](docs/DATABASE_DESIGN.md).
+- **API:** storefront, account, orders, payments, point of sale, returns,
+  store settings and sales report endpoints. See
+  [docs/API_DESIGN.md](docs/API_DESIGN.md) and
+  [docs/ROLE_PERMISSIONS.md](docs/ROLE_PERMISSIONS.md).
+
+Commands (run only against a database you mean to change; the protected
+databases are refused):
+
+```text
+php cli/create_admin.php --email=... --name=...   # first administrator
+php cli/catalog_seed.php store                    # dry run: 47 models, prices, photos, demo zones
+php cli/catalog_seed.php store --apply
+php cli/orders.php expire                         # cancel orders whose reservation ended
+```
+
+Deployment package (prepared, **not deployed**):
+`php -d extension=zip deploy/build_package.php <output.zip>` builds the
+upload for the LXI hosting: a private folder, the public folder, a database
+install script without `CREATE DATABASE` or `USE`, optional triggers and
+checksums. See [deploy/DEPLOY-LXI.md](deploy/DEPLOY-LXI.md).
+
+New guides: [User manual](docs/USER_MANUAL.md),
+[Administrator guide](docs/ADMIN_GUIDE.md),
+[Local installation](docs/INSTALL.md),
+[Known limitations](docs/LIMITATIONS.md),
+[Presentation script](docs/PRESENTATION_SCRIPT.md),
+[Photo credits](docs/IMAGE_CREDITS.md),
+[Somali wording review](docs/SOMALI_REVIEW.md).
+
+| Check (disposable `test` database, synthetic data) | Result |
+|---|---|
+| `php -l` | 84 files, 0 errors |
+| `tests/run.php` | 183 passed, 0 failed, 0 skipped (the email template check is now an exact list of 15 templates in both languages) |
+| `tests/api_integration.php` (Phases 5C–6K, the deployment package, a fresh install from the package, migrations 001–014 with upgrade and rollback) | 1156 passed, 0 failed (816 at the end of Phase 6B) |
+| `tests/frontend.html` | 300 passed in Edge, 300 in Firefox |
+| `tests/postman_replay.php` | 163 requests, 170 tests: 169 passed, 1 skipped (HttpOnly cookie not readable in a browser), 0 failed (137 tests before; new folder "StoreAndOrders (Phase 6C-6H)") |
+| `tests/keyboard_check.php` | 92 passed, 0 failed |
+| `tests/print_check.php` | Edge 50, Firefox 36 passed, 0 failed (42 and 30 before; new: order summary of an in-store sale) |
+| `tests/data_audit.php` | 11 passed, 0 failed |
+| `tests/e2e_replay.php`, headless Edge | 2627 passed, 1 failed (`1920px chart fills its card`: the intermittent headless-Edge timing failure explained in [docs/API_TESTS.md](docs/API_TESTS.md)); 0 integrity findings; 0 PHP warnings (2343 before; new group `phase6c`: 205) |
+| `tests/e2e_replay.php`, headless Firefox | 2628 passed, 0 failed; 0 integrity findings; 0 PHP warnings |
+
+Details: [docs/API_TESTS.md](docs/API_TESTS.md) ("Phases 6C–6L verification").
+
+Not done: deployment to the hosting; SMTP, cron and the `TRIGGER` privilege
+on the hosting are unverified; no real email was sent; no Safari, iOS or
+Android testing; the Somali wording still needs a native-speaker review; 17
+models have no licensed photo. See [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
+
+## RC2 — final engineering audit and corrections (25 December 2026)
+
+A review of Phases 6B–6L before release. Nothing was committed, pushed or
+deployed, no real email was sent, and no real payment was processed.
+
+Corrections (details and root causes:
+[docs/API_TESTS.md](docs/API_TESTS.md), "RC2 verification"):
+
+- **Dashboard chart:** it now sizes itself the moment it is shown, instead of waiting for a rendered frame. That wait was the cause of the intermittent headless-Edge failure. It passed 10 of 10 runs in Edge and 3 of 3 in Firefox.
+- **Security:**
+  - sign-in accepts JSON only (no login CSRF);
+  - an address without an account is throttled like an existing one;
+  - an administrator's change of an email needs a new confirmation;
+  - the confirmation email no longer repeats the typed name;
+  - one customer's online orders that are not handed over yet may hold at most 10 devices, paid or not (`MAX_OPEN_ONLINE_UNITS`).
+- **Command-line tools:** every tool that changes data refuses `dammaanad_db` and `dammaanad_test` unless the name is given explicitly. The existing Windows notification task keeps working, because it sets `DB_NAME` itself.
+- **Email:** authenticated SMTP with verified TLS only, and the sender must be the sign-in mailbox. Each message has a hard time limit (`MAIL_MESSAGE_TIME_LIMIT`), and each outbox run has a time budget. Retries keep the same Message-ID; delivery is at least once. The LXI values confirmed by the provider are in `deploy/settings.example.php`; only the password is missing.
+- **One scheduled task:** `php cli/cron.php` runs order expiry, the daily reminders (from 07:00 Somalia time), the daily clean-up and the email queue within 40 seconds. A lock prevents overlap, and a state file catches up missed days. `--dry-run` shows the plan. See [deploy/DEPLOY-LXI.md](deploy/DEPLOY-LXI.md), step 8.
+- **Returns:** the "closed" filter lists every finished return.
+- **Wording:** the owner's "Dukaanka kasoo qaado — Free" / "Store pickup — Free" is used everywhere, and pickup costs nothing in the API too. The printed order summary now lists each device with its IMEI or serial number, the warranty reference and dates, and the return limit.
+- **Photos:** 32 of 47 models (Galaxy S22 and MacBook Air M2 added after review; three candidates rejected). See [docs/IMAGE_CREDITS.md](docs/IMAGE_CREDITS.md).
+
+```text
+php cli/cron.php --dry-run          # what the scheduled task would do now; changes nothing
+php cli/cron.php                    # one run (exit 0 ok, 1 step failed, 2 usage/config, 3 busy)
+php cli/check_config.php --db       # configuration check, prints no passwords
+```
+
+| Check (disposable `test` database, synthetic data) | Result |
+|---|---|
+| `php -l` | 88 files, 0 errors |
+| `tests/run.php` | 183 passed, 0 failed |
+| `tests/api_integration.php` | 1199 passed, 0 failed (1156 before RC2) |
+| `tests/frontend.html` | 313 passed in Edge, 313 in Firefox |
+| `tests/postman_replay.php` | 169 passed, 1 skipped, 0 failed |
+| `tests/keyboard_check.php` | 92 passed, 0 failed |
+| `tests/print_check.php` | Edge 51, Firefox 37 passed, 0 failed |
+| `tests/data_audit.php` | 11 passed, 0 failed |
+| `tests/e2e_replay.php`, headless Edge | 2680 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; data audit after the run: 0 findings) |
+| `tests/e2e_replay.php`, headless Firefox | 2680 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; data audit after the run: 0 findings) |
+| Deployment package, isolated audit of the delivered RC2 archive | 31 passed, 0 failed |
+
+Still not verified: anything on the LXI hosting (email sending, the
+scheduled task, the `TRIGGER` privilege, visitor addresses behind a proxy).
+Also not verified: Safari and real phones, and a native-speaker review of
+the Somali. See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) and
+[docs/MANUAL_VERIFICATION.md](docs/MANUAL_VERIFICATION.md).
+
 ## Lab 05 testing report — human-reported, 2026-12-22
 
 - All **56 Postman requests** reportedly returned their expected HTTP status

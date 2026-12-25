@@ -6,17 +6,24 @@ function e(string $value): string
     return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-$pageInput = $_GET['page'] ?? 'dashboard';
+// Phase 6C: the public shop is the landing page; the workspace stays at ?page=dashboard.
+$storePages = ['home', 'shop', 'product', 'compare', 'wishlist', 'cart', 'checkout', 'order', 'register', 'verify-email'];
+$pageInput = $_GET['page'] ?? 'home';
 $page = is_string($pageInput) && in_array(
     $pageInput,
-    ['login', 'forgot-password', 'reset-password', 'dashboard', 'module', 'verify', 'forbidden', 'not-found'],
+    array_merge(['login', 'forgot-password', 'reset-password', 'dashboard', 'module', 'verify', 'forbidden', 'not-found'], $storePages),
     true
 ) ? $pageInput : 'not-found';
+$isStorePage = in_array($page, $storePages, true);
 $supportedModules = [
     'customers', 'products', 'warranty-registration', 'warranty-lookup',
     'qr-verification', 'claims', 'repairs', 'replacements', 'reports',
     'users-and-roles', 'settings', 'my-warranties', 'submit-claim',
     'claim-tracking', 'profile', 'notifications', 'catalog', 'inventory',
+    // Phase 6E-6I: orders, point of sale, returns, sales reports, store
+    // settings, purchase-link reviews and the customer's own areas.
+    'orders', 'pos', 'returns', 'sales-reports', 'store-settings', 'link-reviews',
+    'my-orders', 'my-devices', 'my-addresses', 'link-purchase',
 ];
 $moduleInput = $_GET['module'] ?? '';
 $module = is_string($moduleInput) && in_array($moduleInput, $supportedModules, true)
@@ -62,23 +69,25 @@ if ($hstsSeconds > 0 && $servedOverHttps) {
 }
 ?>
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="so" data-theme="light">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b1f3a">
-    <meta name="description" content="Dammaanad digital product warranty management">
-<?php if ($page === 'forgot-password' || $page === 'reset-password'): ?>
+    <meta name="description" content="<?= $isStorePage ? 'Dammaanad Electronics, Boosaaso: smartphones and laptops with a digital store warranty' : 'Dammaanad digital product warranty management' ?>">
+<?php if ($page === 'forgot-password' || $page === 'reset-password' || $page === 'verify-email'): ?>
     <!-- Recovery pages: never send this address (or a reset link) as a Referer. -->
     <meta name="referrer" content="no-referrer">
     <meta name="robots" content="noindex">
 <?php endif; ?>
-    <title>Dammaanad | Product Warranty Management</title>
+    <title><?= $isStorePage ? 'Dammaanad Electronics | Taleefanno iyo laabtoobyo leh dammaanad' : 'Dammaanad | Product Warranty Management' ?></title>
     <link rel="icon" href="assets/images/brand-mark.svg" type="image/svg+xml">
     <script>
         // Apply the saved theme before the first paint, so dark mode never
         // flashes light while the modules load (same rule as initializePreferences).
         try {
+            // Somali is the default language for new visitors (Phase 6C); a saved choice is kept.
+            document.documentElement.lang = localStorage.getItem("dammaanad-language") === "en" ? "en" : "so";
             const savedTheme = localStorage.getItem("dammaanad-theme");
             const darkTheme = savedTheme === "dark" || (savedTheme !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
             document.documentElement.dataset.theme = darkTheme ? "dark" : "light";
@@ -87,6 +96,7 @@ if ($hstsSeconds > 0 && $servedOverHttps) {
         }
     </script>
     <link rel="stylesheet" href="assets/css/app.css">
+    <link rel="stylesheet" href="assets/css/store.css">
     <script>
         window.DAMMAANAD_CONFIG = Object.freeze({
             apiBaseUrl: <?= json_encode($apiBase, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
@@ -129,9 +139,11 @@ if ($hstsSeconds > 0 && $servedOverHttps) {
     <nav id="mobileNav" class="mobile-bottom-nav" aria-label="Mobile navigation"></nav>
 <?php elseif ($page === 'verify'): ?>
     <?php require __DIR__ . '/partials/public-verify.php'; ?>
+<?php elseif ($isStorePage): ?>
+    <?php require __DIR__ . '/partials/store.php'; ?>
 <?php else: ?>
     <main class="state-page">
-        <a class="brand brand-dark" href="?page=dashboard" aria-label="Dammaanad home">
+        <a class="brand brand-dark" href="?page=home" aria-label="Dammaanad home">
             <img src="assets/images/brand-mark.svg" alt="" width="42" height="42">
             <span>Dammaanad</span>
         </a>

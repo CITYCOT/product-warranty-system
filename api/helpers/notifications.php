@@ -25,23 +25,29 @@ require_once __DIR__ . '/email_templates.php';
  * language, and emails are rendered from templates in the recipient's language.
  */
 
-const NOTIFICATION_CATEGORIES = ['security', 'account', 'system', 'warranty', 'reminder', 'claim', 'repair', 'replacement'];
+// "order" (Phase 6E-6H: orders, payments, returns) exists once migration 012 is applied.
+const NOTIFICATION_CATEGORIES = ['security', 'account', 'system', 'warranty', 'reminder', 'claim', 'repair', 'replacement', 'order'];
 
 /** Categories a role can receive, and the channels offered for each. Security is mandatory and not listed. */
 function notificationCategoriesForRole(string $role): array
 {
-    return match ($role) {
+    $categories = match ($role) {
         'customer' => [
             'warranty' => ['in_app', 'email'],
             'reminder' => ['in_app', 'email'],
             'claim' => ['in_app', 'email'],
             'repair' => ['in_app', 'email'],
             'replacement' => ['in_app', 'email'],
+            'order' => ['in_app', 'email'],
         ],
-        'staff', 'manager' => ['claim' => ['in_app'], 'replacement' => ['in_app']],
+        'staff', 'manager' => ['claim' => ['in_app'], 'replacement' => ['in_app'], 'order' => ['in_app']],
         'administrator' => ['account' => ['in_app'], 'system' => ['in_app']],
         default => [],
     };
+    if (isset($categories['order']) && !ordersEnabled(schemaConnection())) {
+        unset($categories['order']);
+    }
+    return $categories;
 }
 
 /** Default when a person has not saved a choice: in-app on; email on for a customer's own records. */
@@ -113,7 +119,7 @@ function notify(PDO $pdo, array $recipients, string $type, string $category, str
     if (!in_array($category, NOTIFICATION_CATEGORIES, true)) {
         throw new InvalidArgumentException('Unknown notification category.');
     }
-    if (!notificationsEnabled($pdo)) {
+    if (!notificationsEnabled($pdo) || ($category === 'order' && !ordersEnabled($pdo))) {
         return;
     }
     $seen = [];
@@ -191,12 +197,21 @@ function outboxBackoffSeconds(int $attempts): int
  * same row. A failure schedules a retry with back-off; after MAIL_MAX_ATTEMPTS
  * the row is marked failed and administrators are told. The Message-ID is the
  * same for every attempt of a row. Returns counts.
+ *
+ * RC2: with a $deadline (absolute microtime) a new message is only started while
+ * a whole MAIL_MESSAGE_TIME_LIMIT still fits before it; rows not started are
+ * counted as "waiting" and stay untouched for the next run. Delivery is at least
+ * once, not exactly once: when a server stops answering after receiving the text
+ * of a message, the row is retried with the same Message-ID.
  */
-function processOutbox(PDO $pdo, int $limit = 50, bool $dryRun = false): array
+function processOutbox(PDO $pdo, int $limit = 50, bool $dryRun = false, ?float $deadline = null): array
 {
-    $counts = ['due' => 0, 'sent' => 0, 'retry' => 0, 'failed' => 0];
-    // Rows left in "sending" by a worker that stopped mid-way are retried
-    // after their lock expires (at-least-once; the Message-ID stays the same).
+    $counts = ['due' => 0, 'sent' => 0, 'retry' => 0, 'failed' => 0, 'waiting' => 0];
+    // Time one message may need before the deadline: the SMTP limit, or a moment for capture.
+    $reserve = MAIL_TRANSPORT === 'smtp' ? (float) MAIL_MESSAGE_TIME_LIMIT : 2.0;
+    // Rows left in "sending" by a worker that stopped mid-way (killed, or stopped by the
+    // hosting's time limit) are retried after their 5-minute claim expires (at-least-once;
+    // the Message-ID stays the same).
     $due = $pdo->prepare(
         "SELECT id FROM email_outbox
          WHERE body_html IS NOT NULL AND (
@@ -210,9 +225,13 @@ function processOutbox(PDO $pdo, int $limit = 50, bool $dryRun = false): array
     if ($dryRun) {
         return $counts;
     }
-    foreach ($ids as $id) {
+    foreach ($ids as $position => $id) {
+        if ($deadline !== null && microtime(true) + $reserve > $deadline) {
+            $counts['waiting'] = count($ids) - $position;
+            break; // not enough time left for one more message: the next run continues
+        }
         $claim = $pdo->prepare(
-            "UPDATE email_outbox SET status = 'sending', attempts = attempts + 1, locked_until = UTC_TIMESTAMP() + INTERVAL 10 MINUTE
+            "UPDATE email_outbox SET status = 'sending', attempts = attempts + 1, locked_until = UTC_TIMESTAMP() + INTERVAL 5 MINUTE
              WHERE id = :id AND body_html IS NOT NULL
                AND ((status = 'pending' AND next_attempt_at <= UTC_TIMESTAMP()) OR (status = 'sending' AND locked_until < UTC_TIMESTAMP()))"
         );
@@ -297,8 +316,10 @@ function reminderOffsetFor(int $daysLeft, array $offsets): ?int
  * expired). Each (warranty, offset, expiry date) is recorded once in
  * warranty_reminders, so running the command twice sends nothing new.
  * $dryRun lists what would be sent and writes nothing.
+ * RC2: with a $deadline (absolute microtime) the loop stops when it is reached;
+ * 'complete' is then false and the next run continues (nothing is sent twice).
  */
-function processReminders(PDO $pdo, string $today, bool $dryRun = false): array
+function processReminders(PDO $pdo, string $today, bool $dryRun = false, ?float $deadline = null): array
 {
     $offsets = reminderOffsets();
     $comparison = WARRANTY_DATE_BOUNDARY === 'inclusive' ? '>=' : '>';
@@ -312,8 +333,12 @@ function processReminders(PDO $pdo, string $today, bool $dryRun = false): array
          ORDER BY w.expires_on, w.id"
     );
     $statement->execute(['today' => $today, 'last' => addCalendarDays($today, max($offsets))]);
-    $result = ['date' => $today, 'offsets' => $offsets, 'considered' => 0, 'sent' => 0, 'alreadySent' => 0, 'noRecipient' => 0, 'items' => []];
+    $result = ['date' => $today, 'offsets' => $offsets, 'considered' => 0, 'sent' => 0, 'alreadySent' => 0, 'noRecipient' => 0, 'items' => [], 'complete' => true];
     foreach ($statement->fetchAll() as $warranty) {
+        if ($deadline !== null && microtime(true) >= $deadline) {
+            $result['complete'] = false;
+            break;
+        }
         $result['considered']++;
         $daysLeft = calendarDaysBetween($today, (string) $warranty['expires_on']);
         if (WARRANTY_DATE_BOUNDARY === 'exclusive') {

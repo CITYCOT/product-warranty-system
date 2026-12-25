@@ -175,6 +175,46 @@
             "key": "testReplacementQrToken",
             "value": "",
             "type": "string"
+        },
+        {
+            "key": "storeCategoryId",
+            "value": ""
+        },
+        {
+            "key": "storeBrandId",
+            "value": ""
+        },
+        {
+            "key": "storeProductId",
+            "value": ""
+        },
+        {
+            "key": "storeProductSlug",
+            "value": ""
+        },
+        {
+            "key": "storeVariantId",
+            "value": ""
+        },
+        {
+            "key": "storeUnitId",
+            "value": ""
+        },
+        {
+            "key": "storeZoneId",
+            "value": ""
+        },
+        {
+            "key": "storeOrderId",
+            "value": ""
+        },
+        {
+            "key": "storeWarrantyId",
+            "value": ""
+        },
+        {
+            "key": "storeUnitSerial",
+            "value": ""
         }
     ],
     "item": [
@@ -4806,6 +4846,1162 @@
                                     "pm.test('exports need a signed-in manager or administrator', function () {",
                                     "  pm.response.to.have.status(401);",
                                     "  pm.expect(pm.response.json().error.code).to.eql('UNAUTHENTICATED');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "name": "StoreAndOrders (Phase 6C-6H)",
+            "description": "Phase 6C-6H: catalog to warranty in one flow. Payments are simulated; prices, zones and units are synthetic.",
+            "item": [
+                {
+                    "name": "Store settings (public)",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": "{{baseUrl}}/store/settings"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('public store settings: free pickup, labelled demo payments, no invented contact details', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const d = pm.response.json().data;",
+                                    "  pm.expect(d.pickupFee).to.eql('0.00');",
+                                    "  pm.expect(d.demoPayments).to.eql(true);",
+                                    "  pm.expect(d.phone).to.eql(null);",
+                                    "  pm.expect(d.whatsapp).to.eql(null);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Login - manager (catalog)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"email\":\"{{managerEmail}}\",\"password\":\"{{managerPassword}}\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "url": "{{baseUrl}}/auth/session"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('manager sign-in returns the manager account and a CSRF token', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const data = pm.response.json().data;",
+                                    "  pm.expect(data.user.role).to.eql('manager');",
+                                    "  pm.expect(Number(data.user.id)).to.be.above(0);",
+                                    "  pm.expect(String(data.user.email).toLowerCase()).to.eql(String(pm.variables.get('managerEmail')).toLowerCase());",
+                                    "  pm.expect(data.csrfToken).to.be.a('string');",
+                                    "  pm.expect(data.csrfToken.length).to.be.at.least(32);",
+                                    "  pm.expect(pm.response.text()).to.not.include('password_hash');",
+                                    "  pm.collectionVariables.set('csrfToken', data.csrfToken);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "List catalog categories",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": "{{baseUrl}}/catalog-admin/categories"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('categories include laptops', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const laptops = pm.response.json().data.find((c) => c.slug === 'laptops');",
+                                    "  pm.expect(laptops).to.be.an('object');",
+                                    "  pm.collectionVariables.set('storeCategoryId', laptops.id);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Create store brand",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/catalog-admin/brands",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"name\":\"Replay Brand {{$timestamp}}\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('manager creates a brand', function () {",
+                                    "  pm.response.to.have.status(201);",
+                                    "  pm.collectionVariables.set('storeBrandId', pm.response.json().data.id);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Create store product (draft laptop)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/catalog-admin/products",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"sku\":\"LT-RPL-{{$timestamp}}\",\"brandId\":\"{{storeBrandId}}\",\"categoryId\":\"{{storeCategoryId}}\",\"model\":\"Notebook {{$timestamp}}\",\"descriptionEn\":\"Synthetic laptop for the Postman collection.\",\"specifications\":{\"display\":\"14-inch (test)\"},\"releaseYear\":2024,\"warrantyDays\":365}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('manager creates an unpublished product', function () {",
+                                    "  pm.response.to.have.status(201);",
+                                    "  const d = pm.response.json().data;",
+                                    "  pm.expect(d.isPublished).to.eql(false);",
+                                    "  pm.collectionVariables.set('storeProductId', d.id);",
+                                    "  pm.collectionVariables.set('storeProductSlug', d.slug);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Add a configuration with its price",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/catalog-admin/products/{{storeProductId}}/variants",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"sku\":\"LT-RPL-{{$timestamp}}-N\",\"condition\":\"new\",\"ramGb\":16,\"storageGb\":512,\"listPrice\":\"500.00\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('manager adds a priced configuration', function () {",
+                                    "  pm.response.to.have.status(201);",
+                                    "  const d = pm.response.json().data;",
+                                    "  const variant = (d.variants || [d]).find((v) => String(v.sku || '').endsWith('-N')) || d;",
+                                    "  pm.collectionVariables.set('storeVariantId', variant.id);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Publish the product",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/catalog-admin/products/{{storeProductId}}/publish"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('the product is published', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  pm.expect(pm.response.json().data.isPublished).to.eql(true);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Login - staff (stock)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"email\":\"{{staffEmail}}\",\"password\":\"{{staffPassword}}\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "url": "{{baseUrl}}/auth/session"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('staff sign-in returns the staff account and a CSRF token', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const data = pm.response.json().data;",
+                                    "  pm.expect(data.user.role).to.eql('staff');",
+                                    "  pm.expect(Number(data.user.id)).to.be.above(0);",
+                                    "  pm.expect(String(data.user.email).toLowerCase()).to.eql(String(pm.variables.get('staffEmail')).toLowerCase());",
+                                    "  pm.expect(data.csrfToken).to.be.a('string');",
+                                    "  pm.expect(data.csrfToken.length).to.be.at.least(32);",
+                                    "  pm.expect(pm.response.text()).to.not.include('password_hash');",
+                                    "  pm.collectionVariables.set('csrfToken', data.csrfToken);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Staff cannot change delivery zones",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/admin/delivery-zones",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"nameEn\":\"Replay Zone\",\"nameSo\":\"Aag Replay\",\"fee\":\"2.50\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('delivery zones are administrator-only (403)', function () {",
+                                    "  pm.response.to.have.status(403);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Receive a stock unit",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/inventory/units",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"variantId\":\"{{storeVariantId}}\",\"serialNumber\":\"SN{{$timestamp}}X\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('staff add a tracked unit in stock', function () {",
+                                    "  pm.response.to.have.status(201);",
+                                    "  const d = pm.response.json().data;",
+                                    "  pm.expect(d.stockStatus).to.eql('in_stock');",
+                                    "  pm.collectionVariables.set('storeUnitId', d.id);",
+                                    "  pm.collectionVariables.set('storeUnitSerial', d.serialNumber);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Login - administrator (store settings)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"email\":\"{{adminEmail}}\",\"password\":\"{{adminPassword}}\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "url": "{{baseUrl}}/auth/session"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('administrator sign-in returns the administrator account and a CSRF token', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const data = pm.response.json().data;",
+                                    "  pm.expect(data.user.role).to.eql('administrator');",
+                                    "  pm.expect(Number(data.user.id)).to.be.above(0);",
+                                    "  pm.expect(String(data.user.email).toLowerCase()).to.eql(String(pm.variables.get('adminEmail')).toLowerCase());",
+                                    "  pm.expect(data.csrfToken).to.be.a('string');",
+                                    "  pm.expect(data.csrfToken.length).to.be.at.least(32);",
+                                    "  pm.expect(pm.response.text()).to.not.include('password_hash');",
+                                    "  pm.collectionVariables.set('csrfToken', data.csrfToken);",
+                                    "  pm.collectionVariables.set('adminUserId', String(data.user.id));",
+                                    "});",
+                                    "pm.test('sign-in response keeps legacy full_name and adds fullName', function () {",
+                                    "  const user = pm.response.json().data.user;",
+                                    "  pm.expect(user.fullName).to.be.a('string');",
+                                    "  pm.expect(user.full_name).to.eql(user.fullName);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Create a labelled demo delivery zone",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/admin/delivery-zones",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"nameEn\":\"Replay Zone {{$timestamp}}\",\"nameSo\":\"Aag Replay {{$timestamp}}\",\"fee\":\"2.50\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('administrator adds a zone; the fee is a labelled demonstration value', function () {",
+                                    "  pm.response.to.have.status(201);",
+                                    "  const d = pm.response.json().data;",
+                                    "  pm.expect(d.fee).to.eql('2.50');",
+                                    "  pm.collectionVariables.set('storeZoneId', d.id);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Storefront product page (public)",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": "{{baseUrl}}/catalog/products/{{storeProductSlug}}"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('the public product page shows the price and stock band, never unit identifiers', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const d = pm.response.json().data;",
+                                    "  const v = d.variants.find((x) => String(x.id) === String(pm.variables.get('storeVariantId')));",
+                                    "  pm.expect(v).to.be.an('object');",
+                                    "  pm.expect(['in_stock', 'low_stock']).to.include(v.stockBand);",
+                                    "  pm.expect(String(pm.variables.get('storeUnitSerial')).length).to.be.above(5);",
+                                    "  pm.expect(pm.response.text()).to.not.include(pm.variables.get('storeUnitSerial'));",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Customer login (store)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"email\":\"{{customerEmail}}\",\"password\":\"{{customerPassword}}\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "url": "{{baseUrl}}/auth/session"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('customer sign-in returns the customer account and a CSRF token', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const data = pm.response.json().data;",
+                                    "  pm.expect(data.user.role).to.eql('customer');",
+                                    "  pm.expect(Number(data.user.id)).to.be.above(0);",
+                                    "  pm.expect(String(data.user.email).toLowerCase()).to.eql(String(pm.variables.get('customerEmail')).toLowerCase());",
+                                    "  pm.expect(data.csrfToken).to.be.a('string');",
+                                    "  pm.expect(data.csrfToken.length).to.be.at.least(32);",
+                                    "  pm.expect(pm.response.text()).to.not.include('password_hash');",
+                                    "  pm.collectionVariables.set('csrfToken', data.csrfToken);",
+                                    "});",
+                                    "pm.test('customer session includes customerId', function () {",
+                                    "  pm.expect(pm.response.json().data.user.customerId).to.be.a('number');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Checkout refuses a total that differs from the server's",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/orders",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"lines\":[{\"variantId\":\"{{storeVariantId}}\",\"quantity\":1}],\"fulfilment\":\"pickup\",\"paymentMethod\":\"evc_plus\",\"expectedTotal\":\"1.00\",\"idempotencyKey\":\"{{$guid}}\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "description": "The customer account must have a confirmed email address; tests/postman_replay.php confirms the replay customer."
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('prices are calculated by the store (409 PRICE_CHANGED)', function () {",
+                                    "  pm.response.to.have.status(409);",
+                                    "  pm.expect(pm.response.json().error.code).to.eql('PRICE_CHANGED');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Checkout for store pickup",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/orders",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"lines\":[{\"variantId\":\"{{storeVariantId}}\",\"quantity\":1}],\"fulfilment\":\"pickup\",\"paymentMethod\":\"evc_plus\",\"expectedTotal\":\"500.00\",\"idempotencyKey\":\"{{$guid}}\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('the order is placed with the server total and free pickup; the unit is reserved', function () {",
+                                    "  pm.response.to.have.status(201);",
+                                    "  const d = pm.response.json().data;",
+                                    "  pm.expect(d.total).to.eql('500.00');",
+                                    "  pm.expect(d.deliveryFee).to.eql('0.00');",
+                                    "  pm.expect(d.status).to.eql('pending');",
+                                    "  pm.expect(d.reservedUntil).to.be.a('string');",
+                                    "  pm.collectionVariables.set('storeOrderId', d.id);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Payment never accepts a PIN",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/orders/{{storeOrderId}}/payments",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"method\":\"evc_plus\",\"scenario\":\"success\",\"pin\":\"1234\",\"idempotencyKey\":\"{{$guid}}\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('payment credentials are refused (422 CREDENTIALS_NOT_ACCEPTED)', function () {",
+                                    "  pm.response.to.have.status(422);",
+                                    "  pm.expect(JSON.stringify(pm.response.json().error)).to.include('CREDENTIALS_NOT_ACCEPTED');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Simulated payment succeeds",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/orders/{{storeOrderId}}/payments",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"method\":\"evc_plus\",\"scenario\":\"success\",\"idempotencyKey\":\"{{$guid}}\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('the simulated payment is recorded and the order is paid and confirmed', function () {",
+                                    "  pm.response.to.have.status(201);",
+                                    "  const d = pm.response.json().data;",
+                                    "  pm.expect(d.payment.simulated).to.eql(true);",
+                                    "  pm.expect(d.order.paymentStatus).to.eql('paid');",
+                                    "  pm.expect(d.order.status).to.eql('confirmed');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Customer cannot open the point of sale",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": "{{baseUrl}}/pos/units?q=RPL-0"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('the point of sale is for store staff (403)', function () {",
+                                    "  pm.response.to.have.status(403);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Login - staff (fulfilment)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"email\":\"{{staffEmail}}\",\"password\":\"{{staffPassword}}\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "url": "{{baseUrl}}/auth/session"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('staff sign-in returns the staff account and a CSRF token', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const data = pm.response.json().data;",
+                                    "  pm.expect(data.user.role).to.eql('staff');",
+                                    "  pm.expect(Number(data.user.id)).to.be.above(0);",
+                                    "  pm.expect(String(data.user.email).toLowerCase()).to.eql(String(pm.variables.get('staffEmail')).toLowerCase());",
+                                    "  pm.expect(data.csrfToken).to.be.a('string');",
+                                    "  pm.expect(data.csrfToken.length).to.be.at.least(32);",
+                                    "  pm.expect(pm.response.text()).to.not.include('password_hash');",
+                                    "  pm.collectionVariables.set('csrfToken', data.csrfToken);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Mark as being prepared",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/orders/{{storeOrderId}}/status",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"status\":\"preparing\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('staff move the order to preparing', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  pm.expect(pm.response.json().data.status).to.eql('preparing');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Mark as ready for pickup",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/orders/{{storeOrderId}}/status",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"status\":\"ready_for_pickup\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('staff move the order to ready for pickup', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  pm.expect(pm.response.json().data.status).to.eql('ready_for_pickup');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Hand-over needs an explicit confirmation",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/orders/{{storeOrderId}}/handover",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('no warranty starts without confirming the physical hand-over (422)', function () {",
+                                    "  pm.response.to.have.status(422);",
+                                    "  pm.expect(JSON.stringify(pm.response.json().error)).to.include('CONFIRMATION_REQUIRED');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Confirm hand-over and activate the warranty",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/orders/{{storeOrderId}}/handover",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"confirmHandover\":true}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('hand-over completes the order and activates one warranty', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const d = pm.response.json().data;",
+                                    "  pm.expect(d.order.status).to.eql('completed');",
+                                    "  pm.expect(d.warranties.length).to.eql(1);",
+                                    "  pm.collectionVariables.set('storeWarrantyId', d.warranties[0].id);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Login - manager (refunds and reports)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"email\":\"{{managerEmail}}\",\"password\":\"{{managerPassword}}\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "url": "{{baseUrl}}/auth/session"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('manager sign-in returns the manager account and a CSRF token', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const data = pm.response.json().data;",
+                                    "  pm.expect(data.user.role).to.eql('manager');",
+                                    "  pm.expect(Number(data.user.id)).to.be.above(0);",
+                                    "  pm.expect(String(data.user.email).toLowerCase()).to.eql(String(pm.variables.get('managerEmail')).toLowerCase());",
+                                    "  pm.expect(data.csrfToken).to.be.a('string');",
+                                    "  pm.expect(data.csrfToken.length).to.be.at.least(32);",
+                                    "  pm.expect(pm.response.text()).to.not.include('password_hash');",
+                                    "  pm.collectionVariables.set('csrfToken', data.csrfToken);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "A handed-over order is refunded through Returns",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/orders/{{storeOrderId}}/refunds",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"reason\":\"Postman check\",\"idempotencyKey\":\"{{$guid}}\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('direct refunds stop after hand-over (409 USE_RETURNS)', function () {",
+                                    "  pm.response.to.have.status(409);",
+                                    "  pm.expect(pm.response.json().error.code).to.eql('USE_RETURNS');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Sales report (demonstration data)",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": "{{baseUrl}}/reports/sales"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('the sales report is labelled as demonstration data and counts the hand-over', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const d = pm.response.json().data;",
+                                    "  pm.expect(d.demonstrationData).to.eql(true);",
+                                    "  pm.expect(Number(d.summary.unitsSold)).to.be.at.least(1);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Customer login (after hand-over)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"email\":\"{{customerEmail}}\",\"password\":\"{{customerPassword}}\"}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "url": "{{baseUrl}}/auth/session"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('customer sign-in returns the customer account and a CSRF token', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const data = pm.response.json().data;",
+                                    "  pm.expect(data.user.role).to.eql('customer');",
+                                    "  pm.expect(Number(data.user.id)).to.be.above(0);",
+                                    "  pm.expect(String(data.user.email).toLowerCase()).to.eql(String(pm.variables.get('customerEmail')).toLowerCase());",
+                                    "  pm.expect(data.csrfToken).to.be.a('string');",
+                                    "  pm.expect(data.csrfToken.length).to.be.at.least(32);",
+                                    "  pm.expect(pm.response.text()).to.not.include('password_hash');",
+                                    "  pm.collectionVariables.set('csrfToken', data.csrfToken);",
+                                    "});",
+                                    "pm.test('customer session includes customerId', function () {",
+                                    "  pm.expect(pm.response.json().data.user.customerId).to.be.a('number');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "My devices shows the new warranty",
+                    "request": {
+                        "method": "GET",
+                        "header": [],
+                        "url": "{{baseUrl}}/me/devices"
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('the customer sees the device and its active warranty', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "  const device = pm.response.json().data.find((x) => String(x.warrantyId) === String(pm.variables.get('storeWarrantyId')));",
+                                    "  pm.expect(device).to.be.an('object');",
+                                    "  pm.expect(device.status).to.eql('active');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "A completed order cannot be cancelled",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrfToken}}"
+                            }
+                        ],
+                        "url": "{{baseUrl}}/orders/{{storeOrderId}}/cancel",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('cancellation is refused once the order was handed over (409)', function () {",
+                                    "  pm.response.to.have.status(409);",
                                     "});"
                                 ]
                             }

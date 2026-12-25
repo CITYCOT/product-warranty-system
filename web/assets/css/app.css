@@ -1052,12 +1052,23 @@ a.person-cell-name:hover { color: var(--emerald); text-decoration: underline; }
     body.print-isolated .print-target, body.print-isolated .print-target * { visibility: visible !important; }
     body.print-isolated .print-target { position: absolute; top: 0; left: 0; width: 100%; margin: 0; border: 0; box-shadow: none; }
     body.print-isolated .print-target .no-print, body.print-isolated .print-target .module-actions,
-    body.print-isolated .print-target .certificate-qr-intro .button { display: none !important; }
+    body.print-isolated .print-target .certificate-qr-intro .button,
+    body.print-isolated .print-target button, body.print-isolated .print-target .button { display: none !important; }
     .qr-panel { border: 0; background: #fff; }
     .qr-image-frame { box-shadow: none; }
     .warranty-certificate::after { display: none; }
     .chart-svg { min-width: 0; }
     .status-badge { border: 1px solid currentColor; }
+}
+
+/* RC2: content that exists only on paper, such as the devices and warranties
+   of a printed order summary (the screen shows them in their own card). */
+.print-only { display: none; }
+@media print {
+    body.print-isolated .print-target .print-only { display: block !important; }
+    .order-print-devices { margin-top: 10px; break-inside: avoid; }
+    .order-print-devices h3 { margin: 0 0 6px; font-size: 11pt; }
+    .order-print-devices .long-identifier { overflow-wrap: anywhere; }
 }
 
 /* ===================================================================
@@ -1229,6 +1240,13 @@ a.person-cell-name:hover { color: var(--emerald); text-decoration: underline; }
 .data-table td { overflow-wrap: anywhere; }
 .data-table .identifier { word-break: break-all; }
 .data-table td:has(.copyable) { white-space: nowrap; }
+/* Phase 6J: a long serial number wraps inside its cell or card instead of
+   widening the page (white-space: nowrap above cancelled the break-all). */
+.data-table .identifier { white-space: normal; }
+@media (max-width: 600px) {
+    .identifier { white-space: normal; overflow-wrap: anywhere; word-break: break-all; }
+    .identifier-stack, .detail-item, .detail-item dd { min-width: 0; }
+}
 
 /* Buttons: a spinner while busy, clear disabled state, subtle motion */
 .button { transition: background-color var(--transition), border-color var(--transition), color var(--transition), box-shadow var(--transition), transform var(--transition); }
@@ -1456,6 +1474,7 @@ a.person-cell-name:hover { color: var(--emerald); text-decoration: underline; }
 
 /* ---- Phase 5A ---- */
 /* Charts are drawn at their real pixel width (see charts.js). */
+chart-frame { display: block; }
 .chart-scroll .chart-svg, .dashboard-wide .chart-svg { display: block; width: auto; max-width: none; min-width: 0; height: auto; }
 .chart-monthly .chart-scroll { max-width: none; }
 .chart-axis { font-size: 11px; }

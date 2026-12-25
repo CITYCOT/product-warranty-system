@@ -178,3 +178,32 @@ Constraints recorded for this scope: PHP 8.4 and MariaDB shared hosting (LXI)
 with a 5 GB storage limit, no background services or frameworks; photos are
 stored as compressed WebP (about 1200 px and 400 px thumbnails); no
 hotlinked or downloaded third-party images.
+
+## 9. Store sales and service (Lab 06 Phases 6C–6L, 25 December 2026)
+
+These requirements cover the later phases approved as direction in section 8.
+Warranty management stays central: a warranty starts only when a device is
+both paid and handed over. All payments and refunds are simulated
+(demonstration only); no payment gateway or financial credential is used.
+Prices are demonstration prices in USD; there is no VAT.
+
+| ID | Priority | Requirement | Status |
+|---|---|---|---|
+| FR-26 | Must | The public shop shall be the landing page: search, category, brand, condition and price filters, sorting, product pages with variants and photos (with credit), stock shown as a level only, in English and Somali (Somali by default for a new visitor; a saved choice is kept), light and dark, 360–1920 px. | Implemented |
+| FR-27 | Must | Customers shall register with email confirmation, keep a cart and wishlist (server-side once signed in), compare products, and see their orders, devices, warranties, claims and returns in their own dashboard. | Implemented |
+| FR-28 | Must | Checkout shall offer free store pickup or delivery to an administrator-configured neighbourhood zone with its fee (demonstration fees; unknown zones refused). The server recalculates every price and fee and refuses a changed total; a repeated request does not create a second order. | Implemented |
+| FR-29 | Must | An order shall reserve its units for 24 hours (configurable); unpaid orders are cancelled when the reservation ends and the units go back in stock. A customer holds at most 3 unpaid online orders (configurable). | Implemented (`cli/orders.php expire`, plus a check on every order request) |
+| FR-30 | Must | Simulated payments: EVC Plus, ZAAD and eDahab with success, failure, cancellation and pending outcomes, and Pay at the store (recorded by the store at collection). Refunds are simulated and recorded by managers. | Implemented; switched off in production unless `DEMO_PAYMENTS=on` |
+| FR-31 | Must | Staff shall sell in the store (point of sale). A discount of up to 5% of the current price per device needs no approval; a larger one waits for a manager. | Implemented |
+| FR-32 | Must | A hand-over step shall record which paid devices the customer received; each gets its warranty from that day, a QR code and an entry in "My devices". | Implemented |
+| FR-33 | Must | Returns within 7 days of hand-over (configurable): request, manager decision, receipt, inspection, then a simulated refund or an exchange for the same configuration. One open return per device; a faulty returned unit goes back on sale only by a manager. | Implemented |
+| FR-34 | Should | A customer who bought in the store without an online account shall be able to link that purchase with a one-time code (30 days). | Implemented |
+| FR-35 | Should | Sales reports for a date range (revenue from paid orders only; refunds, net revenue; by channel, brand, category, best sellers and day; low stock; warranty, claim and repair counts) with CSV export, marked as demonstration data. | Implemented |
+| FR-36 | Should | Order, payment, hand-over and return emails in English and Somali, through the existing outbox. | Implemented; only the capture transport was used (no external email sent) |
+| FR-37 | Should | A deployment package for the LXI hosting with a database install script that cannot select a protected database. | Prepared and tested locally; not deployed |
+
+Photos: 32 of the 47 models show a freely licensed Wikimedia Commons photo
+of that exact model, downloaded once, resized and credited in
+[IMAGE_CREDITS.md](IMAGE_CREDITS.md); nothing is hot-linked. The other 15
+show a neutral drawing. Limits that remain are listed in
+[LIMITATIONS.md](LIMITATIONS.md).

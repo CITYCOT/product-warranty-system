@@ -36,6 +36,14 @@ require_once __DIR__ . '/controllers/NotificationController.php';
 require_once __DIR__ . '/controllers/CatalogController.php';
 require_once __DIR__ . '/controllers/ProductImageController.php';
 require_once __DIR__ . '/controllers/InventoryController.php';
+require_once __DIR__ . '/helpers/commerce.php';
+require_once __DIR__ . '/controllers/StorefrontController.php';
+require_once __DIR__ . '/controllers/AccountController.php';
+require_once __DIR__ . '/controllers/OrderController.php';
+require_once __DIR__ . '/controllers/PosController.php';
+require_once __DIR__ . '/controllers/ReturnController.php';
+require_once __DIR__ . '/controllers/StoreAdminController.php';
+require_once __DIR__ . '/controllers/SalesReportController.php';
 
 function applyCors(): void
 {
@@ -46,7 +54,7 @@ function applyCors(): void
         header('Vary: Origin');
     }
     header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
-    header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token');
+    header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token, Idempotency-Key');
 }
 
 function normalizedRoute(): string
@@ -129,6 +137,42 @@ function allowedMethods(string $path): ?array
         '#^/inventory/legacy-units$#' => ['GET'],
         '#^/inventory/legacy-units/\d+$#' => ['GET'],
         '#^/inventory/legacy-units/\d+/link$#' => ['POST'],
+        // Phase 6C-6H: storefront, accounts, cart, orders, demo payments, POS, returns, store settings, sales reports.
+        '#^/store/settings$#' => ['GET'],
+        '#^/catalog/home$#' => ['GET'],
+        '#^/catalog/products$#' => ['GET'],
+        '#^/catalog/products/[a-z0-9-]{1,160}$#' => ['GET'],
+        '#^/catalog/quote$#' => ['POST'],
+        '#^/auth/register$#' => ['POST'],
+        '#^/auth/verify-email$#' => ['POST'],
+        '#^/me/email-verification$#' => ['POST'],
+        '#^/me/addresses$#' => ['GET', 'POST'],
+        '#^/me/addresses/\d+$#' => ['PATCH', 'DELETE'],
+        '#^/me/wishlist$#' => ['GET'],
+        '#^/me/wishlist/merge$#' => ['POST'],
+        '#^/me/wishlist/\d+$#' => ['PUT', 'DELETE'],
+        '#^/me/cart$#' => ['GET'],
+        '#^/me/cart/items$#' => ['POST'],
+        '#^/me/cart/items/\d+$#' => ['PATCH', 'DELETE'],
+        '#^/me/cart/merge$#' => ['POST'],
+        '#^/me/devices$#' => ['GET'],
+        '#^/me/purchase-links$#' => ['POST'],
+        '#^/orders$#' => ['GET', 'POST'],
+        '#^/orders/\d+$#' => ['GET'],
+        '#^/orders/\d+/(?:cancel|status|payments|handover|refunds|discount-decision|link-code)$#' => ['POST'],
+        '#^/demo-payments/\d+/resolve$#' => ['POST'],
+        '#^/pos/units$#' => ['GET'],
+        '#^/pos/sales$#' => ['POST'],
+        '#^/returns$#' => ['GET', 'POST'],
+        '#^/returns/\d+$#' => ['GET'],
+        '#^/returns/\d+/(?:decision|receive|inspect|refund|exchange)$#' => ['POST'],
+        '#^/admin/store-settings$#' => ['GET', 'PUT'],
+        '#^/admin/delivery-zones$#' => ['GET', 'POST'],
+        '#^/admin/delivery-zones/\d+$#' => ['PATCH'],
+        '#^/account-link-reviews$#' => ['GET'],
+        '#^/account-link-reviews/\d+/decision$#' => ['POST'],
+        '#^/reports/sales$#' => ['GET'],
+        '#^/reports/sales/export$#' => ['GET'],
     ];
     foreach ($routes as $pattern => $methods) {
         if (preg_match($pattern, $path) === 1) {
@@ -166,6 +210,29 @@ function routeRequest(PDO $pdo, string $method, string $path): void
     }
     if ($path === '/auth/password-reset' && $method === 'POST') {
         (new PasswordRecoveryController($pdo))->reset();
+    }
+    // Phase 6C-6D: the public storefront and customer self-registration need no sign-in.
+    if ($method === 'GET' && $path === '/store/settings') {
+        (new StorefrontController($pdo))->settings();
+    }
+    if ($method === 'GET' && $path === '/catalog/home') {
+        (new StorefrontController($pdo))->home();
+    }
+    if ($method === 'GET' && $path === '/catalog/products') {
+        (new StorefrontController($pdo))->index();
+    }
+    if ($method === 'GET' && preg_match('#^/catalog/products/([a-z0-9-]{1,160})$#', $path, $matches)) {
+        (new StorefrontController($pdo))->show($matches[1]);
+    }
+    if ($method === 'POST' && $path === '/catalog/quote') {
+        requireJsonContentType();
+        (new StorefrontController($pdo))->quote();
+    }
+    if ($method === 'POST' && $path === '/auth/register') {
+        (new AccountController($pdo))->register();
+    }
+    if ($method === 'POST' && $path === '/auth/verify-email') {
+        (new AccountController($pdo))->verifyEmail();
     }
 
     $user = requireAuth($pdo);
@@ -464,6 +531,158 @@ function routeRequest(PDO $pdo, string $method, string $path): void
         if (preg_match('#^/inventory/legacy-units/(\d+)/link$#', $path, $matches) && $method === 'POST') {
             $inventory->linkLegacy((int) $matches[1]);
         }
+    }
+
+    // Phase 6D: customer account features.
+    if (str_starts_with($path, '/me/')) {
+        $account = new AccountController($pdo);
+        if ($path === '/me/email-verification' && $method === 'POST') {
+            $account->resendVerification();
+        }
+        if ($path === '/me/addresses') {
+            if ($method === 'GET') {
+                $account->addresses();
+            }
+            if ($method === 'POST') {
+                $account->createAddress();
+            }
+        }
+        if (preg_match('#^/me/addresses/(\d+)$#', $path, $matches)) {
+            if ($method === 'PATCH') {
+                $account->updateAddress((int) $matches[1]);
+            }
+            if ($method === 'DELETE') {
+                $account->deleteAddress((int) $matches[1]);
+            }
+        }
+        if ($path === '/me/wishlist' && $method === 'GET') {
+            $account->wishlist();
+        }
+        if ($path === '/me/wishlist/merge' && $method === 'POST') {
+            $account->mergeWishlist();
+        }
+        if (preg_match('#^/me/wishlist/(\d+)$#', $path, $matches)) {
+            if ($method === 'PUT') {
+                $account->addToWishlist((int) $matches[1]);
+            }
+            if ($method === 'DELETE') {
+                $account->removeFromWishlist((int) $matches[1]);
+            }
+        }
+        if ($path === '/me/cart' && $method === 'GET') {
+            $account->cart();
+        }
+        if ($path === '/me/cart/items' && $method === 'POST') {
+            $account->addCartItem();
+        }
+        if (preg_match('#^/me/cart/items/(\d+)$#', $path, $matches)) {
+            if ($method === 'PATCH') {
+                $account->updateCartItem((int) $matches[1]);
+            }
+            if ($method === 'DELETE') {
+                $account->deleteCartItem((int) $matches[1]);
+            }
+        }
+        if ($path === '/me/cart/merge' && $method === 'POST') {
+            $account->mergeCart();
+        }
+        if ($path === '/me/devices' && $method === 'GET') {
+            $account->devices();
+        }
+        if ($path === '/me/purchase-links' && $method === 'POST') {
+            $account->linkPurchase();
+        }
+    }
+    // Phase 6E-6G: orders, simulated payments, hand-over and the point of sale.
+    if ($path === '/orders') {
+        $orders = new OrderController($pdo);
+        if ($method === 'GET') {
+            $orders->index();
+        }
+        if ($method === 'POST') {
+            $orders->checkout();
+        }
+    }
+    if (preg_match('#^/orders/(\d+)$#', $path, $matches) && $method === 'GET') {
+        (new OrderController($pdo))->show((int) $matches[1]);
+    }
+    if (preg_match('#^/orders/(\d+)/(cancel|status|payments|handover|refunds|discount-decision|link-code)$#', $path, $matches) && $method === 'POST') {
+        $orders = new OrderController($pdo);
+        $orderId = (int) $matches[1];
+        match ($matches[2]) {
+            'cancel' => $orders->cancel($orderId),
+            'status' => $orders->changeStatus($orderId),
+            'payments' => $orders->pay($orderId),
+            'handover' => $orders->handOver($orderId),
+            'refunds' => $orders->refund($orderId),
+            'discount-decision' => $orders->decideDiscount($orderId),
+            'link-code' => $orders->issueLinkCode($orderId),
+        };
+    }
+    if (preg_match('#^/demo-payments/(\d+)/resolve$#', $path, $matches) && $method === 'POST') {
+        (new OrderController($pdo))->resolvePayment((int) $matches[1]);
+    }
+    if ($path === '/pos/units' && $method === 'GET') {
+        (new PosController($pdo))->units();
+    }
+    if ($path === '/pos/sales' && $method === 'POST') {
+        (new PosController($pdo))->createSale();
+    }
+    // Phase 6H: returns and sales reports.
+    if ($path === '/returns') {
+        $returns = new ReturnController($pdo);
+        if ($method === 'GET') {
+            $returns->index();
+        }
+        if ($method === 'POST') {
+            $returns->create();
+        }
+    }
+    if (preg_match('#^/returns/(\d+)$#', $path, $matches) && $method === 'GET') {
+        (new ReturnController($pdo))->show((int) $matches[1]);
+    }
+    if (preg_match('#^/returns/(\d+)/(decision|receive|inspect|refund|exchange)$#', $path, $matches) && $method === 'POST') {
+        $returns = new ReturnController($pdo);
+        $returnId = (int) $matches[1];
+        match ($matches[2]) {
+            'decision' => $returns->decide($returnId),
+            'receive' => $returns->receive($returnId),
+            'inspect' => $returns->inspect($returnId),
+            'refund' => $returns->refund($returnId),
+            'exchange' => $returns->exchange($returnId),
+        };
+    }
+    if ($path === '/reports/sales' && $method === 'GET') {
+        (new SalesReportController($pdo))->sales();
+    }
+    if ($path === '/reports/sales/export' && $method === 'GET') {
+        (new SalesReportController($pdo))->export();
+    }
+    // Phase 6C-6D: store administration.
+    if ($path === '/admin/store-settings') {
+        if ($method === 'GET') {
+            (new StoreAdminController($pdo))->settings();
+        }
+        if ($method === 'PUT') {
+            (new StoreAdminController($pdo))->updateSettings();
+        }
+    }
+    if ($path === '/admin/delivery-zones') {
+        if ($method === 'GET') {
+            (new StoreAdminController($pdo))->zones();
+        }
+        if ($method === 'POST') {
+            (new StoreAdminController($pdo))->createZone();
+        }
+    }
+    if (preg_match('#^/admin/delivery-zones/(\d+)$#', $path, $matches) && $method === 'PATCH') {
+        (new StoreAdminController($pdo))->updateZone((int) $matches[1]);
+    }
+    if ($path === '/account-link-reviews' && $method === 'GET') {
+        (new StoreAdminController($pdo))->linkReviews();
+    }
+    if (preg_match('#^/account-link-reviews/(\d+)/decision$#', $path, $matches) && $method === 'POST') {
+        (new StoreAdminController($pdo))->decideLinkReview((int) $matches[1]);
     }
 
     $allowed = allowedMethods($path);

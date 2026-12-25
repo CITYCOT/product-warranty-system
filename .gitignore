@@ -68,3 +68,6 @@ coverage/
 
 # Phase 6B: product images uploaded through the catalog (web/uploads/.htaccess stays tracked)
 /web/uploads/products/
+
+# Phase 6K: private settings file (deployment template: deploy/settings.example.php)
+/config/settings.php

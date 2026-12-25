@@ -11,6 +11,7 @@ import { renderDashboard } from "./dashboard.js";
 import { renderModule, renderPublicVerification } from "./modules.js";
 import { initializeNotificationBell } from "./notifications.js";
 import { initializeRecoveryRequest, initializeResetPassword } from "./recovery.js";
+import { renderStorePage, rerenderStorePage } from "./store.js";
 import {
     buildIcon,
     createEmptyState,
@@ -35,7 +36,12 @@ const navigation = {
         ["arrows", "nav.replacements", "replacements"],
         ["tag", "nav.catalog", "catalog"],
         ["layers", "nav.inventory", "inventory"],
+        ["receipt", "nav.orders", "orders"],
+        ["return", "nav.returns", "returns"],
         ["chart", "nav.reports", "reports"],
+        ["wallet", "nav.salesReports", "sales-reports"],
+        ["store", "nav.storeSettings", "store-settings"],
+        ["link", "nav.linkReviews", "link-reviews"],
         ["qr", "nav.qr", "qr-verification"],
         ["key", "nav.users", "users-and-roles"],
         ["settings", "nav.settings", "settings"],
@@ -53,7 +59,12 @@ const navigation = {
         ["arrows", "nav.replacements", "replacements"],
         ["tag", "nav.catalog", "catalog"],
         ["layers", "nav.inventory", "inventory"],
+        ["cash", "nav.pos", "pos"],
+        ["receipt", "nav.orders", "orders"],
+        ["return", "nav.returns", "returns"],
         ["chart", "nav.reports", "reports"],
+        ["wallet", "nav.salesReports", "sales-reports"],
+        ["link", "nav.linkReviews", "link-reviews"],
         ["settings", "nav.settings", "settings"],
         ["id-card", "nav.profile", "profile"]
     ],
@@ -69,25 +80,52 @@ const navigation = {
         ["arrows", "nav.replacements", "replacements"],
         ["tag", "nav.catalog", "catalog"],
         ["layers", "nav.inventory", "inventory"],
+        ["cash", "nav.pos", "pos"],
+        ["receipt", "nav.orders", "orders"],
+        ["return", "nav.returns", "returns"],
         ["settings", "nav.settings", "settings"],
         ["id-card", "nav.profile", "profile"]
     ],
+    // Phase 6I: orders and devices sit next to warranties; returns open from an order.
     customer: [
         ["grid", "nav.dashboard", null],
         ["shield", "nav.myWarranties", "my-warranties"],
+        ["receipt", "nav.myOrders", "my-orders"],
+        ["phone", "nav.myDevices", "my-devices"],
         ["clipboard", "nav.submitClaim", "submit-claim"],
         ["clock", "nav.claimTracking", "claim-tracking"],
         ["wrench", "nav.repairs", "repairs"],
         ["arrows", "nav.replacements", "replacements"],
         ["qr", "nav.qr", "qr-verification"],
+        ["map-pin", "nav.myAddresses", "my-addresses"],
+        ["link", "nav.linkPurchase", "link-purchase"],
         ["settings", "nav.settings", "settings"],
         ["id-card", "nav.profile", "profile"]
     ]
 };
 
+// Phase 6C: public shop pages (rendered by store.js) and the shop pages a
+// sign-in may return to (?page=login&next=checkout). Only these names are
+// accepted, so the parameter can never send anyone to another site.
+const storePages = ["home", "shop", "product", "compare", "wishlist", "cart", "checkout", "order", "register", "verify-email"];
+const returnPages = ["cart", "checkout", "wishlist", "order"];
+
+function afterSignInTarget(user) {
+    const query = new URLSearchParams(window.location.search);
+    const next = query.get("next") ?? "";
+    if (user.role === "customer" && returnPages.includes(next)) {
+        const id = query.get("id");
+        const mode = query.get("mode");
+        return `?page=${next}${next === "order" && /^\d{1,18}$/.test(id ?? "") ? `&id=${id}` : ""}${next === "checkout" && mode === "buy-now" ? "&mode=buy-now" : ""}`;
+    }
+    return "?page=dashboard";
+}
+
 // Screens every role can open without a navigation entry (reached from the
 // header bell). Permissions are still enforced by the API.
 const sharedModules = [["bell", "nav.notifications", "notifications"]];
+// Customers reach a return from its order (My orders), not from the menu.
+const hiddenModules = { customer: ["returns"] };
 
 function initials(name) {
     return String(name)
@@ -107,6 +145,7 @@ function currentModule() {
 function moduleAccessible(role, moduleName) {
     if (!moduleName) return false;
     if (navigation[role] && sharedModules.some((item) => item[2] === moduleName)) return true;
+    if ((hiddenModules[role] ?? []).includes(moduleName)) return true;
     return (navigation[role] ?? []).some((item) => item[2] === moduleName);
 }
 
@@ -361,7 +400,7 @@ function initializeLogin() {
                 window.location.replace("?page=forbidden");
                 return;
             }
-            window.location.replace("?page=dashboard");
+            window.location.replace(afterSignInTarget(user));
         } catch (error) {
             const message = error instanceof ApiError && error.status === 401
                 ? t("login.invalid")
@@ -377,7 +416,7 @@ function initializeLogin() {
     form.dataset.ready = "true";
 
     void restoreSession()
-        .then(() => window.location.replace("?page=dashboard"))
+        .then((user) => window.location.replace(afterSignInTarget(user)))
         .catch((error) => {
             if (!(error instanceof ApiError && error.status === 401)) {
                 setLoginMessage(errorMessage(error, t));
@@ -464,6 +503,8 @@ async function initializeForbiddenPage() {
 }
 
 function handleSessionExpired() {
+    // The public shop works without a session: an ended session there just shows the guest view.
+    if (storePages.includes(document.body.dataset.page)) return;
     if (!["login", "forbidden", "forgot-password", "reset-password"].includes(document.body.dataset.page)) {
         clearAuthenticatedUser();
         window.location.replace("?page=login");
@@ -501,6 +542,8 @@ function start() {
         void initializeForbiddenPage();
     } else if (page === "verify") {
         void renderPublicVerification();
+    } else if (storePages.includes(page)) {
+        void renderStorePage(page);
     }
 
     document.addEventListener("dammaanad:language-changed", () => {
@@ -517,6 +560,8 @@ function start() {
         } else if (activePage === "verify") {
             const token = document.querySelector('#publicVerifyRoot [name="opaqueToken"]')?.value ?? "";
             void renderPublicVerification(token);
+        } else if (storePages.includes(activePage)) {
+            void rerenderStorePage();
         }
     });
 }

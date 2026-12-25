@@ -26,6 +26,14 @@ tasks: system variables, or `SetEnv` in the virtual host (example:
 [deploy/apache/dammaanad-ssl.conf.example](../deploy/apache/dammaanad-ssl.conf.example)).
 Never put them in a file inside the web root or in Git.
 
+Phase 6K adds a second way for hosting where neither is possible: a private
+settings file, `config/settings.php` beside `api/` (outside the web root,
+ignored by Git), that returns an array of the same names. The template is
+[deploy/settings.example.php](../deploy/settings.example.php). Environment
+variables win over the file; `DAMMAANAD_SETTINGS_FILE` names another file, or
+`none` turns it off (the tests always do). In production, `DB_NAME` and
+`DB_USER` must be set explicitly: the development defaults are refused.
+
 | Variable | Production value |
 |---|---|
 | `APP_ENV` | `production` |
@@ -179,3 +187,44 @@ Rollback options, from least to most drastic:
   `--apply`. The seed refuses `dammaanad_db` unless
   `--confirm-database=dammaanad_db` is given on purpose.
 - No scheduled task or background service is needed for Phase 6B.
+
+## 8. Phase 6K: academic demonstration on the LXI hosting
+
+The online store is prepared for a labelled academic demonstration on
+`dammaanad.lxi.be`. **Nothing was uploaded to or run on the hosting.** The
+deployment package is built locally and contains its own step-by-step guide:
+
+```sh
+php -d extension=zip deploy/build_package.php <folder outside the project>/Dammaanad-Electronics-Deployment.zip
+```
+
+(`-d extension=zip` loads PHP's bundled ZIP extension for that command only.)
+
+| Package part | Goes to | Contents |
+|---|---|---|
+| `private/` | `/workspace/dammaanad` (not public) | `api/`, `cli/`, `vendor/` (PHPMailer), `config/settings.example.php`, `database/install.sql`, `database/install-triggers.sql`, the store catalog and licensed photos |
+| `public_html/` | `/workspace/public_html` | `web/`, a small `api/index.php` that loads the private API, `.htaccess` files, a landing redirect to the shop |
+| `DEPLOY-LXI.md` | read first | the installation steps ([deploy/DEPLOY-LXI.md](../deploy/DEPLOY-LXI.md)) |
+
+- `install.sql` is `database/database.sql` without `CREATE DATABASE`, `USE` and
+  the three optional IMEI triggers, plus the four roles
+  ([deploy/reference_data.sql](../deploy/reference_data.sql)). It works only in
+  the database selected when it is imported and can be imported again safely.
+- `install-triggers.sql` is migration 010 unchanged, for when the database
+  user has the `TRIGGER` privilege (not verified on the hosting). Without it
+  the application checks IMEI uniqueness itself.
+- The first administrator is created with `cli/create_admin.php` (generated
+  password, shown once, change required at first sign-in); the demonstration
+  catalog with `cli/catalog_seed.php store --apply`.
+- The builder refuses to finish if an SQL file creates, selects or names a
+  database, if any file holds a private key, a personal path or the local
+  account name, if the settings template holds a value other than a
+  placeholder, or if a PHP file does not parse. It writes `SHA256SUMS.txt`.
+- Scheduled tasks on the hosting run in UTC with a 50-second limit; the
+  commands and times are in the guide. SMTP, scheduled tasks and the `TRIGGER`
+  privilege are listed there as **not verified**.
+
+The integration suite builds the package in a temporary folder, checks its
+layout and checksums, imports its `install.sql` into the disposable `test`
+database, creates the first administrator, loads the store catalog and then
+compares the schema (with the optional triggers) to the migrated one.

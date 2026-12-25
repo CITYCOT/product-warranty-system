@@ -38,6 +38,9 @@
             </button>
             <div class="notification-panel" id="notificationPanel" role="region" aria-labelledby="notificationPanelTitle" hidden></div>
         </div>
+        <a class="icon-button topbar-shop-link" href="?page=home" aria-label="Shop" title="Shop" data-i18n-aria-label="nav.shop" data-i18n-title="nav.shop">
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#bag"></use></svg>
+        </a>
         <button class="language-toggle" type="button" aria-label="Switch language" title="Switch language">SO</button>
         <button class="icon-button theme-toggle" type="button" aria-label="Switch to dark mode" title="Switch theme">
             <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#moon"></use></svg>

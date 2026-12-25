@@ -358,8 +358,8 @@ export function replacementNextStep(replacement, role, openRepair = null) {
     if (replacement.status === "approved" && openRepair && (role === "staff" || role === "manager")) {
         const repair = referenceNumber("repair", openRepair.id);
         return role === "staff"
-            ? { text: localText(`Repair ${repair} on this claim is still open. Complete or cancel it first; then you can issue the replacement unit.`, `Dayactirka ${repair} ee codsigan weli wuu furan yahay. Marka hore dhammee ama jooji; kadibna waad bixin kartaa unugga beddelka.`), label: localText("Open the repair", "Fur dayactirka"), href: route("repairs", openRepair.id) }
-            : { text: localText(`Approved. Repair ${repair} must be completed or cancelled before staff can issue the replacement unit.`, `La oggolaaday. Dayactirka ${repair} waa in la dhammeeyaa ama la joojiyaa ka hor inta shaqaaluhu bixin unugga beddelka.`), waiting: true };
+            ? { text: localText(`Repair ${repair} on this claim is still open. Complete or cancel it first; then you can issue the replacement unit.`, `Dayactirka ${repair} ee codsigan weli wuu furan yahay. Marka hore dhammee ama jooji; kadibna waad bixin kartaa qalabka beddelka.`), label: localText("Open the repair", "Fur dayactirka"), href: route("repairs", openRepair.id) }
+            : { text: localText(`Approved. Repair ${repair} must be completed or cancelled before staff can issue the replacement unit.`, `La oggolaaday. Dayactirka ${repair} waa in la dhammeeyaa ama la joojiyaa ka hor inta shaqaaluhu bixin qalabka beddelka.`), waiting: true };
     }
     switch (replacement.status) {
         case "pending":
@@ -368,8 +368,8 @@ export function replacementNextStep(replacement, role, openRepair = null) {
             if (role === "customer") return { text: localText("A manager is reviewing the replacement for your product.", "Maareeye ayaa dib u eegaya beddelka alaabtaada."), waiting: true };
             return null;
         case "approved":
-            if (role === "staff") return { text: localText("Approved. Choose an in-stock unit of the same model and complete the replacement.", "La oggolaaday. Dooro unug isla nooca ah oo kayd ku jira oo dhammaystir beddelka."), label: localText("Issue the unit", "Bixi unugga"), target: "#replacementFinalizeCard" };
-            if (role === "manager") return { text: localText("Approved. Waiting for staff to issue the replacement unit.", "La oggolaaday. Waxaa la sugayaa in shaqaaluhu bixiyaan unugga beddelka."), waiting: true };
+            if (role === "staff") return { text: localText("Approved. Choose an in-stock unit of the same model and complete the replacement.", "La oggolaaday. Dooro qalab isla nooca ah oo kayd ku jira oo dhammaystir beddelka."), label: localText("Issue the unit", "Bixi qalabka"), target: "#replacementFinalizeCard" };
+            if (role === "manager") return { text: localText("Approved. Waiting for staff to issue the replacement unit.", "La oggolaaday. Waxaa la sugayaa in shaqaaluhu bixiyaan qalabka beddelka."), waiting: true };
             if (role === "customer") return { text: localText("Your replacement was approved. The store will contact you when the new unit is ready.", "Beddelkaaga waa la oggolaaday. Dukaanku wuu kula soo xiriiri doonaa marka alaabta cusub diyaar noqoto."), waiting: true };
             return null;
         case "rejected":
@@ -665,7 +665,7 @@ function repairCreateCard(claim, onUpdated) {
 function replacementRequestCard(claim, onUpdated) {
     const card = createCard(localText("Request a replacement", "Codso beddel"), localText(
         "Use this when the product cannot be repaired. A manager must approve the request; staff then issue an unused unit of the same model.",
-        "Isticmaal tan marka alaabta aan la dayactiri karin. Maareeye ayaa oggolaanaya codsiga; kadib shaqaaluhu waxay bixiyaan unug aan la isticmaalin oo isla nooca ah."
+        "Isticmaal tan marka alaabta aan la dayactiri karin. Maareeye ayaa oggolaanaya codsiga; kadib shaqaaluhu waxay bixiyaan qalab aan la isticmaalin oo isla nooca ah."
     ));
     card.id = "replacementRequestCard";
     const error = node("div", "form-error-slot");
@@ -782,8 +782,8 @@ export function claimNextStep(claim, role) {
         }
         if (approved) {
             return role === "staff"
-                ? { text: localText(`Replacement ${referenceNumber("replacement", approved.id)} is approved. Issue the replacement unit.`, `Beddelka ${referenceNumber("replacement", approved.id)} waa la oggolaaday. Bixi unugga beddelka.`), label: localText("Finalize the replacement", "Dhammaystir beddelka"), href: route("replacements", approved.id) }
-                : { text: localText(`Replacement ${referenceNumber("replacement", approved.id)} is approved and waiting for staff to issue the unit.`, `Beddelka ${referenceNumber("replacement", approved.id)} waa la oggolaaday wuxuuna sugayaa in shaqaaluhu bixiyaan unugga.`), label: localText("View the replacement", "Eeg beddelka"), href: route("replacements", approved.id), waiting: true };
+                ? { text: localText(`Replacement ${referenceNumber("replacement", approved.id)} is approved. Issue the replacement unit.`, `Beddelka ${referenceNumber("replacement", approved.id)} waa la oggolaaday. Bixi qalabka beddelka.`), label: localText("Finalize the replacement", "Dhammaystir beddelka"), href: route("replacements", approved.id) }
+                : { text: localText(`Replacement ${referenceNumber("replacement", approved.id)} is approved and waiting for staff to issue the unit.`, `Beddelka ${referenceNumber("replacement", approved.id)} waa la oggolaaday wuxuuna sugayaa in shaqaaluhu bixiyaan qalabka.`), label: localText("View the replacement", "Eeg beddelka"), href: route("replacements", approved.id), waiting: true };
         }
         const serviced = repairs.some((repair) => repair.status === "completed") || replacements.some((replacement) => replacement.status === "finalized");
         if (serviced && transitions.includes("resolved")) {
@@ -1124,7 +1124,7 @@ async function renderReplacementList(content, user) {
     const description = {
         manager: localText("Approve or reject replacement requests, and follow those being completed.", "Oggolow ama diid codsiyada beddelka, oo la soco kuwa la dhammaystirayo."),
         staff: localText("Request replacements from approved claims and complete those a manager approved.", "Ka codso beddel codsiyada la oggolaaday oo dhammaystir kuwa maareeyuhu oggolaaday."),
-        customer: localText("Replacement units issued for your claims.", "Unugyada beddelka ee loo bixiyey codsiyadaada."),
+        customer: localText("Replacement units issued for your claims.", "Qalabka beddelka ee loo bixiyey codsiyadaada."),
         administrator: localText("Read-only view of replacement requests.", "Muuqaal akhris keliya ah oo codsiyada beddelka.")
     }[user.role];
     const panel = createCard(customer ? localText("Your replacements", "Beddelkaaga") : localText("Replacement requests", "Codsiyada beddelka"), description);
@@ -1147,7 +1147,7 @@ async function renderReplacementList(content, user) {
             const response = await apiRequest(`/replacements?${queryString({ ...filters, page, limit: pageSize })}`);
             const headers = [localText("Replacement", "Beddel")];
             if (!customer) headers.push(localText("Customer", "Macmiil"));
-            headers.push(localText("Original unit", "Unugga asalka"), localText("Claim", "Codsi"), localText("Status", "Xaalad"), localText("Requested", "La codsaday"));
+            headers.push(localText("Original unit", "Qalabka asalka"), localText("Claim", "Codsi"), localText("Status", "Xaalad"), localText("Requested", "La codsaday"));
             result.replaceChildren(
                 table(headers, response.data.map((replacement) => {
                     const row = [link(route("replacements", replacement.id), referenceNumber("replacement", replacement.id))];
@@ -1237,10 +1237,10 @@ function finalizeCard(replacement, originalWarranty, content, openRepair = null,
         productId: replacement.product.id,
         availability: "in_stock",
         legend: localText("Replacement unit (in stock)", "Alaabta beddelka (kayd ku jira)"),
-        emptyText: localText("No unit of this model is in stock. Register a new unit on the product page first.", "Unug noocan ah kayd kuma jiro. Marka hore unug cusub ka diiwaangeli bogga alaabta.")
+        emptyText: localText("No unit of this model is in stock. Register a new unit on the product page first.", "Qalab noocan ah kayd kuma jiro. Marka hore qalab cusub ka diiwaangeli bogga alaabta.")
     });
     const addUnit = node("p", "field-help");
-    addUnit.append(link(`${route("products", replacement.product.id)}`, localText("Register a unit for this product", "Unug u diiwaangeli alaabtan")));
+    addUnit.append(link(`${route("products", replacement.product.id)}`, localText("Register a unit for this product", "Qalab u diiwaangeli alaabtan")));
     const error = node("div", "form-error-slot");
     error.id = "replacementFinalizeError";
     const submit = button(localText("Complete replacement", "Dhammaystir beddelka"), "button button-primary");
@@ -1262,13 +1262,13 @@ function finalizeCard(replacement, originalWarranty, content, openRepair = null,
     submit.addEventListener("click", async () => {
         if (submitting) return;
         error.replaceChildren();
-        if (!picker.validate(localText("Choose the unit to give the customer.", "Dooro unugga macmiilka la siinayo."))) return;
+        if (!picker.validate(localText("Choose the unit to give the customer.", "Dooro qalabka macmiilka la siinayo."))) return;
         const unit = picker.value;
         const confirmed = await confirmDialog({
             title: localText("Complete this replacement?", "Ma dhammaystiraysaa beddelkan?"),
             message: localText(
                 `${itemDescription(unit)} will be issued to ${replacement.customerName}. Warranty ${referenceNumber("warranty", replacement.warrantyId)} will be marked as transferred, and ${remaining !== null ? `the ${countText(remaining, "day", "days")} of coverage left at approval` : `its remaining coverage${originalWarranty ? ` (until ${formatDate(originalWarranty.expiresOn)})` : ""}`} move to a new warranty for this unit. This cannot be undone.`,
-                `${itemDescription(unit)} waxaa la siin doonaa ${replacement.customerName}. Dammaanadda ${referenceNumber("warranty", replacement.warrantyId)} waxaa loo calaamadin doonaa la wareejiyey, ${remaining !== null ? `${countText(remaining, "maalin", "maalmood")} ee daboolista haray markii la oggolaaday` : `daboolisteeda haray${originalWarranty ? ` (ilaa ${formatDate(originalWarranty.expiresOn)})` : ""}`} waxay u wareegayaan dammaanad cusub oo unuggan ah. Tan dib looma celin karo.`
+                `${itemDescription(unit)} waxaa la siin doonaa ${replacement.customerName}. Dammaanadda ${referenceNumber("warranty", replacement.warrantyId)} waxaa loo calaamadin doonaa la wareejiyey, ${remaining !== null ? `${countText(remaining, "maalin", "maalmood")} ee daboolista haray markii la oggolaaday` : `daboolisteeda haray${originalWarranty ? ` (ilaa ${formatDate(originalWarranty.expiresOn)})` : ""}`} waxay u wareegayaan dammaanad cusub oo qalabkan ah. Tan dib looma celin karo.`
             ),
             confirmLabel: localText("Complete replacement", "Dhammaystir beddelka")
         });
@@ -1298,7 +1298,7 @@ function finalizeCard(replacement, originalWarranty, content, openRepair = null,
                     [localText("Remaining coverage", "Daboolista haray"), transfer.coverageDurationDays ? localText(countText(transfer.coverageDurationDays, "day", "days"), countText(transfer.coverageDurationDays, "maalin", "maalmood")) : null]
                 ])
             );
-            if (transfer.qr) result.append(createQrPanel({ verificationUrl: transfer.qr.verificationUrl, token: transfer.qr.opaqueToken, reference, heading: localText("QR code for the replacement unit", "Koodhka QR ee unugga beddelka") }));
+            if (transfer.qr) result.append(createQrPanel({ verificationUrl: transfer.qr.verificationUrl, token: transfer.qr.opaqueToken, reference, heading: localText("QR code for the replacement unit", "Koodhka QR ee qalabka beddelka") }));
             card.replaceWith(result);
             // Bring the summary above up to date (status, next step, issued unit,
             // new warranty) without reloading the page: the QR code in the result
@@ -1383,12 +1383,12 @@ async function renderReplacementDetails(content, id, user) {
         // Original and replacement unit side by side (the replacement is always the same model).
         const units = node("div", "unit-compare");
         const original = node("div", "unit-compare-item");
-        original.append(node("span", "unit-compare-label", localText("Original unit", "Unugga asalka")), productBox(replacement.product, replacement.originalSerialNumber, replacement.originalImei));
+        original.append(node("span", "unit-compare-label", localText("Original unit", "Qalabka asalka")), productBox(replacement.product, replacement.originalSerialNumber, replacement.originalImei));
         const issued = node("div", `unit-compare-item${replacement.replacementProductItemId ? " is-issued" : " is-waiting"}`);
         issued.append(node("span", "unit-compare-label", localText("Replacement unit", "Alaabta beddelka")));
         if (replacement.replacementProductItemId) issued.append(productBox(replacement.product, replacement.replacementSerialNumber, replacement.replacementImei));
         else issued.append(node("p", "muted unit-compare-empty", replacement.status === "rejected"
-            ? localText("No unit will be issued for this request.", "Codsigan unug looma bixin doono.")
+            ? localText("No unit will be issued for this request.", "Codsigan qalab looma bixin doono.")
             : localText("Chosen from stock when staff complete the replacement.", "Waxaa laga doortaa kaydka marka shaqaaluhu dhammaystiraan beddelka.")));
         units.append(original, issued);
         const replacementStep = replacementNextStep(replacement, user.role, openRepair);
@@ -1417,7 +1417,7 @@ async function renderReplacementDetails(content, id, user) {
             administrator: localText("Managers decide replacement requests. Administrators have read-only access.", "Maareeyayaasha ayaa go'aamiya codsiyada beddelka. Maamulayaashu waxay leeyihiin akhris keliya.")
         },
         approved: {
-            manager: localText("Approved. Staff complete the replacement by issuing a unit from stock.", "La oggolaaday. Shaqaaluhu waxay dhammaystiraan beddelka iyagoo bixinaya unug kaydka ku jira."),
+            manager: localText("Approved. Staff complete the replacement by issuing a unit from stock.", "La oggolaaday. Shaqaaluhu waxay dhammaystiraan beddelka iyagoo bixinaya qalab kaydka ku jira."),
             customer: localText("Your replacement was approved. The store will contact you when the new unit is ready.", "Beddelkaaga waa la oggolaaday. Dukaanku wuu kula soo xiriiri doonaa marka alaabta cusub diyaar noqoto."),
             administrator: localText("Approved and waiting for staff to complete it.", "La oggolaaday wuxuuna sugayaa in shaqaaluhu dhammaystiraan.")
         },
@@ -1446,7 +1446,7 @@ async function renderReplacementDetails(content, id, user) {
 
 export async function renderReplacementModule(root, id, user) {
     const content = createPage(root, localText("Replacements", "Beddelka"), user.role === "customer"
-        ? localText("Follow replacement units issued for your claims.", "La soco unugyada beddelka ee loo bixiyey codsiyadaada.")
+        ? localText("Follow replacement units issued for your claims.", "La soco qalabka beddelka ee loo bixiyey codsiyadaada.")
         : localText("Replacement requests, approvals and completed exchanges.", "Codsiyada beddelka, oggolaanshaha iyo isweydaarsiga la dhammaystiray."));
     if (id) await renderReplacementDetails(content, id, user);
     else await renderReplacementList(content, user);

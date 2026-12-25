@@ -79,7 +79,28 @@ and look at them in a browser at 600 px and 360 px. No email client was tested.
   `cli\notifications.php status`).
 - [ ] A backup restored into a scratch database ([DEPLOYMENT.md](DEPLOYMENT.md), section 5).
 
+## LXI hosting (RC2)
+
+These depend on the live hosting and were **not** performed. The provider
+confirmed the SMTP settings (ticket #640) and scheduled tasks (ticket #639);
+these checks confirm that this application works with them.
+
+- [ ] `/usr/bin/php /workspace/dammaanad/cli/check_config.php --db` shows no errors, and no `Email:` errors.
+- [ ] Register a customer with a real address. The Somali confirmation email arrives within a few minutes, from `noreply@dammaanad.lxi.be`, and its link opens the https site.
+- [ ] Request a password reset. The email arrives, the link works once, and a second use is refused.
+- [ ] `/usr/bin/php /workspace/dammaanad/cli/cron.php --dry-run` lists the steps and changes nothing.
+- [ ] The scheduled task "Dammaanad dispatcher" (`*/5 * * * *`, UTC, `php /workspace/dammaanad/cli/cron.php`) runs. `/workspace/dammaanad/var/dammaanad-cron-state.json` shows today's business date after 07:00 Somalia time.
+- [ ] An order email (for example "ready for pickup") arrives within one dispatcher interval.
+- [ ] *Audit log*: the address recorded for your own sign-in is your public address, not one of the hosting (otherwise set `TRUSTED_PROXIES`).
+- [ ] The database user's `TRIGGER` privilege: `install-triggers.sql` runs, or its absence is recorded.
+
+## Printing (RC2)
+
+- [ ] Print an order summary from the staff order page on a real A4 printer. It lists each device with its IMEI or serial number, the warranty reference and end date, and the return limit.
+
 ## Language
 
 - [ ] A native Somali speaker reviews the phrases listed in
   [SOMALI_REVIEW.md](SOMALI_REVIEW.md), on screen and in the emails.
+- [ ] The owner confirms the pickup wording on screen: "Store pickup — Free" /
+  "Dukaanka kasoo qaado — Free" (RC2).

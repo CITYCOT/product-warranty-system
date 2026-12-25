@@ -20,7 +20,24 @@ require_once __DIR__ . '/clock.php';
 const EMAIL_TEMPLATES = [
     'password_recovery', 'password_changed', 'warranty_registered', 'warranty_expiry_reminder',
     'claim_status_update', 'repair_completed', 'replacement_decision', 'replacement_completed',
+    // Phase 6D-6G: store accounts and orders.
+    'account_verification', 'account_exists', 'order_confirmation', 'order_status_update',
+    'order_ready_for_pickup', 'order_out_for_delivery', 'order_receipt',
 ];
+
+/** Order status in the reader's language (Phase 6F). */
+function orderStatusLabel(string $status, string $lang): string
+{
+    $labels = [
+        'en' => ['pending' => 'Pending', 'confirmed' => 'Confirmed', 'preparing' => 'Preparing', 'ready_for_pickup' => 'Ready for pickup',
+            'out_for_delivery' => 'Out for delivery', 'delivered' => 'Delivered', 'completed' => 'Completed', 'cancelled' => 'Cancelled',
+            'returned' => 'Returned', 'refunded' => 'Refunded'],
+        'so' => ['pending' => 'Sugaya', 'confirmed' => 'La xaqiijiyey', 'preparing' => 'Diyaarin ku jira', 'ready_for_pickup' => 'Diyaar u ah in la qaado',
+            'out_for_delivery' => 'Gaarsiin ku jira', 'delivered' => 'La gaarsiiyey', 'completed' => 'La dhammeeyey', 'cancelled' => 'La joojiyey',
+            'returned' => 'La soo celiyey', 'refunded' => 'Lacagta waa la celiyey'],
+    ];
+    return $labels[$lang][$status] ?? $status;
+}
 
 /** Absolute link into the web app (trusted base URL only). */
 function appLink(string $query = ''): string
@@ -197,6 +214,63 @@ function renderEmail(string $template, string $lang, array $params): array
                 [$so ? 'Dammaanaddu waxay dhammaanaysaa' : 'Coverage ends', emailDate($params['expiresOn'] ?? null, $lang)],
             ];
             $button = [$so ? 'Fur dammaanadda' : 'Open the warranty', appLink('page=module&module=my-warranties&id=' . (int) $params['warrantyId'])];
+            break;
+        case 'account_verification':
+            $hours = (int) ($params['hours'] ?? 24);
+            $subject = $so ? 'Xaqiiji iimaylkaaga Dammaanad Electronics' : 'Confirm your Dammaanad Electronics email';
+            $heading = $so ? 'Xaqiiji iimaylkaaga' : 'Confirm your email address';
+            $lines = $so
+                ? ['Waad ku mahadsan tahay is-diiwaangelinta dukaanka Dammaanad Electronics.', 'Riix badhanka hoose si aad u xaqiijiso iimaylkaaga. Xiriirku hal mar ayuu shaqeeyaa wuxuuna dhacayaa ' . $hours . ' saacadood kadib.']
+                : ['Thank you for registering with the Dammaanad Electronics store.', 'Use the button below to confirm your email address. The link works once and expires in ' . $hours . ' hours.'];
+            $button = [$so ? 'Xaqiiji iimaylka' : 'Confirm email', (string) $params['link']];
+            $notice = $so
+                ? 'Haddii aadan adigu is-diiwaangelin, iska indho tir iimaylkan. Akoonku ma shaqayn doono ilaa la xaqiijiyo.'
+                : 'If you did not register, ignore this email. The account cannot place orders until it is confirmed.';
+            break;
+        case 'account_exists':
+            $subject = $so ? 'Akoon Dammaanad Electronics ah ayaad horey u lahayd' : 'You already have a Dammaanad Electronics account';
+            $heading = $so ? 'Akoonkaagu wuu jiraa' : 'Your account already exists';
+            $lines = $so
+                ? ['Waxaa la isku dayay in akoon cusub lagu sameeyo iimaylkan, laakiin akoon horey ayuu ugu jiray.', 'Haddii aad ilowday furaha sirta, riix badhanka hoose si aad dib ugu dejiso.']
+                : ['Someone tried to create a new account with this email address, but an account already uses it.', 'If you forgot your password, use the button below to reset it.'];
+            $button = [$so ? 'Dib u deji furaha sirta' : 'Reset password', (string) $params['link']];
+            $notice = $so ? 'Haddii aadan adigu isku dayin, iska indho tir iimaylkan. Waxba isma beddelin.' : 'If this was not you, ignore this email. Nothing was changed.';
+            break;
+        case 'order_confirmation':
+        case 'order_status_update':
+        case 'order_ready_for_pickup':
+        case 'order_out_for_delivery':
+        case 'order_receipt':
+            $number = (string) ($params['orderNumber'] ?? '');
+            $status = orderStatusLabel((string) ($params['status'] ?? ''), $lang);
+            $pickup = ($params['fulfilment'] ?? 'pickup') === 'pickup';
+            [$subject, $heading, $lines] = match ($template) {
+                'order_confirmation' => $so
+                    ? ['Dalabkaaga ' . $number . ' waa la helay', 'Waad ku mahadsan tahay dalabkaaga', ['Dalabkaaga ' . $number . ' waa la helay. Alaabta waa laguu hayaa ' . ORDER_RESERVATION_HOURS . ' saacadood inta lacagta la sugayo.', 'Lacag-bixintu waa TIJAABO: lacag dhab ah lagama jarayo.']]
+                    : ['Order ' . $number . ' received', 'Thank you for your order', ['We have received your order ' . $number . '. The items are held for you for ' . ORDER_RESERVATION_HOURS . ' hours while payment is pending.', 'Payments on this site are a DEMONSTRATION: no real money is taken.']],
+                'order_ready_for_pickup' => $so
+                    ? ['Dalabkaaga ' . $number . ' diyaar ayuu u yahay in la qaado', 'Kaalay qaado dalabkaaga', ['Dalabkaaga ' . $number . ' waa diyaar. Dukaanka Boosaaso kasoo qaado. Keen rasiidka ama lambarka dalabka.']]
+                    : ['Order ' . $number . ' is ready for pickup', 'Your order is ready', ['Your order ' . $number . ' is ready. Collect it from the store in Boosaaso and bring the order number.']],
+                'order_out_for_delivery' => $so
+                    ? ['Dalabkaaga ' . $number . ' waa la soo dirayaa', 'Dalabkaagu waa jidka', ['Dalabkaaga ' . $number . ' waxaa la raray si laguu gaarsiiyo. Fadlan taleefankaagu ha furnaado.']]
+                    : ['Order ' . $number . ' is out for delivery', 'Your order is on its way', ['Your order ' . $number . ' is on its way to you. Please keep your phone switched on.']],
+                'order_receipt' => $so
+                    ? ['Rasiidka dalabka ' . $number, 'Waad ku mahadsan tahay iibkaaga', ['Alaabta dalabka ' . $number . ' waa lagu wareejiyey. Dammaanaddu waxay bilaabatay maanta; waxaad ka arki kartaa Dammaanadahayga.']]
+                    : ['Receipt for order ' . $number, 'Thank you for your purchase', ['The items of order ' . $number . ' were handed over to you. Their warranties start today; see them under My warranties.']],
+                default => $so
+                    ? ['Dalabka ' . $number . ': ' . $status, 'Xaaladda dalabka waa la cusboonaysiiyey', ['Xaaladda dalabkaaga ' . $number . ' hadda waa: ' . $status . '.']]
+                    : ['Order ' . $number . ': ' . $status, 'Your order status changed', ['The status of your order ' . $number . ' is now: ' . $status . '.']],
+            };
+            $facts = [
+                [$so ? 'Lambarka dalabka' : 'Order number', $number],
+                [$so ? 'Xaaladda' : 'Status', $status],
+                [$so ? 'Wadarta' : 'Total', isset($params['total']) ? (string) $params['total'] . ' USD' : ''],
+                [$so ? 'Qaabka helitaanka' : 'Fulfilment', $so ? ($pickup ? 'Dukaanka kasoo qaado — Free' : 'Gaarsiin') : ($pickup ? 'Store pickup — Free' : 'Delivery')],
+            ];
+            if (isset($params['amount'])) {
+                $facts[] = [$so ? 'Lacagta la celiyey (tijaabo)' : 'Refunded (simulated)', (string) $params['amount'] . ' USD'];
+            }
+            $button = [$so ? 'Eeg dalabka' : 'View the order', appLink('page=order&id=' . (int) ($params['orderId'] ?? 0))];
             break;
         default:
             throw new InvalidArgumentException('Unknown email template.');

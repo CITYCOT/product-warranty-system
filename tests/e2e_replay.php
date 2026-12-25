@@ -55,6 +55,17 @@ if (PHP_SAPI !== 'cli') {
  * fixture set (cli/catalog_seed.php) are loaded into the test database, and
  * uploaded photos go to a temporary folder removed afterwards.
  *
+ * Phase 6C adds the phase6c group: the public storefront and the online
+ * order journey (new-visitor Somali default, shop filters, product page with
+ * a licensed photo, guest cart, registration and the emailed confirmation
+ * link, checkout, simulated payment, staff hand-over starting the warranty,
+ * "My devices"), role limits, and the storefront at 360-1920 px in both
+ * languages and themes. When it is requested, the store catalog (47 models,
+ * demo prices, synthetic units, demo delivery zones and the licensed photos)
+ * is seeded too, with the photos copied into the run's temporary folder.
+ * Since Phase 6C, Somali is the default for a new visitor; the runner picks
+ * English before the other groups, as a visitor who chose it would.
+ *
  * Groups are independent (Phase 5B): each creates its own records, so any
  * subset runs in any order, e.g.  tests\e2e_replay.php manager,staff
  *
@@ -78,6 +89,9 @@ if (!$serve && $browser !== 'firefox' && !is_file($edge)) {
     fwrite(STDERR, "Microsoft Edge was not found; set EDGE_PATH.\n");
     exit(2);
 }
+
+$groups = $argv[1] ?? '';
+$groups = $groups !== '' && $groups[0] !== '-' ? explode(',', $groups) : ['public', 'roles', 'shell', 'staff', 'manager', 'replacement', 'admin', 'customer', 'responsive', 'recovery', 'notifications', 'phase5d', 'phase5e', 'phase6b', 'phase6c'];
 
 $pdo = pdoTest($db);
 dropSchemaTables($pdo);
@@ -150,6 +164,20 @@ $cleanup = static function () use (&$server, $pdo, $envFile, $mailDir, $imageDir
     dropSchemaTables($pdo);
 };
 register_shutdown_function($cleanup);
+// Phase 6C: the storefront group needs the published store catalog (and its
+// photos, copied into the temporary folder). Loaded just before that group, so
+// the earlier groups see only their own fixtures; after the cleanup is
+// registered, so a failed seed still leaves nothing behind.
+$seedStore = static function () use ($php, $root, $db, $imageDir): void {
+    [$seedCode, , $seedError] = runCliTool($php, $root, $db, ['cli/catalog_seed.php', 'store', '--apply', '--json'], ['PRODUCT_IMAGE_DIR' => $imageDir]);
+    if ($seedCode !== 0) {
+        fwrite(STDERR, 'Catalog seed (store) failed: ' . trim($seedError) . "\n");
+        exit(1);
+    }
+};
+if ($serve) {
+    $seedStore();
+}
 
 if ($serve) {
     $serveFile = getenv('E2E_SERVE_FILE') ?: sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dammaanad-e2e-accounts.json';
@@ -185,14 +213,16 @@ if ($serve) {
     exit(0);
 }
 
-$groups = $argv[1] ?? '';
-$groups = $groups !== '' && $groups[0] !== '-' ? explode(',', $groups) : ['public', 'roles', 'shell', 'staff', 'manager', 'replacement', 'admin', 'customer', 'responsive', 'recovery', 'notifications', 'phase5d', 'phase5e', 'phase6b'];
 $allOk = true;
 $total = ['passed' => 0, 'failed' => 0];
+$noResult = [];
 if ($browser === 'firefox') {
     echo "Browser: Mozilla Firefox (WebDriver BiDi, headless)\n";
 }
 foreach ($groups as $group) {
+    if ($group === 'phase6c') {
+        $seedStore();
+    }
     if ($browser === 'firefox') {
         [$log, $summary] = runGroupInFirefox($firefox, $base . '/tests/e2e_runner.html?group=' . rawurlencode($group));
         echo "=== group: {$group}\n", $log, $summary, "\n";
@@ -202,6 +232,7 @@ foreach ($groups as $group) {
             $allOk = $allOk && (int) $r[2] === 0;
         } else {
             $allOk = false;
+            $noResult[] = $group;
         }
         continue;
     }
@@ -219,6 +250,7 @@ foreach ($groups as $group) {
         $allOk = $allOk && (int) $r[2] === 0;
     } else {
         $allOk = false;
+        $noResult[] = $group;
     }
     removeProfileDir($profileDir);
 }
@@ -228,7 +260,14 @@ function runGroupInFirefox(string $firefox, string $url): array
 {
     $session = null;
     try {
-        $session = new FirefoxSession($firefox);
+        try {
+            $session = new FirefoxSession($firefox);
+        } catch (RuntimeException $startError) {
+            // Start-up only (no check has run yet): Firefox sometimes discards its first
+            // browsing context. Start one fresh browser and say so; later errors are not retried.
+            echo "(Firefox did not start: {$startError->getMessage()}; starting a fresh browser once)\n";
+            $session = new FirefoxSession($firefox);
+        }
         if (!isset($GLOBALS['firefoxVersionShown'])) {
             echo 'User agent: ', $session->version(), "\n";
             $GLOBALS['firefoxVersionShown'] = true;
@@ -273,5 +312,7 @@ stopServer($server);
 $server = null;
 removeTestTempFile($serverLog);
 echo "\nE2E total: {$total['passed']} passed, {$total['failed']} failed; API server PHP errors/warnings: {$phpErrors}\n";
+// A group that produced no result counts as a failure (the exit code already said so).
+echo 'Groups without a result: ' . ($noResult === [] ? '0' : count($noResult) . ' (' . implode(', ', $noResult) . ')') . "\n";
 $cleanup();
 exit($allOk && $phpErrors === 0 ? 0 : 1);

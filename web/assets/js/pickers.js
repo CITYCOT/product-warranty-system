@@ -225,7 +225,7 @@ export function itemDescription(item) {
  */
 export function itemPicker({ productId, availability, legend, emptyText, onSelect }) {
     return recordPicker({
-        legend: legend ?? localText("Unit", "Unug"),
+        legend: legend ?? localText("Unit", "Qalab"),
         placeholder: localText("Search by serial number or IMEI", "Ku raadi lambarka taxanaha ama IMEI"),
         emptyText,
         onSelect,

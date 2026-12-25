@@ -94,6 +94,11 @@ try {
     echo "== Sign-in with the keyboard only\n";
     $edge->navigate($web . '?page=login');
     $edge->waitFor('document.querySelector("#loginForm")?.dataset.ready === "true"', 20);
+    // Phase 6C: Somali is the default for a new visitor; these checks read the
+    // English wording, so English is chosen first (as a visitor would).
+    $edge->evaluate('localStorage.setItem("dammaanad-language", "en"); true');
+    $edge->navigate($web . '?page=login');
+    $edge->waitFor('document.querySelector("#loginForm")?.dataset.ready === "true"', 20);
     usleep(1200000);
     $reached = false;
     for ($i = 0; $i < 10 && !$reached; $i++) {
@@ -327,7 +332,7 @@ try {
             keyCheck("{$theme}/{$lang} {$name}: text meets AA contrast", is_array($result) && $result['checked'] > 20 && $result['fails'] === [], ($result['checked'] ?? 0) . ' checked; ' . implode(' | ', array_slice($result['fails'] ?? ['?'], 0, 5)));
         }
     }
-    $edge->evaluate('localStorage.removeItem("dammaanad-theme"); localStorage.removeItem("dammaanad-language"); true');
+    $edge->evaluate('localStorage.removeItem("dammaanad-theme"); localStorage.setItem("dammaanad-language", "en"); true');
 
     // ------------------------------------------------- touch target size
     echo "== Touch targets at 390 px (WCAG 2.2 minimum 24 x 24 CSS px)\n";

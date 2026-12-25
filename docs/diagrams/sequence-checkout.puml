@@ -1,0 +1,131 @@
+@startuml
+title Dammaanad - Online Checkout, Reservation, Simulated Payment and Hand-over
+autonumber
+skinparam shadowing false
+
+actor Customer
+actor "Staff member" as Staff
+participant "Web client\n(store and store-staff screens)" as Client
+participant "REST API\n(OrderController)" as API
+participant "Commerce rules\n(api/helpers/commerce.php)" as Rules
+database Database as DB
+
+== Checkout and reservation ==
+Customer -> Client: Confirm cart, pickup or delivery,\npayment method and shown total
+Client -> API: POST /api/v1/orders\n{fulfilment, deliveryZoneId, address, paymentMethod,\nexpectedTotal, idempotencyKey}
+API -> API: Require customer role, confirmed email\nand customer record; refuse payment-credential fields
+API -> DB: Find order with same customer and idempotency key
+alt Key already used
+  API --> Client: 200 first order (duplicate: true)
+else New checkout
+  API -> Rules: reconcileReservations()\n(expire overdue unpaid orders first)
+  API -> DB: Begin transaction
+  API -> DB: Lock customer row (FOR UPDATE);\ncount unpaid open online orders
+  alt Count >= MAX_OPEN_UNPAID_ORDERS (default 3)
+    API --> Client: 409 TOO_MANY_OPEN_ORDERS (rolled back)
+  else Below the limit
+    API -> Rules: lockVariants(variantIds)
+    Rules -> DB: SELECT product_variants ... FOR UPDATE\n(ascending id: concurrent checkouts take turns)
+    API -> Rules: quoteCartLines() and deliveryCharge()
+    Rules -> DB: Read prices, free units and active zone fee
+    alt Not orderable, or total differs from expectedTotal
+      API --> Client: 409 CART_NOT_ORDERABLE or PRICE_CHANGED (rolled back)
+    else Prices confirmed
+      API -> DB: INSERT orders (channel online, status pending,\npayment unpaid, reserved_until = now + 24 h)
+      loop Each order line
+        API -> DB: INSERT order_items (name, SKU, prices,\nwarranty days copied)
+        API -> Rules: reserveUnits(line, quantity)
+        Rules -> DB: SELECT in_stock units of the variant\nLIMIT quantity FOR UPDATE
+        alt Fewer free units than requested
+          Rules --> API: 409 INSUFFICIENT_STOCK
+          API --> Client: 409 INSUFFICIENT_STOCK (rolled back)
+        else Units available
+          Rules -> DB: product_items in_stock -> reserved;\ninventory_events order_reserved
+          Rules -> DB: INSERT order_item_units (status reserved;\nunique active_item_id: never in two active allocations)
+        end
+      end
+      API -> DB: INSERT order_status_history (-> pending);\nempty the saved cart if it was used; audit order.placed
+      API -> DB: Commit
+      API --> Client: 201 order detail with reservedUntil
+      Client --> Customer: Order number and payment step
+    end
+  end
+end
+
+== Simulated payment ==
+Customer -> Client: Choose EVC Plus, ZAAD or eDahab\n(demo outcome, no PIN or card details)
+Client -> API: POST /api/v1/orders/{id}/payments\n{method, scenario, idempotencyKey}
+API -> API: Require customer, staff or manager; demo payments on;\ncustomer: own online order, online methods only
+API -> DB: Begin transaction; lock order (FOR UPDATE)
+alt Same idempotency key already used
+  API --> Client: 200 first payment result (duplicate: true)
+else Already paid, not open, discount pending,\nreservation expired or a payment still pending
+  API --> Client: 409 ALREADY_PAID / INVALID_STATE /\nDISCOUNT_APPROVAL_PENDING / RESERVATION_EXPIRED / PAYMENT_PENDING
+else Payment accepted
+  API -> DB: INSERT demo_payments (is_simulated = 1)
+  alt Scenario success
+    API -> Rules: markOrderPaid(order, method)
+    Rules -> DB: payment_status paid, paid_at,\nreserved_until NULL, pending -> confirmed;\nstatus history; audit order.paid_demo
+    note right of DB
+      unique succeeded_order_id:
+      at most one successful
+      payment per order
+    end note
+  else Scenario pending
+    note over API, DB
+      The order stays unpaid. A later
+      POST /demo-payments/{id}/resolve settles it.
+    end note
+  else Scenario failure or cancelled
+    note over API, DB
+      The order stays unpaid; the units stay
+      reserved until reserved_until.
+    end note
+  end
+  API -> DB: Commit
+  API --> Client: 201 payment and order (simulated: true)
+end
+
+opt Not paid before reserved_until
+  Rules -> DB: expireStaleReservations()\n(cli/orders.php expire, or lazily on API requests)
+  Rules -> DB: Lock order; units reserved -> in_stock (order_released);\nallocations released; pending payments cancelled;\norder cancelled (cancel_reason reservation_expired)
+end
+
+== Preparation and hand-over (store) ==
+Staff -> Client: Move the order on (Orders screen)
+Client -> API: POST /api/v1/orders/{id}/status\nconfirmed -> preparing -> ready_for_pickup\n(or out_for_delivery for a paid delivery order)
+API -> DB: Check allowed transition and record history
+Staff -> Client: Confirm the devices were physically handed over
+Client -> API: POST /api/v1/orders/{id}/handover\n{confirmHandover: true, unitIds?}
+API -> API: Require staff or manager
+API -> DB: Begin transaction
+API -> Rules: handOverOrderUnits(orderId, unitIds)
+Rules -> DB: Lock order (FOR UPDATE)
+alt Not paid
+  Rules --> API: 409 PAYMENT_REQUIRED
+  API --> Client: 409 PAYMENT_REQUIRED (rolled back)
+else Not ready (online pickup needs ready_for_pickup,\nonline delivery needs out_for_delivery)
+  Rules --> API: 409 INVALID_STATE
+  API --> Client: 409 INVALID_STATE (rolled back)
+else Paid and ready
+  Rules -> DB: Lock reserved allocations of the order (FOR UPDATE)
+  loop Each unit handed over
+    Rules -> DB: Lock product_items row; must still be reserved
+    Rules -> DB: product_items reserved -> sold (order_sold);\nallocation sold, handed_over_at, handed_over_by
+    Rules -> Rules: activateSaleWarranty(order, unit, today)
+    Rules -> DB: Check no overlapping warranty for the unit
+    Rules -> DB: INSERT warranties (coverage_start = handover_date,\nexpires_on from warranty days and date boundary,\norder_item_unit_id (unique), sale price, discount,\nterms copied, receipt = order number, QR token hash)
+  end
+  alt No reserved units left
+    Rules -> DB: Order -> completed (pickup)\nor delivered (delivery); status history
+  else Partial hand-over
+    Rules -> DB: Status unchanged; history notes the units left
+  end
+  API -> DB: Commit
+  API --> Client: 200 warranties (with QR payload),\nremainingUnits and order
+  Client --> Staff: Show the activated warranties
+end
+Customer -> Client: Open My devices
+Client -> API: GET /api/v1/me/devices
+API --> Client: Devices with warranty progress
+@enduml

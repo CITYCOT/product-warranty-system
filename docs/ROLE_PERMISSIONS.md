@@ -328,3 +328,165 @@ Notes:
 Tests: `tests/phase6b_integration.php` (role sections for every endpoint),
 `tests/e2e_runner.html` group `phase6b` (screens per role) and the `roles`
 group (navigation entries and refused screens for each role).
+
+## Changes in Phase 6C–6H: online store, point of sale and returns
+
+Phases 6C–6H add the public storefront, customer accounts, online orders with
+simulated payments, the in-store point of sale (POS), purchase linking,
+returns, store settings and sales reports. The rows of the earlier matrices
+are unchanged. As before, every rule below is enforced on the server by
+`requireRole()` in `StorefrontController`, `AccountController`,
+`OrderController`, `PosController`, `ReturnController`, `StoreAdminController`
+and `SalesReportController`, plus record-level checks. Customers get
+`404 NOT_FOUND` for another customer's orders, payments and returns. A role
+that is not allowed gets `403 FORBIDDEN`, and a request without a session gets
+`401 UNAUTHENTICATED`. The 5% staff discount limit and the manager's decision
+on returned units, prepared in Phase 6B, now take effect.
+
+### Public endpoints (no sign-in)
+
+| Endpoint | What it allows |
+|---|---|
+| `GET /store/settings` | Store details, active delivery zones, payment options (none when demo payments are off), return window and reservation hours |
+| `GET /catalog/home`, `GET /catalog/products`, `GET /catalog/products/{slug}` | Published, non-archived products with an active variant. Answers never contain serial numbers, IMEIs, acquisition costs, supplier references or exact stock counts (availability is a band) |
+| `POST /catalog/quote` | Prices, availability and totals for a guest cart; nothing is stored. Only for a line that asks for more units than are on sale does the answer give the number available (`availableQuantity`, for the cart message "Only N available"). Lines are capped at 10, so this reveals an exact count only when fewer than 10 are on sale. This is a deliberate trade-off, reviewed in RC2 |
+| `POST /auth/register` | Creates a **customer** account only; a role or any other extra field is refused (`422`). Every accepted request gets the same `202` answer, so it does not reveal whether the email already has an account. At most `REGISTRATION_MAX_PER_IP` (default 5) per network address per hour (`429 REGISTRATION_THROTTLED`) |
+| `POST /auth/verify-email` | Confirms the email address with the emailed single-use link (`EMAIL_VERIFICATION_TTL_HOURS`, default 24); an invalid, used or expired link gets `410 VERIFICATION_LINK_INVALID` |
+
+### Matrix for signed-in roles
+
+| Capability | Customer | Staff | Manager | Administrator |
+|---|---|---|---|---|
+| New confirmation link (`POST /me/email-verification`) | Yes (unconfirmed account; 3 per hour) | No | No | No |
+| Saved cart, wishlist and addresses (`/me/cart`, `/me/wishlist`, `/me/addresses`) | Own | No | No | No |
+| My devices with warranty progress (`GET /me/devices`) | Own | No | No | No |
+| Checkout (`POST /orders`) | Yes (confirmed email) | No | No | No |
+| Orders: list, view (`GET /orders`, `GET /orders/{id}`) | Own | All | All | All (read-only) |
+| Orders: cancel (`POST /orders/{id}/cancel`) | Own **online** orders while `pending` or `confirmed` | Unpaid orders while `pending`, `confirmed`, `preparing` or `ready_for_pickup` | Same statuses, paid or unpaid | No |
+| Orders: change status (`POST /orders/{id}/status`) | No | Yes | Yes | No |
+| Simulated payment (`POST /orders/{id}/payments`, `POST /demo-payments/{id}/resolve`) | Own **online** orders; EVC Plus, ZAAD or eDahab only | Yes (also Pay at Store) | Yes (also Pay at Store) | No |
+| Hand-over, which activates the warranties (`POST /orders/{id}/handover`) | No | Yes | Yes | No |
+| Simulated order refund (`POST /orders/{id}/refunds`) | No | No | Yes (only while no device of the order was handed over) | No |
+| Discount decision (`POST /orders/{id}/discount-decision`) | No | No | Yes | No |
+| Purchase linking code for a handed-over order (`POST /orders/{id}/link-code`) | No | Yes | Yes | No |
+| Point of sale: find units, record a sale (`GET /pos/units`, `POST /pos/sales`) | No | Yes (discount up to 5% without approval) | Yes (their discounts are approved by them) | No |
+| Link an in-store purchase (`POST /me/purchase-links`) | Yes (confirmed email) | No | No | No |
+| Account link reviews: list (`GET /account-link-reviews`) | No | No | Yes | Yes (read-only) |
+| Account link reviews: decide (`POST /account-link-reviews/{id}/decision`) | No | No | Yes (note required) | No |
+| Returns: request (`POST /returns`) | Own handed-over devices | Yes (for a customer) | Yes (for a customer) | No |
+| Returns: list, view (`GET /returns`, `GET /returns/{id}`) | Own (without the inspection note or the deciding manager's name) | All | All | All (read-only) |
+| Returns: approve or reject (`POST /returns/{id}/decision`) | No | No | Yes (a rejection needs a reason) | No |
+| Returns: receive, inspect (`POST /returns/{id}/receive`, `POST /returns/{id}/inspect`) | No | Yes | Yes | No |
+| Returns: simulated refund (`POST /returns/{id}/refund`) | No | No | Yes | No |
+| Returns: exchange for another unit of the same configuration (`POST /returns/{id}/exchange`) | No | Yes | Yes | No |
+| Inventory: move a unit out of stock status `returned`, or put a unit returned as damaged or faulty back in stock | No | No | Yes | No |
+| Store settings (`GET`, `PUT /admin/store-settings`) | No | No | No | Yes |
+| Delivery zones: list (`GET /admin/delivery-zones`) | No | No | Yes (read-only) | Yes |
+| Delivery zones: create, edit (`POST /admin/delivery-zones`, `PATCH /admin/delivery-zones/{id}`) | No | No | No | Yes |
+| Sales reports and CSV (`GET /reports/sales`, `GET /reports/sales/export`) | No | No | Yes | Yes |
+
+The catalog itself (products, variants, prices, photos) keeps its Phase 6B
+rules: managers and administrators edit it, staff read it.
+
+### Rules
+
+- **Staff discount limit.** At the point of sale the price always comes from
+  the catalog (the current selling price); the store cannot type a price. A
+  discount of up to `STAFF_DISCOUNT_LIMIT_PERCENT` (5%) of a unit's selling
+  price needs no approval. A larger one leaves the sale with
+  `discount_approval = 'pending'` and notifies the managers. Until a manager
+  approves, payment and status changes are refused
+  (`409 DISCOUNT_APPROVAL_PENDING`); a rejection cancels the sale and puts its
+  units back in stock. A discount given by a manager is approved by that
+  manager. Online checkout has no discounts.
+- **Refunds and paid cancellations are manager decisions.** Only a manager
+  refunds (`POST /orders/{id}/refunds`, `POST /returns/{id}/refund`) or
+  cancels a paid order. Staff who try to cancel a paid order get
+  `403 MANAGER_REQUIRED`. Cancelling a paid order refunds what remains of the
+  payment in full (simulated).
+- **Refunds after hand-over go through Returns.** Once a device of an order has
+  been handed over, the order refund is refused (`409 USE_RETURNS`) and so is
+  cancellation (`409 PARTIALLY_HANDED_OVER`). The device must come back as a
+  return, so it is inspected and its warranty is closed. An order that is
+  still open is refunded by cancelling it (`409 CANCEL_TO_REFUND` for a direct
+  refund), so its devices go back on sale.
+- **Administrators are read-only for orders and returns.** In line with
+  Decision 1, administrators see orders, returns, purchase link reviews and
+  sales reports, and manage store settings, delivery zones, the catalog and
+  accounts. They do not sell, take payments, change order status, hand over,
+  cancel, refund, or decide returns, discounts or link reviews
+  (`403 FORBIDDEN`). The web app gives them no point of sale.
+- **Customer cancellation.** Customers cancel only their own **online**
+  orders, and only while the order is `pending` or `confirmed`; after that
+  they get `409 INVALID_STATE` and must contact the store. A paid online order
+  cancelled this way is refunded in full (simulated).
+- **In-store sales stay in the store.** Customers cannot cancel an in-store
+  (POS) sale, pay for it or settle its payment (`403 FORBIDDEN`). Pay at Store
+  is recorded by staff or a manager at the counter; customers pay online with
+  EVC Plus, ZAAD or eDahab only, and not for an online order where they chose
+  Pay at Store (`409 PAY_AT_STORE`).
+- **Open unpaid orders.** A customer may hold at most
+  `MAX_OPEN_UNPAID_ORDERS` (default 3) unpaid online orders
+  (`409 TOO_MANY_OPEN_ORDERS`). An unpaid order holds its units for
+  `ORDER_RESERVATION_HOURS` (default 24) and is then cancelled automatically.
+- **Devices held online (RC2).** A customer's online orders that are not
+  handed over yet, paid or not, may hold at most `MAX_OPEN_ONLINE_UNITS`
+  (default 10) devices together (`409 TOO_MANY_UNITS_HELD`). Paid orders count
+  too, because a simulated payment costs nothing and a paid order keeps its
+  units until hand-over. Larger purchases are made at the store (POS).
+- **Email changes (RC2).** When an administrator changes a user's sign-in
+  email, the address counts as unconfirmed again, and open confirmation links
+  stop working.
+- **Order statuses.** Staff and managers move orders only along the allowed
+  steps. An online order becomes `confirmed` through its payment, except
+  Pay at Store (`409 PAYMENT_REQUIRED`). `ready_for_pickup` → `completed` and
+  `out_for_delivery` → `delivered` happen only through hand-over, which needs
+  a paid order and activates the warranties; `returned` and `refunded` are set
+  only by the returns workflow.
+- **Confirmed email.** Checkout and purchase linking need a confirmed email
+  address (`403 EMAIL_NOT_VERIFIED`). Accounts that existed before migration
+  011 start unconfirmed and can ask for a new link.
+- **Returns.** A handed-over device can be returned within
+  `RETURN_WINDOW_DAYS` (default 7) calendar days after hand-over
+  (`409 RETURN_WINDOW_CLOSED`), with one open return per device
+  (`409 RETURN_ALREADY_OPEN`). Customers can return devices from their own
+  orders of either channel. Receiving the device revokes its warranty, and is
+  refused while a warranty claim on it is open (`409 OPEN_CLAIM`).
+- **Returned units are a manager decision.** A returned unit stays in stock
+  status `returned` (or becomes `damaged` when the inspection finds it damaged
+  or faulty) and is never put back on sale automatically. Only a manager can
+  change a `returned` unit's status, and only a manager can put a unit that
+  came back damaged or faulty back in stock, by any route
+  (`403 MANAGER_REQUIRED`).
+- **Purchase linking.** Staff or a manager issue a code after hand-over, for a
+  customer record without an online account (at most 5 codes per order per
+  day; each code is valid `PURCHASE_LINK_TTL_DAYS`, default 30). The customer
+  enters it with a confirmed email. The purchase is linked at once only when
+  the in-store record's email equals the account's confirmed email, the record
+  is not linked to another account, and the account has no purchases of its
+  own. Otherwise a manager review is opened (`202`). Five failed codes per
+  account, or 20 per network address, within an hour give `429 RATE_LIMITED`.
+- **What customers see.** A unit's serial number and IMEI are shown to the
+  customer only after hand-over. Notes typed by the store in the order history
+  are hidden from the customer.
+- **Demo payments off.** With `DEMO_PAYMENTS=off` (the production default),
+  checkout, payments and refunds answer `503 PAYMENTS_UNAVAILABLE`.
+
+### Store screens in the web app
+
+The web navigation (`web/assets/js/app.js`) shows these store entries. It
+only hides screens a role cannot use; the API rules above are the security
+boundary.
+
+| Role | Store screens |
+|---|---|
+| Visitor (not signed in) | Shop pages (`storePages`): home, shop, product, compare, wishlist, cart, checkout, order, register, verify-email. The guest cart and wishlist stay in the browser and are merged into the account once after sign-in. Placing and viewing an order call customer-only endpoints, so they need a signed-in customer |
+| Customer | My orders, My devices, My addresses, Link a store purchase. A return opens from its order (My orders): `returns` is in `hiddenModules` for customers, so it has no menu entry |
+| Staff | Point of sale, Orders, Returns (besides Catalog and Inventory from Phase 6B) |
+| Manager | Point of sale, Orders, Returns, Sales reports, Purchase links (link reviews) |
+| Administrator | Orders, Returns, Sales reports, Shop settings (store settings and delivery zones), Purchase links; no point of sale |
+| Every signed-in role | Notifications (`sharedModules`), opened from the header bell |
+
+Tests: `tests/phase6c_commerce.php` (part of `tests/api_integration.php`),
+including the section "Phase 6C-6H - authentication and role boundaries on
+every new endpoint".

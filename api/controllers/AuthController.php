@@ -16,6 +16,9 @@ final class AuthController
     public function createSession(): never
     {
         startApiSession();
+        // RC2: JSON only, so a cross-site form (enctype text/plain) cannot sign a visitor in to
+        // another account (login CSRF); the other public endpoints already require this.
+        requireJsonContentType();
         $input = readJsonBody();
         $email = validEmail($input['email'] ?? null, 'email', true);
         $password = $input['password'] ?? null;
@@ -34,10 +37,10 @@ final class AuthController
         $user = $statement->fetch();
 
         // Throttle before checking the password so guessing stops early.
-        assertLoginAllowed($this->pdo, $user ? (int) $user['id'] : null, clientIp());
+        assertLoginAllowed($this->pdo, $user ? (int) $user['id'] : null, clientIp(), $email);
         $passwordValid = password_verify($password, $user ? $user['password_hash'] : DUMMY_PASSWORD_HASH);
         if (!$user || !$passwordValid || (int) $user['is_active'] !== 1) {
-            recordLoginFailure($this->pdo, $user ? (int) $user['id'] : null);
+            recordLoginFailure($this->pdo, $user ? (int) $user['id'] : null, $email);
             apiError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect.');
         }
         if ($user['role'] === null) {
@@ -97,8 +100,9 @@ function userProfile(PDO $pdo, array $user): array
 {
     $userId = (int) $user['id'];
     $flagColumn = passwordChangeFlagEnabled($pdo) ? 'u.password_change_required' : '0';
+    $verifiedColumn = storefrontEnabled($pdo) ? 'u.email_verified_at' : 'NULL';
     $statement = $pdo->prepare(
-        'SELECT u.full_name, u.email, u.created_at, ' . $flagColumn . ' AS password_change_required,
+        'SELECT u.full_name, u.email, u.created_at, ' . $flagColumn . ' AS password_change_required, ' . $verifiedColumn . ' AS email_verified_at,
                 c.id AS customer_id, c.phone, c.email AS contact_email
          FROM users u LEFT JOIN customers c ON c.user_id = u.id
          WHERE u.id = :id'
@@ -118,6 +122,10 @@ function userProfile(PDO $pdo, array $user): array
         $profile['customerId'] = (int) $row['customer_id'];
         $profile['phone'] = $row['phone'];
         $profile['contactEmail'] = $row['contact_email'];
+    }
+    if ($user['role'] === 'customer' && storefrontEnabled($pdo)) {
+        // Phase 6D: checkout and purchase linking need a confirmed email address.
+        $profile['emailVerified'] = ($row['email_verified_at'] ?? null) !== null;
     }
     return $profile;
 }

@@ -208,7 +208,16 @@ check('Somali reminder subject uses the counted plural (7 maalmood)', str_contai
 check('recovery email carries the link in the button and the text part', ($probeOut['recoveryLink'] ?? false) === true);
 check('emails load no external resources (images, styles, scripts)', ($probeOut['noExternal'] ?? false) === true);
 $templateResults = $probeOut['templates'] ?? [];
-check('all 8 templates render in English and Somali', count($templateResults) === 16 && array_filter($templateResults, static fn (string $r): bool => !str_ends_with($r, ':ok')) === [], json_encode($templateResults));
+// The 8 Phase 5C templates plus the 7 store templates of Phases 6D-6G, each in both languages.
+$expectedTemplates = ['password_recovery', 'password_changed', 'warranty_registered', 'warranty_expiry_reminder', 'claim_status_update', 'repair_completed',
+    'replacement_decision', 'replacement_completed', 'account_verification', 'account_exists', 'order_confirmation', 'order_status_update',
+    'order_ready_for_pickup', 'order_out_for_delivery', 'order_receipt'];
+$expectedResults = [];
+foreach ($expectedTemplates as $template) {
+    $expectedResults[] = $template . '.en:ok';
+    $expectedResults[] = $template . '.so:ok';
+}
+check('all 15 templates render in English and Somali', $templateResults === $expectedResults, json_encode($templateResults));
 
 // Phase 5E: local mail capture folder. Checked before anything is created, and
 // command-line runs (the notification worker) protect the web server's document

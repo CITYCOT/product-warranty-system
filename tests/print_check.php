@@ -169,8 +169,21 @@ $printImei = luhnImei('35693803564380');
 $printImei2 = luhnImei('35693803564381');
 [, $printUnit] = $call('POST', '/inventory/units', ['variantId' => (int) ($catalogVariant['data']['id'] ?? 0), 'imei' => $printImei, 'secondaryImei' => $printImei2, 'serialNumber' => 'SN-PRT-CAT-0001', 'color' => 'Graphite']);
 $printUnitId = (int) ($printUnit['data']['id'] ?? 0);
-removeTestTempFile($cookie);
 printCheck('Synthetic catalog product, variant and dual-SIM unit created for the catalog and inventory print checks', $catalogProductId > 0 && $printUnitId > 0, $catalogProductId . ' / ' . $printUnitId);
+
+// Phases 6C-6H: an in-store sale of a second synthetic unit, paid (simulated) and
+// handed over, for the order summary print check. The first unit stays in stock.
+$call('PATCH', '/catalog-admin/products/' . $catalogProductId, ['warrantyDays' => 365]);
+$saleImei = luhnImei('35693803564382');
+[, $saleUnit] = $call('POST', '/inventory/units', ['variantId' => (int) ($catalogVariant['data']['id'] ?? 0), 'imei' => $saleImei, 'serialNumber' => 'SN-PRT-SALE-0001', 'color' => 'Graphite']);
+[, $saleCustomer] = $call('POST', '/customers', ['fullName' => 'Print Sale Customer', 'phone' => '+252610000' . random_int(100, 999), 'email' => 'print.sale.' . bin2hex(random_bytes(3)) . '@example.test']);
+[$saleStatus, $sale] = $call('POST', '/pos/sales', ['customerId' => (int) ($saleCustomer['data']['id'] ?? 0), 'items' => [['productItemId' => (int) ($saleUnit['data']['id'] ?? 0)]], 'idempotencyKey' => 'print-' . bin2hex(random_bytes(8))]);
+$saleId = (int) ($sale['data']['id'] ?? 0);
+$saleNumber = (string) ($sale['data']['orderNumber'] ?? '');
+[$payStatus] = $call('POST', '/orders/' . $saleId . '/payments', ['method' => 'evc_plus', 'scenario' => 'success', 'idempotencyKey' => 'print-' . bin2hex(random_bytes(8))]);
+[$handStatus] = $call('POST', '/orders/' . $saleId . '/handover', ['confirmHandover' => true]);
+removeTestTempFile($cookie);
+printCheck('Synthetic in-store sale created, paid (simulated) and handed over for the order summary print check', $saleStatus === 201 && $payStatus === 201 && $handStatus === 200 && $saleNumber !== '', "{$saleStatus} / {$payStatus} / {$handStatus}");
 
 // ----------------------------------------------------------------- browser
 $edge = $browser === 'firefox' ? new FirefoxSession($firefoxPath) : new EdgeSession($edgePath);
@@ -359,6 +372,30 @@ try {
     printCheck('Unit record PDF holds both IMEIs, the serial number, the status and the history', str_contains($unitText, $printImei) && str_contains($unitText, $printImei2)
         && str_contains($unitText, 'SN-PRT-CAT-0001') && str_contains($unitText, 'Instock') && str_contains($unitText, 'Receivedintostock'), mb_substr($unitText, 0, 160));
     printCheck('Unit record PDF has no editing tools', !str_contains($unitText, 'Changestatus') && !str_contains($unitText, 'Editunitdetails') && !str_contains($unitText, 'Backtoinventory'));
+
+    // 6. Phases 6C-6H: order summary of an in-store sale, staff, dark theme, English.
+    echo "== Order summary of an in-store sale (staff, dark theme, English)\n";
+    $signIn($edge, $accounts['staff'], 'dark', 'en');
+    $edge->navigate($base . '/web/?page=module&module=orders&id=' . $saleId);
+    printCheck('Order page opens', (bool) $edge->waitFor('document.querySelector("#orderSummary") && [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Print summary")', 30));
+    usleep(800000);
+    printCheck('The app\'s "Print summary" button isolates the order summary', $pressPrint($edge, 'Print summary'));
+    $state = $printMediaState($edge, '.print-target');
+    if ($state !== null) {
+        printCheck('Printed summary is light in dark mode and fits the A4 content width', $isLight((string) ($state['page'] ?? '')) && $isLight((string) ($state['surface'] ?? '')) && ($state['overflow'] ?? 99) <= 1, ($state['page'] ?? '') . ' / ' . ($state['surface'] ?? '') . ' overflow ' . ($state['overflow'] ?? '?'));
+        printCheck('Navigation and screen controls are not printed', ($state['visibleOutside'] ?? 1) === 0, (string) ($state['visibleOutside'] ?? '?'));
+    }
+    $pdf = $edge->printToPdf();
+    file_put_contents($files['order'] = $outDir . DIRECTORY_SEPARATOR . 'order-summary-A4-dark-theme' . $suffix . '.pdf', $pdf);
+    $orderPdf = pdfInspect($pdf);
+    $orderText = implode('', array_map(static fn (array $p): string => compactText($p['text']), $orderPdf['pages']));
+    printCheck('Order summary PDF is one A4 page', count($orderPdf['pages']) === 1 && isA4($orderPdf['pages'][0]), count($orderPdf['pages']) . ' page(s)');
+    printCheck('Order summary PDF shows the order number, customer, total, payment and the demonstration label', str_contains($orderText, $saleNumber) && str_contains($orderText, 'PrintSaleCustomer')
+        && str_contains($orderText, '$449.00') && str_contains($orderText, 'Paid') && str_contains($orderText, 'Demonstrationdata'), mb_substr($orderText, 0, 200));
+    printCheck('Order summary PDF has no on-screen buttons', !str_contains($orderText, 'Printsummary') && !str_contains($orderText, 'Backtoorders'), mb_substr($orderText, -120));
+    // RC2: the printed summary is the customer's paper record of each device and its warranty.
+    printCheck('Order summary PDF lists the device: IMEI and serial number, warranty reference and end date, return limit', str_contains($orderText, 'Devicesandwarranties')
+        && str_contains($orderText, $saleImei) && str_contains($orderText, 'SN-PRT-SALE-0001') && preg_match('/W-\d{6}\W{0,3}until/u', $orderText) === 1 && str_contains($orderText, 'Returnuntil'), mb_substr($orderText, 0, 400));
 } catch (Throwable $error) {
     printCheck('Print check stopped: ' . $error->getMessage(), false);
 }

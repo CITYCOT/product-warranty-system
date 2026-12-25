@@ -107,7 +107,7 @@ function unitList() {
     const q = scopedField("inventoryFilter", { label: localText("Search", "Raadi"), name: "q", type: "search", placeholder: localText("IMEI, serial or SKU", "IMEI, taxane ama SKU"), value: params.get("q") ?? "" });
     const status = scopedField("inventoryFilter", { label: localText("Status", "Xaalad"), name: "status", blankLabel: localText("All statuses", "Dhammaan xaaladaha"), options: inventoryStatuses.map((value) => ({ value, label: inventoryStatusLabel(value) })) });
     if (inventoryStatuses.includes(params.get("status") ?? "")) status.control.value = params.get("status");
-    const condition = scopedField("inventoryFilter", { label: localText("Condition", "Xaalad qalab"), name: "condition", blankLabel: localText("Any condition", "Xaalad kasta"), options: catalogConditions.map((value) => ({ value, label: conditionLabel(value) })) });
+    const condition = scopedField("inventoryFilter", { label: localText("Condition", "Xaaladda qalabka"), name: "condition", blankLabel: localText("Any condition", "Xaalad kasta"), options: catalogConditions.map((value) => ({ value, label: conditionLabel(value) })) });
     const productFilter = /^\d+$/.test(params.get("product") ?? "") ? params.get("product") : "";
     const submit = button(localText("Search", "Raadi"), "button button-secondary", "submit");
     form.append(q.wrapper, status.wrapper, condition.wrapper, submit);
@@ -263,7 +263,7 @@ async function renderUnitDetail(content, unitId, user, canWrite) {
         ["IMEI", unit.imei ? copyableIdentifier(unit.imei, "IMEI") : null],
         [localText("IMEI (SIM 2)", "IMEI (SIM 2)"), unit.secondaryImei ? copyableIdentifier(unit.secondaryImei, "IMEI") : null],
         [localText("Serial number", "Lambarka taxanaha"), unit.serialNumber ? copyableIdentifier(unit.serialNumber, "S/N") : null],
-        [localText("Condition", "Xaalad qalab"), conditionLabel(unit.condition)],
+        [localText("Condition", "Xaaladda qalabka"), conditionLabel(unit.condition)],
         [localText("Colour", "Midab"), unit.color],
         [localText("Received on", "Taariikhda la helay"), unit.acquiredOn ? formatDate(unit.acquiredOn) : null],
         [localText("Source", "Isha"), unit.acquisitionSource ? acquisitionSourceLabel(unit.acquisitionSource) : null],

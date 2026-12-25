@@ -119,7 +119,7 @@ export function describeNotification(notification, role = "") {
             const approved = p.decision === "approved";
             const title = approved ? localText("Replacement approved", "Beddelka waa la oggolaaday") : localText("Replacement not approved", "Beddelka lama oggolaan");
             if (approved && p.coverageReview === true) {
-                return { title, body: localText(`Replacement ${ref("replacement", p.replacementId)} was approved when the original warranty had no coverage left. A manager must review it before a unit is issued.`, `Beddelka ${ref("replacement", p.replacementId)} waxaa la oggolaaday markii dammaanaddii hore daboolis uga harin. Maareeye ayaa dib u eegaya ka hor inta aan unug la bixin.`) };
+                return { title, body: localText(`Replacement ${ref("replacement", p.replacementId)} was approved when the original warranty had no coverage left. A manager must review it before a unit is issued.`, `Beddelka ${ref("replacement", p.replacementId)} waxaa la oggolaaday markii dammaanaddii hore daboolis uga harin. Maareeye ayaa dib u eegaya ka hor inta aan qalab la bixin.`) };
             }
             if (role === "customer") {
                 return {
@@ -132,7 +132,7 @@ export function describeNotification(notification, role = "") {
             return {
                 title,
                 body: approved
-                    ? localText(`Replacement ${ref("replacement", p.replacementId)} for ${product(p)} was approved. Issue the replacement unit.`, `Beddelka ${ref("replacement", p.replacementId)} ee ${product(p)} waa la oggolaaday. Bixi unugga beddelka.`)
+                    ? localText(`Replacement ${ref("replacement", p.replacementId)} for ${product(p)} was approved. Issue the replacement unit.`, `Beddelka ${ref("replacement", p.replacementId)} ee ${product(p)} waa la oggolaaday. Bixi qalabka beddelka.`)
                     : localText(`Replacement ${ref("replacement", p.replacementId)} for ${product(p)} was not approved.${reason}`, `Beddelka ${ref("replacement", p.replacementId)} ee ${product(p)} lama oggolaan.${reason}`)
             };
         }
@@ -172,6 +172,84 @@ export function describeNotification(notification, role = "") {
             return { title: localText("Password reset by an administrator", "Fure uu dib u dejiyey maamule"), body: localText(`The password of ${text(p.name)} was reset.`, `Furaha sirta ${text(p.name)} waa la dib u dejiyey.`) };
         case "system.email_failed":
             return { title: localText("Email not delivered", "Iimayl lama gaarsiin"), body: localText(`An email (${text(p.template)}) could not be delivered after ${countText(p.attempts, "attempt", "attempts")}. Check the mail settings.`, `Iimayl (${text(p.template)}) lama gaarsiin karin ${countText(p.attempts, "isku day", "isku day")} kadib. Hubi dejinta iimaylka.`) };
+        case "order.placed":
+        case "order.paid":
+        case "order.confirmed":
+        case "order.preparing":
+        case "order.ready_for_pickup":
+        case "order.out_for_delivery":
+        case "order.delivered":
+        case "order.completed":
+        case "order.cancelled":
+        case "order.expired":
+        case "order.refunded": {
+            const number = text(p.orderNumber);
+            const event = notification.type.slice(6);
+            const staffSide = role === "staff" || role === "manager";
+            const texts = {
+                placed: staffSide
+                    ? ["New online order", "Dalab cusub oo online ah", `Order ${number} (${text(p.total)} USD) was placed.`, `Dalabka ${number} (${text(p.total)} USD) waa la sameeyey.`]
+                    : ["Order received", "Dalabka waa la helay", `We received order ${number}. Total ${text(p.total)} USD (demo).`, `Waxaan helnay dalabka ${number}. Wadarta ${text(p.total)} USD (tijaabo).`],
+                paid: staffSide
+                    ? ["Order paid (simulated)", "Dalab la bixiyey (tijaabo)", `Order ${number} was paid with a simulated payment.`, `Dalabka ${number} waxaa lagu bixiyey lacag-bixin tijaabo ah.`]
+                    : ["Payment received (simulated)", "Lacagta waa la helay (tijaabo)", `Thank you. Order ${number} is paid. No real money was taken.`, `Mahadsanid. Dalabka ${number} waa la bixiyey. Lacag dhab ah lagama qaadin.`],
+                confirmed: ["Order confirmed", "Dalabka waa la xaqiijiyey", `Order ${number} is confirmed.`, `Dalabka ${number} waa la xaqiijiyey.`],
+                preparing: ["Order being prepared", "Dalabka waa la diyaarinayaa", `We are preparing order ${number}.`, `Waxaan diyaarinaynaa dalabka ${number}.`],
+                ready_for_pickup: ["Ready for pickup", "Diyaar u ah in laga qaado", `Order ${number} is ready. Bring your order number to the store.`, `Dalabka ${number} waa diyaar. Lambarka dalabka la imow dukaanka.`],
+                out_for_delivery: ["Out for delivery", "Waa la soo gaarsiinayaa", `Order ${number} is on its way to you.`, `Dalabka ${number} waa kuu soo socdaa.`],
+                delivered: ["Order delivered", "Dalabka waa la gaarsiiyey", `Order ${number} was delivered. Your warranty has started.`, `Dalabka ${number} waa la gaarsiiyey. Dammaanaddaadu way bilaabatay.`],
+                completed: ["Order completed", "Dalabka waa la dhammaystiray", `Order ${number} is complete. Your warranty has started.`, `Dalabka ${number} waa dhammaystiran yahay. Dammaanaddaadu way bilaabatay.`],
+                cancelled: ["Order cancelled", "Dalabka waa la joojiyey", `Order ${number} was cancelled.`, `Dalabka ${number} waa la joojiyey.`],
+                expired: ["Reservation expired", "Kaydintii way dhacday", `Order ${number} was not paid in time and was cancelled. The items were released.`, `Dalabka ${number} waqtigiisa lama bixin waana la joojiyey. Alaabta waa la sii daayay.`],
+                refunded: ["Refund issued (simulated)", "Lacag-celin la sameeyey (tijaabo)", `A simulated refund of ${text(p.amount)} USD was recorded for order ${number}.`, `Lacag-celin tijaabo ah oo ${text(p.amount)} USD ah ayaa loo diiwaangeliyey dalabka ${number}.`]
+            };
+            const [titleEn, titleSo, bodyEn, bodySo] = texts[event];
+            return { title: localText(titleEn, titleSo), body: localText(bodyEn, bodySo) };
+        }
+        case "order.discount_approval":
+            return {
+                title: localText("Discount waiting for approval", "Qiimo-dhimis sugaysa oggolaansho"),
+                body: localText(`Store sale ${text(p.orderNumber)} has a discount of ${text(p.discount)} USD above the staff limit.`, `Iibka dukaanka ${text(p.orderNumber)} wuxuu leeyahay qiimo-dhimis ${text(p.discount)} USD ah oo ka badan xadka shaqaalaha.`)
+            };
+        case "return.requested":
+            return {
+                title: localText("Return requested", "Celin la codsaday"),
+                body: localText(`A return was requested for order ${text(p.orderNumber)}. It needs a manager's decision.`, `Celin ayaa loo codsaday dalabka ${text(p.orderNumber)}. Waxay u baahan tahay go'aan maareeye.`)
+            };
+        case "return.approved":
+        case "return.rejected":
+        case "return.received":
+        case "return.inspected":
+        case "return.refunded":
+        case "return.exchanged":
+        case "return.closed": {
+            const texts = {
+                approved: ["Return approved", "Celinta waa la oggolaaday", "Bring the device and its accessories to the store.", "Qalabka iyo agabkiisa keen dukaanka."],
+                rejected: ["Return not approved", "Celinta lama oggolaan", `Your return request was not approved.${reason}`, `Codsigaaga celinta lama oggolaan.${reason}`],
+                received: ["Device received", "Qalabka waa la helay", "The store received the returned device. Its warranty has ended.", "Dukaanku wuxuu helay qalabka la celiyey. Dammaanaddiisu way dhammaatay."],
+                inspected: ["Device inspected", "Qalabka waa la baaray", "The returned device was inspected. The store will tell you the result.", "Qalabka la celiyey waa la baaray. Dukaanka ayaa kuu sheegi doona natiijada."],
+                refunded: ["Refund issued (simulated)", "Lacag-celin la sameeyey (tijaabo)", "A simulated refund was recorded for your return. No real money moved.", "Lacag-celin tijaabo ah ayaa loo diiwaangeliyey celintaada. Lacag dhab ah ma dhaqaaqin."],
+                exchanged: ["Device exchanged", "Qalabka waa la beddelay", "You received a replacement unit with a new warranty.", "Waxaad heshay qalab kale oo leh dammaanad cusub."],
+                closed: ["Return closed", "Celinta waa la xiray", "Your return request is closed.", "Codsigaaga celinta waa la xiray."]
+            };
+            const [titleEn, titleSo, bodyEn, bodySo] = texts[notification.type.slice(7)];
+            return { title: localText(titleEn, titleSo), body: localText(bodyEn, bodySo) };
+        }
+        case "account_link.review_requested":
+            return {
+                title: localText("Purchase link needs review", "Isku-xidhka iibka wuxuu u baahan yahay dib-u-eegis"),
+                body: localText("A customer used a valid linking code, but the contact details did not match. Check their identity before deciding.", "Macmiil ayaa isticmaalay koodh isku-xidh ah oo sax ah, laakiin xogta xiriirka ma waafaqsanayn. Hubi aqoonsigiisa ka hor go'aanka.")
+            };
+        case "account_link.approved":
+            return {
+                title: localText("Purchase linked", "Iibka waa lagu xidhay"),
+                body: localText("Your store purchase is now in your account, with its warranty.", "Iibkaagii dukaanka hadda wuxuu ku jiraa akoonkaaga, oo ay la socoto dammaanaddiisa.")
+            };
+        case "account_link.rejected":
+            return {
+                title: localText("Purchase not linked", "Iibka laguma xidhin"),
+                body: localText("The store could not confirm that this purchase is yours. Visit the store with your receipt and identification.", "Dukaanku ma xaqiijin karin in iibkani adiga kuu yahay. Booqo dukaanka adigoo wata rasiidka iyo aqoonsiga.")
+            };
         default:
             return { title: localText("Notification", "Ogeysiis"), body: localText("Open the related record for details.", "Fur diiwaanka la xiriira si aad u aragto faahfaahinta.") };
     }
@@ -186,6 +264,10 @@ export function notificationLink(notification, role) {
         case "claim": return role === "customer" ? route("claim-tracking", id) : route("claims", id);
         case "repair": return route("repairs", id);
         case "replacement": return route("replacements", id);
+        // Phase 6E-6H: commerce records. Customers open their own order page.
+        case "order": return role === "customer" ? route("my-orders", id) : route("orders", id);
+        case "return_request": return route("returns", id);
+        case "account_link_review": return role === "customer" ? route("my-devices") : route("link-reviews");
         case "user":
             if (notification.category === "security") return route("profile");
             return role === "administrator" ? route("users-and-roles", id) : "";

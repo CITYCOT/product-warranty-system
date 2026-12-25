@@ -55,6 +55,13 @@
                 </button>
             </form>
 
+            <p class="login-register">
+                <span data-i18n="login.newCustomer">New customer?</span>
+                <a href="?page=register" data-i18n="login.createAccount">Create an account</a>
+                <span aria-hidden="true">·</span>
+                <a href="?page=home" data-i18n="login.backToShop">Back to the shop</a>
+            </p>
+
             <p class="login-security">
                 <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg>
                 <span data-i18n="login.security">Your account is protected by secure session authentication.</span>

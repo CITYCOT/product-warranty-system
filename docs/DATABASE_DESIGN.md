@@ -4,7 +4,8 @@
 
 The script [`../database/database.sql`](../database/database.sql) creates
 `dammaanad_db` for a fresh install without dropping existing databases or
-tables; it includes migrations 001–003. Existing databases are upgraded with
+tables; it includes migrations 001–014 (with the optional IMEI registry of
+migration 010). Existing databases are upgraded with
 the additive scripts in [`../database/migrations/`](../database/migrations/)
 (see [Migrations](#migrations)). Lab 06 Phase 2 tests run against a
 disposable `test` database only. It targets
@@ -390,6 +391,10 @@ statement):
 | 8 | `008_product_variants_images.sql` | `product_variants`, `product_images` | Same as 7 |
 | 9 | `009_inventory_units.sql` | Inventory columns on `product_items`, `inventory_events` | Same as 7; warranty and replacement work as before (units untracked) |
 | 10 | `010_imei_registry.sql` (optional) | `product_item_imeis` and three triggers on `product_items` | Everything works; a duplicate IMEI across the two IMEI columns is then refused only by the application, not by the database |
+| 11 | `011_storefront_customers.sql` | `users.email_verified_at`, `users.self_registered_at`, `email_verification_tokens`, `store_settings`, `delivery_zones`, `customer_addresses`, `wishlist_items` | Registration, email confirmation, store settings and delivery zones return 503 `MIGRATION_REQUIRED`; the public catalog still opens with the default store settings |
+| 12 | `012_orders_demo_payments.sql` | `carts`, `cart_items`, `orders`, `order_items`, `order_item_units`, `order_status_history`, `demo_payments`, `demo_refunds`; new values in `inventory_events.event_type` and the notification categories | The customer's cart, wishlist, addresses and devices return 503 `MIGRATION_REQUIRED` (they need 011 and 012), and so does everything listed for 13 |
+| 13 | `013_sales_warranty_links.sql` | Sale columns on `warranties`, `customers.merged_into_customer_id`, `purchase_link_codes`, `account_link_reviews` | Checkout, orders, simulated payments, the point of sale, purchase linking and sales reports return 503 `MIGRATION_REQUIRED` (they need 011, 012 and 013) |
+| 14 | `014_returns.sql` | `return_requests`, `demo_refunds.return_request_id` | The returns endpoints answer 503 `MIGRATION_REQUIRED`; orders and sales work |
 
 Each file starts with read-only preflight queries (selected database, current
 columns, duplicate checks) and ends with commented rollback statements.
@@ -403,6 +408,14 @@ migrations.
 Phase 6B (007–010) depend on each other in that order; their rollback
 sections drop the catalog and inventory additions and must run in reverse
 order (010, 009, 008, 007). See "Phase 6B catalog and inventory tables" below.
+
+The store migrations (011–014) also run in order: 011 needs 007–009, 012 needs
+009 and 011, 013 needs 012, and 014 needs 012 and 013. Each preflight has a
+read-only query that confirms a required earlier migration is present (for
+014, that 013 is applied). Their rollback sections run in reverse
+order (014, 013, 012, 011) and delete the store data. Before the 012 rollback
+narrows the `inventory_events` and notification ENUMs again, it deletes the
+rows that use the new values. See "Phase 6C–6H store tables" below.
 
 ## Database verification scenarios
 
@@ -596,3 +609,374 @@ added in the final corrections), `from_status`, `to_status`, `reason`, `details`
 - `product_variants` 1 — N `product_items` (tracked units only)
 - `product_items` 1 — N `inventory_events`; `users` 1 — N `inventory_events`
   and `product_images` (actor / uploader)
+
+## Phase 6C–6H store tables (migrations 011–014)
+
+Added for the online store, the point of sale and returns (Lab 06 Phases
+6C–6H). Warranty management stays the core: no existing row changes, the
+columns added to `users`, `customers`, `warranties` and `demo_refunds` are
+nullable, and a warranty registered on the existing screen keeps NULL in every
+sale column. Payments are **simulated**: the payment and refund tables hold
+demonstration records only, and no payment PIN, OTP, card or bank detail is
+stored anywhere (the API refuses request fields with such names).
+
+### `users` (011 adds)
+
+| Column | Type | Rule |
+|---|---|---|
+| `email_verified_at` | DATETIME NULL | When the sign-in email was confirmed. Existing accounts stay NULL (nothing is assumed). The API requires it for checkout and for linking a store purchase |
+| `self_registered_at` | DATETIME NULL | Set only for customers who created their own account on the storefront |
+
+### `email_verification_tokens` (011)
+
+One row per confirmation email, built like `password_reset_tokens`.
+
+| Column | Type | Constraints / purpose |
+|---|---|---|
+| `id` | BIGINT UNSIGNED | PK |
+| `user_id` | BIGINT UNSIGNED | NN, FK → `users.id`, delete cascade |
+| `token_hash` | CHAR(64) | NN, UQ (`uq_email_verification_hash`); SHA-256 of the token, which exists only in the email link |
+| `created_at`, `expires_at` | DATETIME | NN; the link lives `EMAIL_VERIFICATION_TTL_HOURS` (default 24) |
+| `used_at`, `invalidated_at` | DATETIME | nullable; single use. Confirming one link invalidates the account's other open links |
+| `requested_ip` | VARCHAR(45) | nullable |
+
+### `store_settings` (011)
+
+`setting_key` VARCHAR(64) PK, `setting_value` VARCHAR(500) NULL, `updated_by`
+(FK `SET NULL`), `updated_at`. Rows are optional: a missing key falls back to
+the application default (`STORE_SETTING_DEFAULTS` in `api/helpers/commerce.php`).
+Business facts that are not known (telephone, WhatsApp, street address,
+opening hours) default to NULL, and the storefront hides them instead of
+inventing them. Only the keys listed in `STORE_SETTING_RULES` can be written.
+
+### `delivery_zones` (011)
+
+`id`, `name_en` (UQ `uq_delivery_zones_name`), `name_so`, `fee DECIMAL(10,2)`
+(CHECK 0–1000), `is_active`, `is_demo` (default 1; CHECK 0/1 on both flags),
+`sort_order`, timestamps; index `(is_active, sort_order)`. Store pickup is not
+a zone and is always free. The migration inserts no zone: an administrator
+creates them, or the demonstration seed `cli/catalog_seed.php` does (its zones
+have `is_demo = 1`).
+
+### `customer_addresses` (011)
+
+A customer's saved delivery addresses: `customer_id` (FK `CASCADE`), `label`,
+`recipient_name` and `phone` (NN), `delivery_zone_id` (FK `SET NULL`),
+`address_line` (NN), `directions`, `is_default` (CHECK 0/1), timestamps. The
+API allows at most 10 addresses per customer.
+
+### `wishlist_items` (011)
+
+PK (`customer_id`, `product_id`), both FK `CASCADE`, so a product appears once
+in a wishlist. The API allows at most 100 products. A guest's wishlist and
+cart stay in the browser (product and variant ids only) and are merged into
+`wishlist_items` and `cart_items` when the customer signs in.
+
+### `carts` and `cart_items` (012)
+
+A signed-in customer's saved cart. `carts.customer_id` is unique (one cart per
+customer, FK `CASCADE`). `cart_items` has `UNIQUE (cart_id, variant_id, color)`
+(one line per configuration and colour), `quantity` CHECK 1–10, FK `CASCADE` to
+the cart and to `product_variants`, and an optional `price_seen`. The cart
+never sets a price: checkout recalculates every price from the catalog. The API
+caps a cart at 20 lines (`CART_MAX_LINES`).
+
+### `orders` (012)
+
+One row per online order (`channel = 'online'`) or in-store sale
+(`channel = 'in_store'`).
+
+| Column | Type | Rule |
+|---|---|---|
+| `id` | BIGINT UNSIGNED | PK |
+| `order_number` | VARCHAR(24) NULL | UQ (`uq_orders_number`); set right after the insert from the business date and id (`DE-YYMMDD-NNNNN`) |
+| `customer_id` | BIGINT UNSIGNED | NN, FK → `customers.id` (restrict) |
+| `customer_name`, `customer_phone`, `customer_email` | VARCHAR | Copy of the customer's details when the order was placed (the customer record may change later) |
+| `channel` | ENUM | `online`, `in_store` |
+| `status` | ENUM | `pending`, `confirmed`, `preparing`, `ready_for_pickup`, `out_for_delivery`, `delivered`, `completed`, `cancelled`, `returned`, `refunded`; default `pending` |
+| `fulfilment` | ENUM | `pickup`, `delivery` |
+| `delivery_zone_id` | BIGINT UNSIGNED NULL | FK → `delivery_zones.id` (`SET NULL`) |
+| `delivery_zone_name`, `delivery_fee` | VARCHAR(80) NULL, DECIMAL(10,2) | Zone name and fee copied at checkout, so a later zone change does not rewrite the order |
+| `recipient_name`, `recipient_phone`, `address_line`, `delivery_directions` | VARCHAR NULL | Delivery address copied at checkout |
+| `subtotal`, `discount_total`, `total` | DECIMAL(10,2) | See the CHECK constraints below |
+| `currency` | CHAR(3) | default `USD` |
+| `payment_method` | ENUM NULL | `evc_plus`, `zaad`, `edahab`, `pay_at_store` |
+| `payment_status` | ENUM | `unpaid`, `paid`, `partially_refunded`, `refunded`; default `unpaid` |
+| `reserved_until` | DATETIME NULL | End of the reservation of an unpaid order (`ORDER_RESERVATION_HOURS`, default 24); cleared when the order is paid or cancelled |
+| `idempotency_key` | VARCHAR(64) NULL | UQ with `customer_id` (`uq_orders_idempotency`): a repeated checkout or sale with the same key returns the first order |
+| `created_by` | BIGINT UNSIGNED | NN, FK → `users.id` (restrict); the customer (online) or the staff member or manager (in store) |
+| `discount_approval` | ENUM | `not_required`, `pending`, `approved`, `rejected`; default `not_required`. `discount_approved_by` (FK `SET NULL`) and `discount_approved_at` record the manager's decision |
+| `paid_at`, `handed_over_at`, `completed_at`, `cancelled_at` | DATETIME NULL | Life-cycle times |
+| `cancel_reason` | VARCHAR(255) NULL | `reservation_expired` marks an automatic expiry |
+| `is_demo` | TINYINT(1) | default 1, CHECK 0/1 |
+| `created_at`, `updated_at` | DATETIME | NN |
+
+CHECK constraints:
+
+- `chk_orders_amounts`: subtotal, discount, delivery fee and total are not
+  negative, and the discount is not larger than the subtotal;
+- `chk_orders_total`: `total = subtotal - discount_total + delivery_fee`;
+- `chk_orders_pickup_free`: a pickup order has `delivery_fee = 0`;
+- `chk_orders_delivery_zone`: a delivery order has a `delivery_zone_name`.
+
+Indexes: `idx_orders_status (status, created_at)`, `idx_orders_customer
+(customer_id, created_at)`, `idx_orders_reservation (status, payment_status,
+reserved_until)` for the reservation expiry, `idx_orders_channel (channel,
+created_at)`.
+
+### `order_items` (012)
+
+One row per ordered configuration and colour. The product name, SKU, variant
+label, condition, colour, list price, unit price, discount per unit, warranty
+days and warranty summaries are copied at order time, so later catalog changes
+never rewrite history. FK `RESTRICT` to `orders`, `products` and
+`product_variants`. CHECK constraints:
+
+- `quantity` 1–10;
+- `list_price > 0`, `unit_price > 0`, `unit_price <= list_price`,
+  `0 <= discount_per_unit < unit_price`;
+- `line_total = (unit_price - discount_per_unit) * quantity`;
+- `warranty_days > 0`: a product without a warranty period cannot be sold.
+
+### `order_item_units` (012)
+
+The physical units (`product_items`) allocated to an order line.
+
+| Column | Type | Rule |
+|---|---|---|
+| `id` | BIGINT UNSIGNED | PK |
+| `order_item_id` | BIGINT UNSIGNED | NN, FK → `order_items.id` (restrict) |
+| `product_item_id` | BIGINT UNSIGNED | NN, FK → `product_items.id` (restrict) |
+| `status` | ENUM | `reserved`, `sold`, `released`, `returned`; default `reserved` |
+| `active_item_id` | BIGINT UNSIGNED, generated (PERSISTENT) | `product_item_id` while `status` is `reserved` or `sold`, otherwise NULL. UQ `uq_order_item_units_active` |
+| `serial_number`, `imei`, `secondary_imei` | | Identifiers copied at allocation |
+| `unit_price`, `discount` | DECIMAL(10,2) | CHECK `unit_price > 0` and `0 <= discount < unit_price` |
+| `handed_over_at`, `handed_over_by` | DATETIME, BIGINT UNSIGNED | Set at hand-over; `handed_over_by` FK → `users.id` (`SET NULL`) |
+| `released_at` | DATETIME NULL | Set when a reservation is released |
+| `created_at` | DATETIME | NN |
+
+A unique index ignores NULL values, so a unit may have any number of released
+or returned allocations but **at most one active (reserved or sold)
+allocation**. The same device can never be reserved or sold twice, even by two
+concurrent requests. Released and returned rows stay as history.
+
+### `order_status_history` (012)
+
+Every order status change: `order_id` (FK `RESTRICT`), `from_status` (NULL
+for the first entry), `to_status`, `actor_user_id` (FK `SET NULL`; NULL for an
+automatic reservation expiry), `note`, `created_at`; index
+`(order_id, created_at)`. The application only adds rows.
+
+### `demo_payments` (012)
+
+| Column | Type | Rule |
+|---|---|---|
+| `id` | BIGINT UNSIGNED | PK |
+| `order_id` | BIGINT UNSIGNED | NN, FK → `orders.id` (restrict) |
+| `method` | ENUM | `evc_plus`, `zaad`, `edahab`, `pay_at_store` |
+| `scenario` | ENUM | The simulated outcome chosen: `success`, `failure`, `cancelled`, `pending` |
+| `status` | ENUM | `pending`, `succeeded`, `failed`, `cancelled` |
+| `succeeded_order_id` | BIGINT UNSIGNED, generated (PERSISTENT) | `order_id` when `status = 'succeeded'`, otherwise NULL. UQ `uq_demo_payments_one_success` |
+| `amount` | DECIMAL(10,2) | CHECK > 0 |
+| `reference` | VARCHAR(40) | NN, UQ (`DEMO-PAY-...`) |
+| `idempotency_key` | VARCHAR(64) | NN; UQ with `order_id` (`uq_demo_payments_idempotency`) |
+| `is_simulated` | TINYINT(1) | default 1, CHECK `= 1` |
+| `created_by` | BIGINT UNSIGNED | NN, FK → `users.id` (restrict) |
+| `resolved_by`, `resolved_at` | BIGINT UNSIGNED, DATETIME | nullable; `resolved_by` FK `SET NULL` |
+| `created_at` | DATETIME | NN |
+
+At most one payment per order can succeed (unique generated column). A repeated
+submission with the same key returns the first result (unique key). A row that
+is not marked simulated cannot be stored (CHECK).
+
+### `demo_refunds` (012; 014 adds `return_request_id`)
+
+Simulated refunds against an order's successful payment: `order_id` and
+`payment_id` (FK `RESTRICT` to `orders` and `demo_payments`), `amount`
+(CHECK > 0), `reason` (NN), `reference` (UQ, `DEMO-REF-...`),
+`idempotency_key` (UQ with `order_id`), `is_simulated` (CHECK `= 1`),
+`created_by` (FK restrict), `created_at`. Migration 014 adds
+`return_request_id` (nullable, UQ `uq_demo_refunds_return`, FK →
+`return_requests.id`, restrict): the return a refund settled, at most one
+refund per return. The API refuses a refund larger than what remains of the
+payment (`422 REFUND_TOO_LARGE`) and then sets `orders.payment_status` to
+`partially_refunded` or `refunded`.
+
+### ENUM extensions (012)
+
+`inventory_events.event_type` gains `order_reserved`, `order_released`,
+`order_sold` and `order_returned`. `notifications.category` and
+`notification_preferences.category` gain `order` (order and return updates).
+Existing values are kept.
+
+### `warranties` (013 adds)
+
+| Column | Type | Rule |
+|---|---|---|
+| `order_item_unit_id` | BIGINT UNSIGNED NULL | UQ `uq_warranties_order_unit`, FK → `order_item_units.id` (restrict): one warranty per sold device allocation |
+| `sale_price`, `sale_discount` | DECIMAL(10,2) NULL | Price actually paid for the device and the discount from the list price, copied at hand-over |
+| `handover_date` | DATE NULL | Business date of the hand-over; the API also uses it as `coverage_start` |
+| `terms_en`, `terms_so` | VARCHAR(500) NULL | Store warranty terms copied at sale time, so a later policy change never rewrites a past purchase |
+
+Warranties registered without a sale keep NULL in all six columns and work as
+before.
+
+### `customers` (013 adds)
+
+`merged_into_customer_id` (nullable, FK → `customers.id`, restrict). It is set
+when an in-store customer record is merged into an online account's customer
+record, either after a valid linking code with a matching confirmed email or
+after a manager's approval. The merged record's orders, warranties and returns
+move to the target record; the merged row stays for history. The API refuses a
+new order for a merged record (`409 CUSTOMER_MERGED`).
+
+### `purchase_link_codes` (013)
+
+Single-use receipt codes that let a customer attach an in-store purchase to an
+online account.
+
+| Column | Type | Rule |
+|---|---|---|
+| `id` | BIGINT UNSIGNED | PK |
+| `order_id`, `customer_id` | BIGINT UNSIGNED | NN, FK `RESTRICT` to `orders` and `customers` |
+| `code_hash` | CHAR(64) | NN, UQ; SHA-256 of the normalised code. The code itself is shown once, on issue |
+| `code_hint` | CHAR(4) | NN; last four characters of the code |
+| `expires_at` | DATETIME | NN; `PURCHASE_LINK_TTL_DAYS` (default 30) after issue |
+| `used_at`, `used_by_user_id` | DATETIME, BIGINT UNSIGNED | nullable; single use. `used_by_user_id` FK `SET NULL` |
+| `revoked_at` | DATETIME NULL | Set when a newer code is issued for the order, or the record is merged |
+| `failed_attempts` | SMALLINT UNSIGNED | default 0; the API treats a code with 5 failed attempts as invalid |
+| `created_by` | BIGINT UNSIGNED | NN, FK → `users.id` (restrict) |
+| `created_at` | DATETIME | NN |
+
+A code has 16 characters from a 31-symbol alphabet (about 79 bits). A phone
+number, receipt number, email or IMEI alone never links records.
+
+### `account_link_reviews` (013)
+
+Link requests that a manager must decide.
+
+| Column | Type | Rule |
+|---|---|---|
+| `id` | BIGINT UNSIGNED | PK |
+| `user_id` | BIGINT UNSIGNED | NN, FK → `users.id` (cascade); the online account |
+| `customer_id` | BIGINT UNSIGNED | NN, FK → `customers.id` (restrict); the in-store record |
+| `order_id`, `link_code_id` | BIGINT UNSIGNED NULL | FK `SET NULL` to `orders` and `purchase_link_codes` |
+| `reason` | ENUM | `contact_mismatch`, `customer_already_linked`, `account_has_purchases` |
+| `status` | ENUM | `pending`, `approved`, `rejected`; default `pending` |
+| `pending_key` | BIGINT UNSIGNED, generated (PERSISTENT) | `customer_id` while `status = 'pending'`, otherwise NULL. UQ (`pending_key`, `user_id`) |
+| `decided_by`, `decided_at`, `decision_note` | | `decided_by` FK `SET NULL`; the API requires a note |
+| `created_at` | DATETIME | NN |
+
+The unique key allows only one pending review for the same account and
+in-store record; decided reviews stay as history.
+
+### `return_requests` (014)
+
+One request per returned device (sold unit allocation).
+
+| Column | Type | Rule |
+|---|---|---|
+| `id` | BIGINT UNSIGNED | PK |
+| `order_id`, `order_item_unit_id`, `customer_id` | BIGINT UNSIGNED | NN, FK `RESTRICT` to `orders`, `order_item_units` and `customers` |
+| `reason` | VARCHAR(500) | NN |
+| `preferred_resolution` | ENUM | `refund` (default), `exchange` |
+| `status` | ENUM | `requested`, `approved`, `rejected`, `received`, `inspected`, `refunded`, `exchanged`, `closed`; default `requested` |
+| `open_unit_id` | BIGINT UNSIGNED, generated (PERSISTENT) | `order_item_unit_id` while `status` is `requested`, `approved`, `received` or `inspected`, otherwise NULL. UQ `uq_return_requests_open` |
+| `requested_by` | BIGINT UNSIGNED | NN, FK → `users.id` (restrict) |
+| `decided_by`, `decided_at`, `decision_note` | | Manager decision; `decided_by` FK `SET NULL` |
+| `received_by`, `received_at` | | `received_by` FK `SET NULL` |
+| `inspection_result` | ENUM NULL | `resellable`, `damaged`, `faulty` |
+| `inspection_note`, `inspected_by`, `inspected_at` | | `inspected_by` FK `SET NULL` |
+| `exchange_unit_id` | BIGINT UNSIGNED NULL | FK → `order_item_units.id` (`SET NULL`); the allocation of the exchange unit on the same order line |
+| `warranty_revoked` | TINYINT(1) | default 0, CHECK 0/1; set when receiving the device revoked its warranty |
+| `created_at`, `updated_at` | DATETIME | NN |
+
+**One open return per sold device**: the unique generated column allows only
+one request in an open state for an allocation; finished requests stay as
+history. Indexes: `idx_returns_status (status, created_at)`,
+`idx_returns_customer (customer_id, created_at)`.
+
+RC2: no workflow sets the status `closed`; a finished return ends as
+`rejected`, `refunded` or `exchanged`. The list filter `GET /returns?status=closed`
+therefore means "finished" (those three, plus `closed` should it ever be used),
+the counterpart of `open`. The schema is unchanged.
+
+### Store business rules
+
+Enforced by the database:
+
+- A unit is in at most one active (reserved or sold) allocation
+  (`order_item_units.active_item_id`).
+- At most one succeeded payment per order (`demo_payments.succeeded_order_id`).
+  Every payment and refund row is marked simulated (CHECK).
+- Order totals and line totals add up, pickup is free, and a delivery order
+  names its zone (CHECK).
+- One warranty per sold allocation (`uq_warranties_order_unit`).
+- One open return per sold allocation (`return_requests.open_unit_id`) and at
+  most one refund per return (`uq_demo_refunds_return`).
+- One pending link review per account and in-store record
+  (`account_link_reviews.pending_key`).
+- Idempotency: one order per customer and key, one payment and one refund per
+  order and key.
+
+Enforced by the API, inside the same transaction:
+
+- **Reservation.** Checkout and the point of sale first lock the variant rows
+  (`SELECT ... FOR UPDATE`, in ascending id order in both), then lock the
+  units and move them from `in_stock` to `reserved`, adding the allocation
+  rows. If fewer units are free than requested, the order is
+  refused (`409 INSUFFICIENT_STOCK`).
+- **Expiry.** An unpaid order holds its units for `ORDER_RESERVATION_HOURS`
+  (default 24). `cli/orders.php expire` (to be scheduled), and the API lazily
+  on store and order requests, cancel overdue unpaid orders
+  (`cancel_reason = 'reservation_expired'`) and put their units back in stock.
+- **Open orders.** A customer may hold at most `MAX_OPEN_UNPAID_ORDERS`
+  (default 3) unpaid online orders (`409 TOO_MANY_OPEN_ORDERS`). The customer
+  row is locked while counting, so parallel checkouts take turns.
+- **Prices.** Prices, discounts and delivery fees come from the database. The
+  total the browser expects must match (`409 PRICE_CHANGED`).
+- **Warranty start.** A warranty starts only when the unit is paid for and
+  handed over. Hand-over moves the unit from `reserved` to `sold`, marks the
+  allocation `sold` and inserts the warranty with
+  `coverage_start = handover_date`.
+- **Returns.** Receiving a returned device moves the unit to stock status
+  `returned` and the allocation to `returned`, and revokes the warranty. A
+  device with an open claim cannot be received (`409 OPEN_CLAIM`). An
+  inspection result of damaged or faulty moves the unit to `damaged`. A
+  returned device is never put back on sale automatically (see
+  ROLE_PERMISSIONS.md).
+
+### Store relationships added
+
+- `customers` 1 — 0..1 `carts`; `carts` 1 — N `cart_items`;
+  `product_variants` 1 — N `cart_items`
+- `customers` 1 — N `customer_addresses`; `delivery_zones` 1 — N
+  `customer_addresses` and `orders`
+- `customers` N — N `products` through `wishlist_items`
+- `users` 1 — N `email_verification_tokens`; `users` 1 — N `store_settings`
+  (last editor)
+- `customers` 1 — N `orders`; `users` 1 — N `orders` (creator, discount
+  approver)
+- `orders` 1 — N `order_items`; `order_items` 1 — N `order_item_units`;
+  `product_items` 1 — N `order_item_units` (at most one active)
+- `orders` 1 — N `order_status_history`, `demo_payments` and `demo_refunds`;
+  `demo_payments` 1 — N `demo_refunds`
+- `order_item_units` 1 — 0..1 `warranties`
+- `customers` 1 — N `customers` (records merged into it)
+- `orders` 1 — N `purchase_link_codes`; `purchase_link_codes` 1 — N
+  `account_link_reviews` (optional link)
+- `orders` 1 — N `return_requests`; `order_item_units` 1 — N
+  `return_requests` (at most one open); `return_requests` 1 — 0..1
+  `demo_refunds`
+
+## RC2 review (no schema change)
+
+RC2 changed no table, column, index or migration. The review checked, with the
+automated suites on the disposable `test` database:
+- a fresh install from `database/database.sql` and an upgrade through every migration give the same schema ("The upgraded schema equals a fresh database/database.sql");
+- foreign keys, the IMEI/serial registry with and without the optional triggers of migration 010, and one open return per device;
+- money columns are all `DECIMAL`, never `FLOAT` or `DOUBLE`. Every connection runs with `time_zone = '+00:00'`: stored times are UTC, and business dates are worked out in Africa/Mogadishu.
+
+New business rules are enforced in code, under the existing row locks:
+- at most `MAX_OPEN_ONLINE_UNITS` (10) devices in a customer's online orders that are not handed over yet, paid or not. It is checked under the customer row lock that also guards `MAX_OPEN_UNPAID_ORDERS`;
+- an administrator's change of a sign-in email clears `users.email_verified_at` and invalidates open rows in `email_verification_tokens`.

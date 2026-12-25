@@ -192,6 +192,13 @@ final class UserController
                 // A new sign-in email is a security-relevant change for the account holder.
                 notifyAccountEvent($this->pdo, 'sign_in_email_changed', $userId, $actorId, true);
                 invalidateRecoveryTokens($this->pdo, $userId);
+                if (storefrontEnabled($this->pdo)) {
+                    // RC2: as in ProfileController, the new address must be confirmed by its owner
+                    // (checkout and purchase linking rely on it); open links for the old one stop working.
+                    $this->pdo->prepare('UPDATE users SET email_verified_at = NULL WHERE id = :id')->execute(['id' => $userId]);
+                    $this->pdo->prepare('UPDATE email_verification_tokens SET invalidated_at = UTC_TIMESTAMP() WHERE user_id = :id AND used_at IS NULL AND invalidated_at IS NULL')
+                        ->execute(['id' => $userId]);
+                }
             }
         });
         $this->show($userId);

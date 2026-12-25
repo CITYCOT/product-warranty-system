@@ -1,11 +1,11 @@
 {
   "description": "Dammaanad Electronics catalog plan (Phase 6B). 47 models: 35 smartphones and 12 laptops. Names, brands, categories and store SKUs only. Specifications, variants, prices and photographs are deliberately absent: they are added in Phase 6C from manufacturer sources, and every value must have a recorded source. Products are created as unpublished drafts. Existing products with the same SKU, or the same brand and model, are reused instead of duplicated.",
   "notes": [
-    "The 11 'other smartphone' models (Google Pixel 8, Pixel 8a, Pixel 9; Xiaomi 14, Xiaomi 13T; Redmi Note 13, Redmi Note 13 Pro, Redmi 13C; Tecno Spark 20, Camon 30, Pova 6 Pro) are a proposal awaiting confirmation in Phase 6C.",
+    "The 11 'other smartphone' models (Google Pixel 8, Pixel 8a, Pixel 9; Xiaomi 14, Xiaomi 13T; Redmi Note 13, Redmi Note 13 Pro, Redmi 13C; Tecno Spark 20, Camon 30, Pova 6 Pro) were confirmed in Phase 6C; their verified specifications are in store_catalog.json.",
     "Redmi models are listed under the brand Xiaomi, as in the existing catalog (product PH-RED-NOTE13).",
-    "ThinkPad T14 generation and the MacBook Pro screen size (14 or 16 inch) are chosen when the exact configuration is verified in Phase 6C."
+    "Phase 6C verification: the ThinkPad T14 is the Gen 2 (Intel), the MacBook Pro models are the 14-inch versions, and LT-HP-EB1040G8 carries HP's official name 'EliteBook x360 1040 G8' (the seed renames a draft created under the former short name)."
   ],
-  "verification": "pending",
+  "verification": "Phase 6C: see store_catalog.json (sources per field)",
   "products": [
     {
       "brand": "Samsung",
@@ -231,7 +231,7 @@
     },
     {
       "brand": "HP",
-      "model": "EliteBook 1040 G8",
+      "model": "EliteBook x360 1040 G8",
       "sku": "LT-HP-EB1040G8",
       "category": "laptops"
     },

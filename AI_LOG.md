@@ -1560,3 +1560,241 @@ tested application fallback, then commit and push Phase 6B only.
 - A missing TRIGGER privilege was not exercised at runtime (that would need
   a second MariaDB account, a server-level change). It is covered by the
   statement-order check and the probe design.
+
+## Lab 06 — Phases 6C–6L: store, sales, returns, deployment preparation and documentation (2026-12-25)
+
+**Request:** one assignment covering Phase 6B finalization (committed
+separately as `a3fca4b`) and Phases 6C to 6L: the public shop as landing
+page, the verified 47-model catalog, customer accounts, cart and checkout,
+orders with 24-hour reservations and simulated payments, point of sale with
+the 5% staff discount, warranties started by payment plus hand-over, 7-day
+returns, sales reports, the customer dashboard, Somali and responsive
+review, a security review, email templates (capture only), full regression
+in Edge and Firefox, deployment preparation for the LXI hosting (no
+deployment), the documentation set and three review archives. All work
+since `a3fca4b` stays uncommitted.
+
+### What changed
+
+- **Database:** migrations 011–014 (storefront customers and settings,
+  orders and simulated payments, sale-to-warranty links, returns), each
+  additive with a tested rollback; `database/database.sql` updated.
+- **API:** storefront, account, orders and payments, point of sale, returns,
+  store administration and sales report controllers, plus
+  `api/helpers/commerce.php` (pricing, reservations, order actions).
+- **Command line:** `cli/orders.php expire`, `cli/create_admin.php`,
+  `cli/catalog_seed.php store` (47 models with verified specifications,
+  demonstration prices, synthetic stock and labelled demonstration zones).
+- **Web:** the shop, checkout, customer dashboard and staff order, point of
+  sale, returns, store settings and sales report screens, in English and
+  Somali, light and dark.
+- **Photos:** 30 of 47 models have a Wikimedia Commons photo of that exact
+  model, credited in `docs/IMAGE_CREDITS.md`; 17 show a neutral drawing.
+- **Deployment:** `deploy/build_package.php`, `deploy/DEPLOY-LXI.md`,
+  `deploy/reference_data.sql`, `deploy/settings.example.php` and an
+  optional private settings file read by `api/config/config.php`.
+- **Documentation:** API, role, database, diagram and Somali review updates;
+  new user manual, administrator guide, installation guide, limitations and
+  presentation script; Postman folder "StoreAndOrders (Phase 6C-6H)" (30
+  requests) and a sanitized environment file.
+
+### Review findings and fixes
+
+A security and logic review of the new code found these problems; each fix
+has a test.
+
+1. `cli/orders.php` could run against a protected database. It now refuses
+   `dammaanad_db` and `dammaanad_test` unless the exact name is confirmed.
+2. A customer could hold any number of unpaid orders and so keep stock
+   reserved. At most 3 unpaid online orders are allowed (configurable); the
+   check is serialized per customer.
+3. A customer could cancel, or resolve the payment of, a sale made in the
+   store. Both are refused (403).
+4. Confirming a pending payment after its order had been cancelled or paid
+   was refused, but the refusal also rolled back the payment's
+   cancellation, so it stayed pending. The cancellation is now kept and
+   audited, and the request still gets 409.
+5. Payment resolution did not lock the order and answered differently for
+   orders that exist; it now locks the order and uses one "not found"
+   message.
+6. A direct refund of an order with handed-over devices left their
+   warranties active. Such refunds now go through returns (409
+   `USE_RETURNS`).
+7. One refund key could be reused for a different return. That is now 409
+   `IDEMPOTENCY_CONFLICT`.
+8. Staff could put a returned faulty unit back on sale. Only a manager can
+   (403 `MANAGER_REQUIRED`); the status menu follows the same rule.
+9. Two return requests at the same moment could both open. A database
+   conflict now answers 409 `RETURN_ALREADY_OPEN`.
+10. The point of sale locked units before variants, the opposite order to
+    checkout, which risks a deadlock. It now locks variants first.
+11. A database error in the reservation sweep could break public pages. It
+    is logged and the page still loads.
+12. Staff notes in the order history were visible to the customer. They are
+    now hidden from customers.
+13. Production configuration accepted an empty database name or user. It is
+    refused.
+14. Second round: renaming a zone to a name already in use, a customer
+    paying online for a Pay at the store order (409 `PAY_AT_STORE`), a
+    direct refund of a paid order that is still open (409
+    `CANCEL_TO_REFUND`: a manager cancels it instead, which refunds and
+    releases the units), the cancel button offered to staff for paid orders
+    (the server refused it), and a customer unable to ask again after a
+    rejected return.
+15. Layout: the Somali shop page was 387 px wide on a 360 px screen
+    (sorting toolbar). Fixed in the stylesheet; the E2E check now names the
+    elements that overflow.
+16. Printing: the staff "Print summary" of an order printed its own
+    buttons and left out the order number (shown only in the page heading).
+    The summary now carries the order number and date, and buttons inside a
+    printed area are hidden. Found by a new print check section (8 checks).
+17. Shop cards: a tall photo stretched its card, so cards in a row had
+    different picture heights. The picture area now keeps its square shape.
+
+Test tool corrections:
+
+- The store seed in the E2E run moved to just before the `phase6c` group
+  (it was changing earlier groups' data), and a runner event constructor
+  was fixed.
+- The email template check now compares the exact list of 15 templates in
+  both languages (it counted 8).
+- The Postman store unit uses a serial number that cannot appear inside the
+  SKU.
+- Keyboard check: after the dashboard Tab loop moved focus past the end of
+  the page (the new menu items changed where it stops), headless Edge kept
+  arrow keys from reaching the page, so 5 bell checks failed. A probe showed
+  the page handles the keys correctly in a fresh session and that the keys
+  never reached the page. The test tool now sends arrow keys as it already
+  sent Home and End.
+- Firefox E2E: one run lost two groups when Firefox discarded its first
+  window at start-up, while the total line still said "0 failed" (the exit
+  code was 1). The total now lists groups without a result, and a browser
+  that fails to start is started again once, with a note in the log.
+- E2E chart check: "chart fills its card" (group `responsive`) failed
+  intermittently in Edge. Its failure detail now also records whether the
+  chart redraws afterwards. In the diagnosed failure the frame drew no
+  rendering frames during the 20 s wait, and the chart redrew 0.1 s after
+  the check, once headless Edge drew again. The check itself is unchanged.
+
+No assertion was removed or loosened.
+
+
+### Verification (assistant-run, disposable `test` database, synthetic data)
+
+| Check (disposable `test` database, synthetic data) | Result |
+|---|---|
+| `php -l` | 84 files, 0 errors |
+| `tests/run.php` | 183 passed, 0 failed, 0 skipped (the email template check is now an exact list of 15 templates in both languages) |
+| `tests/api_integration.php` (Phases 5C–6K, the deployment package, a fresh install from the package, migrations 001–014 with upgrade and rollback) | 1156 passed, 0 failed (816 at the end of Phase 6B) |
+| `tests/frontend.html` | 300 passed in Edge, 300 in Firefox |
+| `tests/postman_replay.php` | 163 requests, 170 tests: 169 passed, 1 skipped (HttpOnly cookie not readable in a browser), 0 failed (137 tests before; new folder "StoreAndOrders (Phase 6C-6H)") |
+| `tests/keyboard_check.php` | 92 passed, 0 failed |
+| `tests/print_check.php` | Edge 50, Firefox 36 passed, 0 failed (42 and 30 before; new: order summary of an in-store sale) |
+| `tests/data_audit.php` | 11 passed, 0 failed |
+| `tests/e2e_replay.php`, headless Edge | 2627 passed, 1 failed (`1920px chart fills its card`: the intermittent headless-Edge timing failure explained in `docs/API_TESTS.md`); 0 integrity findings; 0 PHP warnings (2343 before; new group `phase6c`: 205) |
+| `tests/e2e_replay.php`, headless Firefox | 2628 passed, 0 failed; 0 integrity findings; 0 PHP warnings |
+
+
+- **Unchanged:** `dammaanad_db`, `dammaanad_test`, `app/`,
+  `stitch-reference/`, Apache, XAMPP, `php.ini`, the firewall, scheduled
+  tasks, Git settings, the LXI hosting. Nothing was committed, pushed or
+  deployed; no external email was sent (capture transport only).
+
+### Remaining limitations
+
+- Not deployed. SMTP, cron and the `TRIGGER` privilege on the hosting are
+  unverified; the hosting web PHP (8.4) and command-line PHP (8.3) differ.
+- Payments and refunds are simulated; prices, stock and delivery zones are
+  demonstration data.
+- 17 of 47 models have no licensed photo.
+- Edge and Firefox on Windows only: no Safari, iOS, Android or screen-reader
+  testing.
+- In headless Edge the "chart fills its card" check fails now and then
+  (3 of 7 runs of its group on 25 December, including the final full run):
+  the browser pauses rendering under virtual time, and the chart redraws as
+  soon as it draws again. It passed in every Firefox run.
+- The Somali wording needs a native-speaker review.
+- The older Phase 5C scripts `cli/maintenance.php` and
+  `cli/notifications.php` do not refuse the protected databases (the new
+  `cli/orders.php`, `cli/create_admin.php` and `cli/catalog_seed.php` do).
+
+## Lab 06 — RC2: final engineering audit, corrections and release preparation (2026-12-25)
+
+Assistant: Claude (Claude Code). Requested by the project owner: an audit of
+Phases 6B–6L with corrections, verification and release archives. No commit,
+push, deployment, live email or real payment was allowed.
+
+### What was reviewed
+
+- the Edge chart failure;
+- database and business logic (install, upgrade, keys, IMEI and serial rules, orders, payments, refunds, returns, POS, dates and times);
+- every mutating command-line tool;
+- email delivery and its limits, and the scheduled tasks for the LXI hosting;
+- security: an independent read-only review by a sub-agent, with each finding verified before it was changed;
+- Somali and English wording;
+- product photos;
+- the deployment package.
+
+### Confirmed issues and corrections
+
+Root causes are in `docs/API_TESTS.md` ("RC2 verification").
+
+| Issue | Correction |
+|---|---|
+| Chart stayed 640 px in headless Edge (3 of 7 runs failed) | `<chart-frame>` measures itself on attach instead of waiting for a frame; disconnects its observer |
+| Paid demo orders could hold unlimited stock | `MAX_OPEN_ONLINE_UNITS` (10) under the customer row lock; `409 TOO_MANY_UNITS_HELD`, translated |
+| Login CSRF through a text/plain form | sign-in is JSON only (`415`) |
+| Throttling revealed which addresses have accounts | failures also counted per address hash |
+| Admin email change kept the old confirmation | clears `email_verified_at`, invalidates open links |
+| Typed name in the confirmation email | generic greeting, no display name |
+| `maintenance.php` and `notifications.php` did not refuse the protected databases | one guard for every mutating tool; explicit names still work for the existing Windows task |
+| Unbounded SMTP waits and outbox runs | per-message deadline (`BoundedSmtp`), run budgets, resumable runs |
+| A message limit as long as the run budget meant no email was ever sent (found by a new test) | limit kept 5 s below both budgets; configuration warning |
+| Production accepted SMTP without authentication or with a sender other than the mailbox | configuration errors; LXI values in the settings template, password still a placeholder |
+| Four overlapping cron entries on a host that allows one run per minute | `cli/cron.php`, one bounded dispatcher |
+| `?status=closed` listed nothing | means every finished return |
+| Five spellings of store pickup | the owner's "Dukaanka kasoo qaado — Free" / "Store pickup — Free" everywhere |
+| Printed order summary without devices | print-only devices and warranties table |
+| 17 placeholders | 2 photos added after review; 3 candidates rejected with reasons |
+
+Kept after review: the quote's `availableQuantity` (only for a line that asks for more than is on sale; at most 10), now documented; "telefoon"/"taleefan" as decided in Phase 6J.
+
+### Verification
+
+Everything ran on the disposable `test` database, one suite at a time, on
+the final code:
+- `php -l`: 88 files, 0 errors;
+- `run.php`: 183/0;
+- integration: 1199/0;
+- `frontend.html`: 313/0 in Edge and in Firefox;
+- Postman replay: 169 passed, 1 skipped, 0 failed;
+- keyboard: 92/0;
+- print: Edge 51/0, Firefox 37/0;
+- data audit: 11/0;
+- E2E Edge: 2680 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; data audit after the run: 0 findings);
+- E2E Firefox: 2680 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; data audit after the run: 0 findings);
+- responsive group: 10 of 10 in Edge, 3 of 3 in Firefox;
+- isolated package audit of the delivered RC2 deployment archive: 31/0;
+- wording and screenshots: 36/0.
+
+The last code change was the built-in delivery note (owner's pickup wording), with its
+regression check. The full Firefox E2E run started after it; the full integration suite
+(1199/0) and the Edge storefront group (213/0) were run again after it. The other suites
+ran just before it; none of them reads that text.
+
+During the work:
+- the first integration run had 3 failures: one test's data was outdated, and two came from the real defect in the message limit above;
+- two scratch tools had timing and pattern mistakes.
+
+Each failure was investigated and fixed; none was rerun until it passed by luck.
+
+- **Unchanged:** `dammaanad_db` and `dammaanad_test` (same last-change times before and after), `app/`, `stitch-reference/`, Apache, XAMPP, `php.ini`, the firewall, Windows scheduled tasks (`\Dammaanad\Notifications` was read, not changed), Git history and settings, the LXI hosting.
+- **Earlier archives:** the archives from earlier phases in Downloads were kept. The RC2 archives are new files.
+
+### Remaining limitations
+
+- Not deployed. The LXI SMTP settings and scheduled tasks were confirmed by the provider (tickets #640 and #639) but not exercised from this application. The `TRIGGER` privilege and the visitor address behind the hosting's proxy are unchecked. The local PHP is 8.2.12; the hosting runs 8.4 for the web and 8.3 for the command line.
+- Delivery is at least once: a customer can rarely receive an email twice.
+- Payments and refunds are simulated; prices, stock and zones are demonstration data.
+- 15 of 47 models have no licensed photo.
+- No Safari, iOS, Android, screen-reader or real email client testing. The Somali wording, including the owner's "kasoo qaado", needs a native-speaker review.

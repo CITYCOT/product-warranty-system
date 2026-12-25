@@ -13,8 +13,10 @@ format, and opaque numeric resource IDs unless noted. The local API uses a
 native PHP server-side session cookie and a CSRF token on mutations.
 Production identity/session operations still require review.
 
-All routes other than health, sign-in, and public QR verification require
-authentication. The role permissions below are final for Lab 06 (see
+All routes other than health, sign-in, public QR verification and, since
+Phase 6C, the public store routes (store settings, catalog, quote,
+registration and email confirmation; listed in "Phase 6C–6H: store, orders,
+payments, returns and reports") require authentication. The role permissions below are final for Lab 06 (see
 ROLE_PERMISSIONS.md); the API is authoritative and clients must not rely on
 UI-only checks.
 
@@ -58,7 +60,7 @@ All routes are under `/api/v1`. "New" marks endpoints added in Phase 2;
 | Method and route | Purpose | Roles; principal responses |
 |---|---|---|
 | `GET /health` | API/database availability | Public; 200, 503 |
-| `POST /auth/session` | Sign in (Changed: throttled, roleless refused, camelCase profile) | Public; 200, 401, 403 `ACCOUNT_ROLE_REQUIRED`, 422, 429 `LOGIN_THROTTLED` |
+| `POST /auth/session` | Sign in (Changed: throttled, roleless refused, camelCase profile; RC2: JSON only) | Public; 200, 401, 403 `ACCOUNT_ROLE_REQUIRED`, 415 `UNSUPPORTED_MEDIA_TYPE`, 422, 429 `LOGIN_THROTTLED` |
 | `DELETE /auth/session` | Sign out | Authenticated; 204 |
 | `GET /me` | Current profile (Changed: `customerId`, `passwordChangeRequired`, customer contact fields) | Authenticated; 200, 401 |
 | `PATCH /me` | Update own profile (New) | Authenticated; 200, 403 `REAUTHENTICATION_FAILED`, 409 `EMAIL_IN_USE`, 422 |
@@ -894,3 +896,791 @@ before stock tracking: `409 UNIT_NOT_TRACKED`.
 Warranty, claim, repair and replacement rules, QR verification, reports,
 notifications, CSV export, every Phase 5 permission, and authentication apart
 from the unknown-session answer above.
+
+## Phase 6C–6H: store, orders, payments, returns and reports
+
+Online store and sales, as implemented on 25 December 2026: the public
+storefront (6C), customer accounts (6D), cart and online checkout (6E),
+simulated payments (6F), the in-store point of sale, hand-over and purchase
+linking (6G), and returns and sales reports (6H). Handlers:
+`api/controllers/StorefrontController.php`, `AccountController.php`,
+`OrderController.php`, `PosController.php`, `ReturnController.php`,
+`StoreAdminController.php` and `SalesReportController.php`. Shared rules are in
+`api/helpers/commerce.php`. All paths are under `/api/v1`.
+
+### Rules for every new endpoint
+
+**Access.**
+
+- **Public routes.** These need no session and no CSRF token:
+  - `GET /store/settings`, `GET /catalog/home`, `GET /catalog/products` and
+    `GET /catalog/products/{slug}`;
+  - `POST /catalog/quote`, `POST /auth/register` and `POST /auth/verify-email`.
+    These three accept `Content-Type: application/json` only (otherwise
+    `415 UNSUPPORTED_MEDIA_TYPE`), so a cross-site form cannot post to them.
+  - RC2: `POST /auth/session` (sign-in) is JSON only as well. Before, a
+    cross-site `text/plain` form whose body happened to be valid JSON could sign
+    a visitor in to an account the attacker controls (login CSRF).
+  - RC2: sign-in failures are also counted per email address, also for an
+    address without an account (only a hash of the address is stored), so the
+    `429 LOGIN_THROTTLED` answer does not reveal which addresses have accounts.
+
+  They add to the public routes in "Status and conventions" and Phase 5C.
+- **Every other route** needs a session. Writes need `X-CSRF-Token`, and the
+  Phase 4 password-change gate applies. A role that is not listed for an
+  endpoint gets `403 FORBIDDEN`.
+- **Administrators** can read orders, returns and reports but cannot process
+  them. This is the operational read-only rule of earlier phases.
+
+**Migrations.** Without the migrations a feature needs, its endpoints answer
+`503 MIGRATION_REQUIRED`:
+
+| Feature | Migrations |
+|---|---|
+| Storefront catalog routes | 007–009 |
+| Registration, email confirmation, store settings, delivery zones | 011 |
+| Addresses, wishlist, cart, devices | 011 and 012 |
+| Orders, payments, point of sale, purchase linking, link reviews, sales reports | 007–009 and 011–013 |
+| Returns | 007–009 and 011–014 |
+
+`GET /store/settings` works without them: it returns the default texts. Its
+`storeReady` flag says whether the catalog and inventory migrations (007–009)
+are applied, and `ordersReady` whether 011–013 are.
+
+**Unknown fields.** Every new write endpoint that reads a body lists the fields
+it accepts and refuses any other with `422 VALIDATION_FAILED`. The detail is
+`body` / `INVALID_FIELDS`, or `INVALID_VALUE` on the named field where the
+handler checks the body as a whole. For example, public registration refuses
+`role` and `roleId`.
+
+**JSON bodies.** An endpoint that reads a body needs a JSON object, even when
+every field is optional: send `{}`. An empty body gives `400 INVALID_JSON`.
+`PUT /me/wishlist/{productId}` and `POST /me/email-verification` read no body,
+and `POST /returns/{id}/receive` accepts an empty body or `{}`.
+
+**Server-side prices.** Money follows the Phase 6B rules: USD, handled in whole
+cents, answered as two-decimal strings. Prices, discounts, delivery fees, stock
+and payment status always come from the database.
+
+- **What a client sends.** Online, a client says which variant, which colour
+  and how many. At the counter, staff send which unit (`productItemId`) and an
+  optional `discount`.
+- **Checkout.** It sends only `expectedTotal`, the total the customer was shown.
+  The server works out the total again under lock and refuses any difference
+  with `409 PRICE_CHANGED`. The details give the new total.
+- **Cart lines.** A line may carry `price`, the unit price the customer saw. It
+  is only compared with the current price, never charged.
+- **Stock.** Customers never see exact stock counts. Availability is a band
+  (`in_stock`, `low_stock`, `out_of_stock`). A line that asks for more units
+  than are free reports `availableQuantity`.
+
+**Idempotency keys.** Checkout, counter sales, payments and refunds need a key.
+
+- **Where to send it.** Use the `Idempotency-Key` header (CORS allows it) or
+  the body field `idempotencyKey`. The header wins.
+- **Format.** 8 to 64 letters, digits, `-` or `_`. A missing key returns `422`
+  with detail `idempotencyKey` / `REQUIRED`. A malformed key returns
+  `idempotencyKey` / `INVALID_VALUE`.
+- **Repeats.** A request with a key that was already used is not processed
+  again. It returns the first result with `200` (not `201`) and
+  `meta.duplicate: true`. The body of the repeat is not compared with the first
+  one.
+- **Simultaneous requests.** Two requests with the same key at the same moment
+  still give one order: a unique database key decides, and the other request
+  gets the duplicate answer.
+
+| Endpoint | Key is unique per | Repeat answer |
+|---|---|---|
+| `POST /orders` | customer | 200, the order first created with the key, `meta.duplicate: true` |
+| `POST /pos/sales` | `customerId` | 200, the existing order, `meta.duplicate: true` |
+| `POST /orders/{id}/payments` | order | 200, the payment first recorded, `meta.duplicate: true` |
+| `POST /orders/{id}/refunds` | order; keys are shared with return refunds | 200, `meta.duplicate: true`. A key already used for a return's refund gives `409 IDEMPOTENCY_CONFLICT` |
+| `POST /returns/{id}/refund` | order; keys are shared with order refunds | Once the return is `refunded`, any repeat answers 200 unchanged. A key already used for another refund gives `409 IDEMPOTENCY_CONFLICT` |
+
+**Simulated payments.**
+
+- **Nothing is charged** and no payment provider is contacted. The methods are
+  `evc_plus`, `zaad`, `edahab` and `pay_at_store`, and the request chooses the
+  result.
+- **The `DEMO_PAYMENTS` switch** is `on` by default in development and `off` in
+  production.
+  - When it is off, these endpoints answer `503 PAYMENTS_UNAVAILABLE`: checkout,
+    payments, payment resolution, order refunds and return refunds.
+  - In production, `DEMO_PAYMENTS=on` also needs `ACADEMIC_DEMO_SITE=on`.
+    Otherwise the Phase 5D configuration check answers every request with
+    `500 CONFIGURATION_ERROR`.
+- **No payment credentials, ever.** `assertNoPaymentCredentials` checks the
+  bodies of checkout, counter sale, payment, payment resolution and both
+  refunds. It runs before the field list.
+  - It refuses a top-level field whose name, ignoring case and anything that is
+    not a letter, is `pin`, `otp`, `password`, `cardNumber`, `card`, `cvv`,
+    `cvc`, `expiry`, `iban`, `accountNumber`, `bankPassword`, `securityCode` or
+    `passcode`.
+  - The value does not matter. The answer is `422 VALIDATION_FAILED` with detail
+    code `CREDENTIALS_NOT_ACCEPTED`, and nothing is stored.
+- **Marking.** Payment and refund records carry `simulated: true` and the
+  references `DEMO-PAY-…` and `DEMO-REF-…`. Payment, resolution and refund
+  answers add `meta.simulated: true`. Orders carry `isDemo`, and the sales report
+  carries `demonstrationData`.
+
+**Reservations.** An order reserves specific units (stock status `reserved`) as
+soon as it is created.
+
+- **Holding time.** An unpaid order holds its units until `reservedUntil`, which
+  is `ORDER_RESERVATION_HOURS` (24) after creation.
+- **Expiry.** An unpaid `pending`, `confirmed`, `preparing` or
+  `ready_for_pickup` order is cancelled at that time.
+  - Its `cancelReason` becomes `reservation_expired`.
+  - Its units go back to stock, and its pending payments are cancelled.
+  - The check runs lazily, at most 10 orders at a time, on these requests:
+    catalog reads and quotes, `GET /me/cart`, checkout, order reads, payments
+    and `GET /pos/units`. `php cli/orders.php` runs it in bulk.
+- **Limit.** A customer may hold at most `MAX_OPEN_UNPAID_ORDERS` (3) unpaid
+  online orders at a time.
+
+**Warranties start at hand-over.** A sold unit's warranty is created only once
+the unit is paid for and handed over. That happens through
+`POST /orders/{id}/handover`, or through an exchange.
+
+- **Dates.** Coverage starts on the hand-over business date. The purchase date
+  is the payment date.
+- **Copied details.** The warranty keeps a copy of the sale price, the discount,
+  the English and Somali terms, and the order number (`DE-YYMMDD-NNNNN`) as its
+  receipt reference.
+
+**Privacy and scope.**
+
+- **Other customers' records.** Customers reach only their own orders, payments,
+  returns, addresses and cart items. Another customer's resource answers
+  `404 NOT_FOUND`, exactly like an unknown id. A payment answers "The requested
+  payment was not found." in both cases.
+- **Unit identifiers.** In an order, a unit's `serialNumber`, `imei` and
+  `secondaryImei` are `null` for the customer until that unit has been handed
+  over (unit status `sold`). Store roles always see them.
+- **Storefront answers** never contain serial numbers, IMEIs, acquisition costs,
+  supplier references, inventory notes or exact stock counts.
+- **Order history notes.** A note written by a store user (staff, manager or
+  administrator) is `null` for the customer. The customer sees their own notes
+  and the system's. `by` (the actor's name) is shown to store roles only;
+  `byRole` is shown to everyone.
+- **Return details.** `decidedBy` and `inspectionNote` are `null` for customers.
+
+**Notices.** Notifications use the new category `order` (see "Changes to
+existing endpoints" below).
+
+- **Customer.** Order events go to the customer in the app and, subject to
+  their preferences, by email. They cover placement, payment, status changes,
+  cancellation, reservation expiry and refunds. Return steps and link-review
+  decisions are in-app notices.
+- **Staff and managers** get in-app notices for new online orders, payments and
+  cancellations.
+- **Managers** are also told about discounts waiting for approval, return
+  requests and purchase-link reviews.
+
+### Storefront (public)
+
+| Method and path | Request | Success; notable errors |
+|---|---|---|
+| `GET /store/settings` | none | 200 `{storeName, cityEn, citySo, phone, whatsapp, email, addressEn, addressSo, openingHoursEn, openingHoursSo, warrantyTermsEn, warrantyTermsSo, deliveryNoteEn, deliveryNoteSo, currency: "USD", pickupFee: "0.00", deliveryZones: [{id, nameEn, nameSo, fee, isDemo}], returnWindowDays, reservationHours, demoPayments, paymentMethods, storeReady, ordersReady, categories: [{slug, nameEn, nameSo}]}`. Business details that are not set are `null`, never invented. `paymentMethods` is empty when demo payments are off |
+| `GET /catalog/home` | none | 200 `{featuredSmartphones, featuredLaptops, newArrivals, offers}` (up to 8 product cards each), `brands: [{slug, name, products}]`, `counts: {categorySlug: n}`; 503 `MIGRATION_REQUIRED` |
+| `GET /catalog/products` | Query: `category` (slug), `brand` (comma list, at most 20 slugs), `q`, `minPrice`, `maxPrice`, `ram`, `storage` (comma lists of GB values), `condition` (`new`, `used`, `refurbished`), `warranty` (minimum days, 1–3650), `inStock=1`, `onSale=1`, `ids` (comma list, at most 48), `sort` (`featured` (default), `newest`, `price_asc`, `price_desc`, `name`), `page` (1–1000), `perPage` (1–48, default 12) | 200 product cards; `meta {page, perPage, total, pages, facets: {brands, ram, storage, warrantyDays, conditions, priceMin, priceMax}}`; 422 `INVALID_VALUE` / money codes |
+| `GET /catalog/products/{slug}` | Slug: `a-z`, `0-9`, `-`, up to 160 characters | 200 product page: `id, slug, name, brand, brandSlug, model, category {slug, nameEn, nameSo}, descriptionEn, descriptionSo, specifications, releaseYear, warrantyDays, warrantySummaryEn/So` (store terms when the product has none), `isFeatured, images [{url, thumbUrl, width, height, altEn, altSo, credit}], variants [{id, sku, condition, ramGb, storageGb, processor, label, listPrice, price, discountPercent, warrantyDays, stockBand, colors [{name, stockBand}]}], whatsappUrl` (null unless a WhatsApp number is set) and `related` (up to 4 cards); 404 `NOT_FOUND` for an unpublished or archived product |
+| `POST /catalog/quote` | JSON only. `{lines: [{variantId, quantity?, color?, price?}], fulfilment?: "pickup" \| "delivery", deliveryZoneId?}`. At most 20 lines; `quantity` 1–10 (default 1); `color` up to 40 characters; lines for the same variant and colour are merged | 200 quote (below). Nothing is stored. 415; 422 `INVALID_FIELDS`, `TOO_MANY_LINES`, `INVALID_VALUE`, `DELIVERY_ZONE_UNKNOWN` (unknown or inactive zone) |
+
+Only published, non-archived products that have at least one active variant are
+listed. A product card has `id, slug, name, brand, brandSlug, category,
+isFeatured, releaseYear, priceFrom` (the cheapest active variant) and
+`listPrice` (`null` when that variant has no discount). It also has
+`maxDiscountPercent, defaultVariantId, variantCount, conditions, warrantyDays`
+(the longest), `stockBand` and `image {url, thumbUrl, altEn, altSo}` or `null`.
+
+**Quote and cart answer** (also used by `/me/cart`):
+
+```json
+{
+  "lines": [{ "variantId": 12, "productId": 4, "slug": "…", "name": "…", "brand": "…", "sku": "…",
+              "variantLabel": "8 GB / 256 GB", "condition": "new", "ramGb": 8, "storageGb": 256, "color": "Black",
+              "quantity": 1, "listPrice": "499.00", "unitPrice": "449.00", "discountPercent": 10, "lineTotal": "449.00",
+              "warrantyDays": 365, "stockBand": "in_stock", "availableQuantity": null, "image": "…",
+              "status": "ok", "priceChanged": false }],
+  "itemCount": 1, "subtotal": "449.00", "savings": "50.00", "deliveryFee": "0.00", "deliveryZoneId": null,
+  "total": "449.00", "currency": "USD", "issues": [], "orderable": true
+}
+```
+
+- **Line `status`.** One of `ok`, `unavailable`, `out_of_stock` or
+  `insufficient_stock`. Only `ok` lines count in the totals.
+- **`issues`.** A list of `{variantId, code}`. The codes are `UNAVAILABLE`,
+  `WARRANTY_POLICY_MISSING` (no warranty period configured: such a product
+  cannot be sold), `OUT_OF_STOCK`, `INSUFFICIENT_STOCK` and `PRICE_CHANGED`.
+- **Delivery without a zone.** A delivery quote without `deliveryZoneId` adds
+  the issue `{variantId: null, code: "DELIVERY_ZONE_REQUIRED"}`.
+- **`orderable`.** `false` when there are no lines or any issue other than
+  `PRICE_CHANGED`.
+
+### Customer accounts
+
+All routes except the first two need a signed-in customer; other roles get
+`403 FORBIDDEN`. Addresses, wishlist, cart and devices also need the account to
+be linked to a customer record (`409 CUSTOMER_PROFILE_REQUIRED`).
+
+| Method and path | Request | Success; notable errors |
+|---|---|---|
+| `POST /auth/register` | Public, JSON only. `{fullName, email, phone, password, passwordConfirm, language?}`, other fields refused | 202 (below); 415; 422; 429 `REGISTRATION_THROTTLED`; 503 `REGISTRATION_UNAVAILABLE` (outgoing mail not configured) or `MIGRATION_REQUIRED` |
+| `POST /auth/verify-email` | Public, JSON only. `{token}` (43 characters, from the link's fragment) | 200 `{emailVerified: true}`; 410 `VERIFICATION_LINK_INVALID`; 422 `INVALID_FIELDS`; 429 `RATE_LIMITED` (20 failed attempts per address per hour) |
+| `POST /me/email-verification` | No body | 202 `{sent: true, email` (masked)`, expiresInHours}`; 409 `ALREADY_VERIFIED`; 429 `RATE_LIMITED` (3 per account per hour); 503 `EMAIL_UNAVAILABLE` |
+| `GET /me/addresses` | none | 200 `[{id, label, recipientName, phone, deliveryZoneId, deliveryZoneEn, deliveryZoneSo, deliveryZoneActive, addressLine, directions, isDefault}]` |
+| `POST /me/addresses` | `{recipientName, phone, addressLine, label?, directions?, deliveryZoneId?, isDefault?}` | 201 address; 409 `ADDRESS_LIMIT` (10); 422 `INVALID_FIELDS`, `INVALID_PHONE`, `DELIVERY_ZONE_UNKNOWN` |
+| `PATCH /me/addresses/{id}` | Any of the same fields | 200 address; 404; 422 |
+| `DELETE /me/addresses/{id}` | none | 204; 404 |
+| `GET /me/wishlist` | none | 200 `[{productId, slug, name, available, image, addedAt}]` |
+| `PUT /me/wishlist/{productId}` | No body | 200 `{productId, saved: true}` (adding twice is harmless); 404 for an unpublished product; 409 `WISHLIST_LIMIT` (100) |
+| `DELETE /me/wishlist/{productId}` | none | 204 |
+| `POST /me/wishlist/merge` | `{productIds: [...]}` (at most 100) | 200 `{added}`; unpublished ids are skipped; 422 |
+| `GET /me/cart` | Query `fulfilment`, `deliveryZoneId` (optional, to include the delivery fee) | 200 quote answer; each line adds `cartItemId` |
+| `POST /me/cart/items` | `{variantId, quantity?, color?}` (`price` is accepted but ignored: the line records the current price) | 200 cart; 409 `UNAVAILABLE` (not on sale), `CART_FULL` (20 lines); 422. The quantity is added to an existing line, capped at 10. Stock is not checked here: the cart shows each line's status |
+| `PATCH /me/cart/items/{id}` | `{quantity?, acceptPrice?: true}`, at least one | 200 cart; 404; 409 `UNAVAILABLE`; 422 `INVALID_FIELDS` |
+| `DELETE /me/cart/items/{id}` | none | 200 cart (not 204); 404 |
+| `POST /me/cart/merge` | `{lines}` (same line format as the quote) | 200 cart plus `skippedUnavailable`; 409 `CART_FULL`; 422 |
+| `GET /me/devices` | none | 200 devices (below); `meta {today, expiringWithinDays: 30}` |
+| `POST /me/purchase-links` | `{code}` | 200 `{result: "linked", orderId}` or `{result: "already_linked"}`; 202 `{result: "review", reviewId}`; 403 `EMAIL_NOT_VERIFIED`; 422 `LINK_CODE_INVALID`; 429 `RATE_LIMITED` |
+
+**Registration.**
+
+- **The same answer for every accepted request:** 202 `{accepted: true,
+  message, expiresInHours}`, whether the address is new or already has an
+  account. The password is hashed in both cases, and the email is sent after
+  the answer.
+  - A new address gets a customer account (the customer role only) and a linked
+    customer record. A confirmation link is emailed to
+    `APP_PUBLIC_URL/web/?page=verify-email#token=…`.
+  - A known address gets an "account exists" email instead, at most twice per
+    hour.
+- **Validation.** `fullName` is 2–160 characters (`INVALID_VALUE`). `email` must
+  be valid (`INVALID_EMAIL`). `phone` must have 7–15 digits (`INVALID_PHONE`).
+  `password` follows the Phase 2 policy (`PASSWORD_TOO_SHORT`,
+  `PASSWORD_TOO_LONG`, `PASSWORD_WHITESPACE`, `PASSWORD_MATCHES_EMAIL`,
+  `PASSWORD_TOO_SIMPLE`), and `passwordConfirm` must match it
+  (`PASSWORD_MISMATCH`).
+- **Language.** `language` is `en`; any other value means `so`.
+- **Throttle.** `REGISTRATION_MAX_PER_IP` (5) registrations per network address
+  per hour. The 429 answer carries `Retry-After`.
+- **Confirmation links** carry 32 random bytes; only the SHA-256 hash is stored.
+  - A link works once and lasts `EMAIL_VERIFICATION_TTL_HOURS` (24).
+  - A newer link, or a change of sign-in email, invalidates it.
+  - An unknown, used, expired or invalidated link, or one for an inactive
+    account, gets the same 410.
+- **Before confirming**, a new customer can sign in, but cannot place orders or
+  link store purchases (`403 EMAIL_NOT_VERIFIED`).
+
+**Devices** (`GET /me/devices`): one entry per warranty of the customer.
+
+- **Fields.** `warrantyId, productId, slug, name, brand, model, color, image,
+  pricePaid, discount, purchaseDate, handoverDate, coverageStart, expiresOn,
+  receiptReference, termsEn, termsSo, replacesWarrantyId, replacedByWarrantyId,
+  openClaims, canClaim`. The sale fields are `null` for warranties that were
+  not created by a sale.
+- **Progress fields**, computed from the stored dates and today's business date:
+  - `status`: `upcoming`, `active`, `expiring` (30 days or fewer left),
+    `expired`, `revoked` or `transferred`;
+  - `remainingDays`, `elapsedDays`, `totalDays`;
+  - `percentRemaining`, which is never 0 while the device is still covered.
+- **`canClaim`** is true for an `active` or `expiring` warranty without an open
+  claim.
+
+**Purchase linking** attaches an in-store purchase to an online account.
+
+- **The code.** Staff issue it with `POST /orders/{id}/link-code`. The customer
+  needs a confirmed email address. Spaces, dashes and letter case in the code
+  are ignored.
+- **Automatic link.** The purchase is linked at once when:
+  - the in-store customer record's email equals the account's confirmed email;
+  - the record is not linked to another account;
+  - the account has no purchases of its own.
+
+  If the account has no customer record, the in-store record becomes its
+  record. If it has one without purchases, the in-store record is merged into
+  it.
+- **Manager review.** Any other case goes to a manager (202). The review reason
+  is `customer_already_linked`, `contact_mismatch` or `account_has_purchases`.
+  A phone number, receipt number, email or IMEI alone never links records.
+- **Single use.** The code is used up in both cases.
+- **Invalid codes.** An unknown, used, revoked or expired code, or a code with
+  5 failed attempts, gets the same `422 LINK_CODE_INVALID`.
+- **Throttle.** After 5 failures per account, or 20 per network address, within
+  an hour, the answer is `429 RATE_LIMITED`.
+
+### Orders
+
+Statuses: `pending`, `confirmed`, `preparing`, `ready_for_pickup`,
+`out_for_delivery`, `delivered`, `completed`, `cancelled`, `returned`,
+`refunded`. "Open" means `pending` through `out_for_delivery`.
+
+- **`paymentStatus`:** `unpaid`, `paid`, `partially_refunded`, `refunded`.
+- **`discountApproval`:** `not_required`, `pending`, `approved`, `rejected`.
+- **`channel`:** `online`, `in_store`.
+- **`fulfilment`:** `pickup`, `delivery`.
+
+| Method and path | Roles | Request | Success; notable errors |
+|---|---|---|---|
+| `POST /orders` | customer | See "Checkout" | 201 order detail, `meta.duplicate: false`; repeat 200, `meta.duplicate: true`; 403 `EMAIL_NOT_VERIFIED`; 409 `TOO_MANY_OPEN_ORDERS`, `TOO_MANY_UNITS_HELD`, `CART_NOT_ORDERABLE`, `PRICE_CHANGED`, `INSUFFICIENT_STOCK`, `CUSTOMER_PROFILE_REQUIRED`, `CUSTOMER_MERGED`, `WARRANTY_POLICY_MISSING`; 422; 503 `PAYMENTS_UNAVAILABLE` |
+| `GET /orders` | customer (own), staff, manager, administrator | Query: `status` (a status or `open`), `channel`, `fulfilment`, `paymentStatus`, `discountApproval=pending`, `q` (store roles only: order number, customer name, phone, email), `page`, `limit` (1–100, default 25) | 200 `[{id, orderNumber, channel, status, fulfilment, total, paymentMethod, paymentStatus, discountApproval, customerName, units, firstItem, reservedUntil, createdAt, isDemo}]`, `meta {page, limit, total, pages}`; 422 |
+| `GET /orders/{id}` | customer (own), staff, manager, administrator | none | 200 order detail; 404 |
+| `POST /orders/{id}/cancel` | customer (own online order), staff, manager | `{reason?}` (up to 200 characters) | 200 order detail; 403 `FORBIDDEN` (customer, in-store sale), `MANAGER_REQUIRED` (staff, order not unpaid); 409 `INVALID_STATE`, `PARTIALLY_HANDED_OVER` |
+| `POST /orders/{id}/status` | staff, manager | `{status, note?}` (note up to 200 characters) | 200 order detail; 409 `INVALID_TRANSITION`, `PAYMENT_REQUIRED`, `DISCOUNT_APPROVAL_PENDING`; 422 `INVALID_VALUE`, `USE_CANCEL` |
+| `POST /orders/{id}/payments` | customer (own online order), staff, manager | `{method, scenario?, idempotencyKey}` | 201 `{payment, order}`, `meta {duplicate: false, simulated: true}`; repeat 200 `meta.duplicate: true`; 403 `FORBIDDEN`; 409 `PAY_AT_STORE`, `ALREADY_PAID`, `RESERVATION_EXPIRED`, `INVALID_STATE`, `DISCOUNT_APPROVAL_PENDING`, `PAYMENT_PENDING`; 422 `CREDENTIALS_NOT_ACCEPTED`; 503 `PAYMENTS_UNAVAILABLE` |
+| `POST /demo-payments/{id}/resolve` | customer (own online order), staff, manager | `{outcome: "success" \| "failure"}` and nothing else | 200 order detail, `meta.simulated: true`; 403 `FORBIDDEN`; 404; 409 `PAYMENT_NOT_PENDING`, `INVALID_STATE`; 422; 503 `PAYMENTS_UNAVAILABLE` |
+| `POST /orders/{id}/handover` | staff, manager | `{confirmHandover: true, unitIds?}` | 200 `{warranties, remainingUnits, order}`; 409 `PAYMENT_REQUIRED`, `INVALID_STATE`, `NOTHING_TO_HAND_OVER`, `WARRANTY_POLICY_MISSING`, `WARRANTY_OVERLAP`; 422 `CONFIRMATION_REQUIRED`, `UNIT_NOT_PENDING` |
+| `POST /orders/{id}/refunds` | manager | `{reason, idempotencyKey, amount?}` | 201 `{order}`, `meta {duplicate: false, simulated: true}`; repeat 200; 409 `USE_RETURNS`, `CANCEL_TO_REFUND`, `NOT_PAID`, `IDEMPOTENCY_CONFLICT`; 422 `REFUND_TOO_LARGE`, `CREDENTIALS_NOT_ACCEPTED`; 503 `PAYMENTS_UNAVAILABLE` |
+| `POST /orders/{id}/discount-decision` | manager | `{decision: "approve" \| "reject", note?}` | 200 order detail; 409 `INVALID_STATE` (no discount waiting), `PARTIALLY_HANDED_OVER`; 422 |
+| `POST /orders/{id}/link-code` | staff, manager | `{}` (an empty object; no fields) | 201 `{code, expiresAt, validForDays}`; 409 `INVALID_STATE`, `ALREADY_LINKED`; 422 `INVALID_FIELDS`; 429 `RATE_LIMITED` (5 codes per order per day) |
+
+A customer asking for another customer's order, payment or return gets `404`,
+as described under "Privacy and scope".
+
+#### Checkout (`POST /orders`)
+
+Body fields (any other is refused with `INVALID_FIELDS`):
+
+| Field | Required | Meaning |
+|---|---|---|
+| `idempotencyKey` | yes (or the header) | Checked right after the field list. A repeat returns the order first created with the key |
+| `fulfilment` | yes | `pickup` or `delivery` |
+| `paymentMethod` | yes | `evc_plus`, `zaad`, `edahab` or `pay_at_store`. `pay_at_store` is for pickup only (`PAYMENT_METHOD_NOT_ALLOWED`) |
+| `expectedTotal` | yes | The total the customer confirmed (zero allowed). Any difference gives `409 PRICE_CHANGED` |
+| `lines` | no | Same format as the quote. Without it the server cart is ordered, and it is emptied on success. Empty gives `CART_EMPTY` |
+| `deliveryZoneId` | delivery | Overrides a saved address's zone. Missing: `DELIVERY_ZONE_REQUIRED`. Unknown or inactive: `DELIVERY_ZONE_UNKNOWN` (never treated as free) |
+| `addressId` | delivery, or `address` | One of the customer's saved addresses (detail `addressId` / `NOT_FOUND` otherwise) |
+| `address` | delivery, or `addressId` | `{recipientName, phone, addressLine, directions?}` |
+| `saveAddress` | no | `true` saves a typed `address` |
+
+What happens, in one transaction:
+
+1. **Checks before the transaction.**
+   - Demo payments must be on, the customer's email confirmed and the customer
+     record present.
+   - Payment credentials and unknown fields are refused.
+   - The key is checked; a repeat ends here.
+   - Then `fulfilment`, `paymentMethod`, `expectedTotal`, the lines and the
+     delivery address are validated.
+2. **Open-order limits.** The customer row is locked, then the count of open
+   unpaid online orders is checked (`TOO_MANY_OPEN_ORDERS`, 3 by default). RC2:
+   then the devices held by the customer's online orders that are not handed
+   over yet, paid or not, plus this order's must not exceed
+   `MAX_OPEN_ONLINE_UNITS` (10 by default; `409 TOO_MANY_UNITS_HELD`). Simulated
+   payments cost nothing, so without this a paid order could keep stock from
+   other customers. Larger purchases are made at the store. A customer record
+   merged into another gives `409 CUSTOMER_MERGED`.
+3. **Fresh quote.** The variant rows are locked in id order and the quote is
+   worked out again. Any blocking issue gives `409 CART_NOT_ORDERABLE`, whose
+   details carry each line's issue code.
+4. **Delivery fee and total.** The fee is read under lock and the total is
+   compared. A difference, or a line `price` that no longer matches, gives
+   `409 PRICE_CHANGED`. When the server cart is ordered, only `expectedTotal`
+   is compared.
+5. **Order and reservation.** The order is created as `pending` with
+   `reservedUntil` set. Units are reserved, the earliest acquired first.
+   - If units were taken meanwhile: `409 INSUFFICIENT_STOCK`.
+   - Customer, product, variant and warranty details are copied onto the order,
+     so later catalog changes do not rewrite it.
+   - An order from the server cart empties the cart, and `saveAddress: true`
+     saves the typed address.
+
+The answer is the order detail with status `201`.
+
+#### Status changes (`POST /orders/{id}/status`)
+
+| From | To |
+|---|---|
+| `pending` | `confirmed`. Needs a successful payment unless the order is Pay at Store or an in-store sale (`409 PAYMENT_REQUIRED`) |
+| `confirmed` | `preparing` |
+| `preparing` | `ready_for_pickup` (pickup orders only, else `409 INVALID_TRANSITION`), `out_for_delivery` (paid delivery orders only, else `409 PAYMENT_REQUIRED`) |
+| `out_for_delivery` | `preparing` |
+| `delivered` | `completed` |
+
+Other changes are not made by this endpoint:
+
+- `cancelled` is refused (`422 USE_CANCEL`); use the cancel action.
+- Any other pair gives `409 INVALID_TRANSITION`. For `completed` or
+  `delivered`, the message points to hand-over.
+- `ready_for_pickup` and `out_for_delivery` move on only through hand-over.
+- The system makes the remaining changes:
+  - a successful payment moves `pending` to `confirmed`;
+  - hand-over moves an order to `completed`, or `delivered` for online delivery;
+  - returns move it to `returned`, then `refunded`, and an exchange moves it
+    back;
+  - cancellation, discount rejection and reservation expiry move it to
+    `cancelled`.
+- While `discountApproval` is `pending` or `rejected`, every change is refused
+  (`409 DISCOUNT_APPROVAL_PENDING`).
+
+#### Order detail and the `actions` object
+
+`GET /orders/{id}` answers with these fields. Cancel, status, discount-decision
+and payment resolution return the same object, and payments, hand-over and
+refunds return it as `order`:
+
+- **Order:** `id, orderNumber, channel, status, fulfilment`.
+- **Delivery:** `deliveryZoneName, deliveryFee, recipientName, recipientPhone,
+  addressLine, deliveryDirections`.
+- **Customer:** `customer {id, name, phone, email, hasAccount}`. `hasAccount` is
+  `null` for customers.
+- **Money and dates:** `subtotal, discountTotal, total, currency, paymentMethod,
+  paymentStatus, discountApproval, reservedUntil, createdAt, paidAt,
+  handedOverAt, completedAt, cancelledAt, cancelReason, isDemo`.
+- **`items[]`:** `id, productId, slug, variantId, sku, name, variantLabel,
+  condition, color, quantity, listPrice, unitPrice, discountPerUnit, lineTotal,
+  warrantyDays, warrantySummaryEn, warrantySummarySo, image` and `units[]`.
+- **`units[]`:** `id, status, serialNumber, imei, secondaryImei, unitPrice,
+  discount, handedOverAt, warrantyId, warrantyExpiresOn, warrantyRevoked,
+  returnUntil, return, canRequestReturn`.
+  - `return` is `{id, status}` of the unit's latest return, or `null`.
+  - `canRequestReturn` is true for a handed-over `sold` unit within the return
+    window, when no return for it is still open (`requested`, `approved`,
+    `received` or `inspected`). After a rejected return the customer may ask
+    again within the window.
+- **Lists:** `history[] {from, to, note, at, by, byRole}`, `payments[] {id,
+  method, scenario, status, amount, reference, simulated, createdAt,
+  resolvedAt}` and `refunds[] {id, amount, reason, reference, simulated,
+  createdAt}`.
+- **`actions`:** described below.
+
+`actions` tells the client what the caller may do now. The endpoints check
+everything again.
+
+| Action | Type | True (or filled) when |
+|---|---|---|
+| `pay` | boolean | Demo payments are on, the order is open and `unpaid`, no payment is `pending`, and `discountApproval` is neither `pending` nor `rejected`. The caller must be the customer of an online order that is not Pay at Store, or staff or a manager |
+| `payMethods` | list | Customer: `evc_plus`, `zaad`, `edahab`, or none when the order is Pay at Store. Staff and manager: all four methods. Administrator: none |
+| `cancel` | boolean | No unit has been handed over, and either: the customer of an online order in `pending` or `confirmed`; or staff or a manager for an order in `pending`, `confirmed`, `preparing` or `ready_for_pickup`. For staff, `paymentStatus` must be `unpaid`; a manager has no such limit (the same rule as the endpoint's `403 MANAGER_REQUIRED`) |
+| `nextStatuses` | list | Staff and manager only: the changes in the table above from the current status. `ready_for_pickup` is left out for delivery orders, `out_for_delivery` unless the order is a paid delivery order, and `confirmed` for an unpaid online order not paid at the store. `cancelled` is never listed |
+| `handOver` | boolean | Staff or manager, the order is `paid`, and its status allows hand-over: an in-store sale in `confirmed`, `preparing` or `ready_for_pickup`; an online pickup order in `ready_for_pickup`; an online delivery order in `out_for_delivery` |
+| `decideDiscount` | boolean | Manager, `discountApproval` is `pending`, and the order is open |
+| `refund` | boolean | Manager, demo payments are on, the order is no longer open, no handed-over unit is still `sold`, and `paymentStatus` is `paid` or `partially_refunded` |
+| `issueLinkCode` | boolean | Staff or manager, the order's customer record has no online account, and the status is `completed` or `delivered` |
+
+#### Payments (`POST /orders/{id}/payments`, `POST /demo-payments/{id}/resolve`)
+
+- **`method`.** Required. Customers may use only `evc_plus`, `zaad` or `edahab`.
+  Pay at Store is recorded by staff (`403 FORBIDDEN`), and customers cannot pay
+  an in-store sale. A customer who chose Pay at Store at checkout does not pay
+  that order online (`409 PAY_AT_STORE`). Staff and managers may record any of
+  the four methods.
+- **`scenario`.** One of:
+  - `success` (default): the payment `succeeded`;
+  - `failure`: `failed`;
+  - `cancelled`: `cancelled`;
+  - `pending`: stays `pending` until it is resolved.
+- **Amount.** The payment amount is always the order total.
+- **Refusals:**
+  - `409 ALREADY_PAID`;
+  - `409 RESERVATION_EXPIRED` (the order was cancelled by expiry, or
+    `reservedUntil` has passed);
+  - `409 INVALID_STATE` (the order is not open);
+  - `409 DISCOUNT_APPROVAL_PENDING`;
+  - `409 PAYMENT_PENDING` (another payment is still pending).
+- **Success.** The order becomes `paid`: `paidAt` and `paymentMethod` are set,
+  `reservedUntil` is cleared, and `pending` moves to `confirmed`.
+- **Resolving a pending payment.** `POST /demo-payments/{id}/resolve` settles
+  it.
+  - A payment that already has a result gives `409 PAYMENT_NOT_PENDING`.
+  - If `success` arrives after the order stopped being payable, the payment is
+    cancelled and the answer is `409 INVALID_STATE`.
+  - An unknown payment, and another customer's payment, both give the same 404.
+
+#### Hand-over (`POST /orders/{id}/handover`)
+
+- **Confirmation.** `confirmHandover: true` is required. It confirms that the
+  devices were physically handed over (`CONFIRMATION_REQUIRED` otherwise).
+- **`unitIds`.** Optional: 1 to 50 `items[].units[].id` values, for a partial
+  hand-over. A unit that is not waiting on this order gives `UNIT_NOT_PENDING`.
+- **Requirements.** The order must be `paid` (`409 PAYMENT_REQUIRED`) and in
+  the status set listed under `handOver` (`409 INVALID_STATE`).
+- **Effect on each unit.** It becomes `sold`, and its warranty is created with
+  a new QR code.
+- **Answer.** `warranties[] {unitId, productItemId, id, qr {opaqueToken,
+  verificationUrl}, expiresOn, coverageStart}`. The raw QR token is returned
+  only here.
+- **When nothing is left to hand over**, the order becomes `completed`, or
+  `delivered` for online delivery. Otherwise the status stays and the history
+  records a partial hand-over.
+
+#### Cancelling, refunds and discount decisions
+
+- **Cancel.**
+  - Customers can cancel their own online order in `pending` or `confirmed`.
+    Staff and managers can cancel an order in `pending`, `confirmed`,
+    `preparing` or `ready_for_pickup`. Otherwise: `409 INVALID_STATE`.
+  - Staff can cancel only unpaid orders (`403 MANAGER_REQUIRED`).
+  - Once any unit has been handed over, the answer is
+    `409 PARTIALLY_HANDED_OVER`: use a return.
+  - Cancelling releases the reserved units, cancels pending payments and
+    refunds what was paid, in full (simulated), in the same transaction.
+- **Refund** (manager).
+  - `amount` is optional. The default is what remains of the payment. The
+    amount must be greater than zero and no more than what remains
+    (`422 REFUND_TOO_LARGE`, detail `amount`).
+  - An order without a successful payment gives `409 NOT_PAID`.
+  - Once a device has been handed over, the answer is `409 USE_RETURNS`: such
+    devices are refunded through Returns, so each one is inspected and its
+    warranty closed.
+  - An order that is still open (`pending` to `out_for_delivery`) gives
+    `409 CANCEL_TO_REFUND`: cancelling it refunds the payment in full and
+    releases its units, while a refund alone would leave it unable to be
+    handed over.
+  - So a direct refund applies to a closed order whose devices were all
+    returned or never handed over, for example the delivery fee left after
+    every device came back through Returns. It changes `paymentStatus` to
+    `partially_refunded` or `refunded`.
+- **Discount decision** (manager).
+  - It applies to a counter sale whose discount is waiting (`409 INVALID_STATE`
+    otherwise).
+  - `approve` lets payment and status changes continue.
+  - `reject` cancels the order and releases its units.
+- **Link code** (staff, manager).
+  - It is issued for a `completed` or `delivered` order whose customer has no
+    online account (`409 INVALID_STATE`, `409 ALREADY_LINKED` otherwise).
+  - `code` looks like `XXXX-XXXX-XXXX-XXXX`: 16 characters from a 31-symbol
+    alphabet without look-alike characters.
+  - It is shown once and stored only as a hash. It is valid for
+    `PURCHASE_LINK_TTL_DAYS` (30) days.
+  - Issuing a new code revokes older unused ones.
+
+### Point of sale
+
+| Method and path | Roles | Request | Success; notable errors |
+|---|---|---|---|
+| `GET /pos/units` | staff, manager | Query `q`: at least 4 characters, matched as a prefix of the IMEI, second IMEI or serial number | 200 up to 20 units, in-stock first: `[{productItemId, serialNumber, imei, secondaryImei, color, stockStatus, sellable, variantId, sku, name, variantLabel, listPrice, price, warrantyDays, staffDiscountLimit, image}]`, `meta.staffDiscountLimitPercent`; 422 |
+| `POST /pos/sales` | staff, manager | `{customerId, items: [{productItemId, discount?}], idempotencyKey, note?}` (1–20 items; no price field) | 201 order detail, `meta.duplicate: false`; repeat 200 `meta.duplicate: true`; 404 (customer); 409 `UNIT_NOT_AVAILABLE`, `CUSTOMER_MERGED`, `TRY_AGAIN`; 422 `INVALID_FIELDS`, `DUPLICATE_UNIT`, `UNIT_NOT_FOUND`, `DISCOUNT_TOO_LARGE`, `CREDENTIALS_NOT_ACCEPTED` |
+
+- **Customer.** `customerId` is an existing customer record, registered with
+  `POST /customers` first.
+- **Price.** Each unit is priced at its variant's current selling price.
+- **`discount`.** Optional, per unit, in USD, and smaller than the unit's price
+  (`DISCOUNT_TOO_LARGE`).
+- **Units.** They must be tracked inventory units (`UNIT_NOT_FOUND`) that are
+  `in_stock`. Their configuration must be active, not archived and have a
+  warranty period. Otherwise: `409 UNIT_NOT_AVAILABLE`.
+- **The sale.** It becomes an order with `channel: "in_store"`,
+  `fulfilment: "pickup"` and status `confirmed`. Its units are reserved, and
+  `reservedUntil` applies as for online orders. `note` (up to 200 characters)
+  is added to the first history entry.
+- **Discount approval.**
+  - A discounted sale made by a manager is `approved`.
+  - A staff sale is `pending` when any unit's discount is more than
+    `STAFF_DISCOUNT_LIMIT_PERCENT` (5 %) of that unit's selling price. Managers
+    are notified.
+  - It is `not_required` when there is no discount or every discount is within
+    the limit.
+  - While a discount is pending, payment and status changes are refused
+    (`409 DISCOUNT_APPROVAL_PENDING`).
+- **Next steps.** Payment (`POST /orders/{id}/payments`) and hand-over
+  (`POST /orders/{id}/handover`) use the order endpoints. The warranty starts
+  only after both.
+
+### Returns
+
+The demonstration policy is `RETURN_WINDOW_DAYS` (7) calendar days after the
+hand-over business date, inclusive.
+
+| Step | Status change | Who |
+|---|---|---|
+| Request | new `requested` | customer (own handed-over unit), staff, manager |
+| Decision | `requested` → `approved` or `rejected` | manager |
+| Receive | `approved` → `received`: the unit's stock status becomes `returned`, its order unit becomes `returned`, and its warranty is revoked | staff, manager |
+| Inspect | `received` → `inspected`: `resellable` keeps stock status `returned`; `damaged` or `faulty` moves the unit to `damaged` | staff, manager |
+| Refund | `inspected` → `refunded`: simulated refund of the price paid for that unit | manager |
+| Exchange | `inspected` → `exchanged`: another in-stock unit of the same variant is handed over at once, with a new warranty for the line's full warranty period from today | staff, manager |
+
+A returned unit is never put back on sale automatically. Only a manager can
+move a returned unit back to stock, with `POST /inventory/units/{id}/status`.
+
+When every unit of a `completed` or `delivered` order has been received back,
+the order becomes `returned`. A refund then makes it `refunded`, and an
+exchange moves it back to `completed` or `delivered`.
+
+| Method and path | Roles | Request | Success; notable errors |
+|---|---|---|---|
+| `POST /returns` | customer (own), staff, manager | `{orderItemUnitId, reason, preferredResolution?}`. `orderItemUnitId` is an `items[].units[].id` value. `reason` is up to 500 characters. `preferredResolution` is `refund` (default) or `exchange` | 201 return detail; 404; 409 `NOT_RETURNABLE` (not handed over or not `sold`), `RETURN_WINDOW_CLOSED`, `RETURN_ALREADY_OPEN`; 422 |
+| `GET /returns` | customer (own), staff, manager, administrator | Query `status` (`requested`, `approved`, `rejected`, `received`, `inspected`, `refunded`, `exchanged`, `closed` or `open`; RC2: `closed` lists every finished return (`rejected`, `refunded`, `exchanged`, and the reserved schema status `closed`, which no workflow sets), the counterpart of `open`), `page`, `limit` | 200 `[{id, status, preferredResolution, inspectionResult, orderNumber, customerName, product, variantLabel, createdAt}]`, `meta {page, limit, total, pages}`; 422 |
+| `GET /returns/{id}` | customer (own), staff, manager, administrator | none | 200 return detail; 404 |
+| `POST /returns/{id}/decision` | manager | `{decision: "approve" \| "reject", note?}`; `note` (up to 255 characters) is required to reject | 200; 409 `INVALID_STATE`; 422 `REQUIRED`, `INVALID_VALUE` |
+| `POST /returns/{id}/receive` | staff, manager | Empty body or `{}` | 200; 409 `INVALID_STATE`, `OPEN_CLAIM` (the device has an open warranty claim); 422 `INVALID_FIELDS` |
+| `POST /returns/{id}/inspect` | staff, manager | `{result: "resellable" \| "damaged" \| "faulty", note?}` | 200; 409 `INVALID_STATE`; 422 |
+| `POST /returns/{id}/refund` | manager | `{idempotencyKey}` and nothing else | 200 return detail, `meta.simulated: true`; 409 `INVALID_STATE`, `NOT_PAID`, `IDEMPOTENCY_CONFLICT`; 422 `REFUND_TOO_LARGE`, `CREDENTIALS_NOT_ACCEPTED`; 503 `PAYMENTS_UNAVAILABLE` |
+| `POST /returns/{id}/exchange` | staff, manager | `{productItemId}` and nothing else: an in-stock inventory unit of the same variant | 200 `{warranty: {id, qr, expiresOn, coverageStart}, return}`; 409 `INVALID_STATE`, `EXCHANGE_UNIT_INVALID`, `WARRANTY_OVERLAP` |
+
+A step taken in the wrong status gives `409 INVALID_STATE`.
+
+The return detail has these fields: `id, orderId, orderNumber, customerName,
+orderItemUnitId, product, variantLabel, serialNumber, imei, pricePaid,
+handoverDate, returnUntil, reason, preferredResolution, status, decisionNote,
+decidedBy, decidedAt, receivedAt, inspectionResult, inspectionNote, inspectedAt,
+warrantyRevoked, exchangeUnitId`. It also has `refund {amount, reference,
+simulated: true, createdAt}` or `null`, `createdAt`, and
+`actions {decide, receive, inspect, refund, exchange}`:
+
+- `decide`: a manager, while the return is `requested`;
+- `receive`: staff or a manager, while it is `approved`;
+- `inspect`: staff or a manager, while it is `received`;
+- `refund`: a manager, while it is `inspected` and demo payments are on;
+- `exchange`: staff or a manager, while it is `inspected`.
+
+### Store administration and account-link reviews
+
+| Method and path | Roles | Request | Success; notable errors |
+|---|---|---|---|
+| `GET /admin/store-settings` | administrator | none | 200 `[{key, value, isDefault, maxLength, updatedAt}]`, `meta {demoPayments, returnWindowDays, reservationHours}` |
+| `PUT /admin/store-settings` | administrator | `{settings: {key: value \| null}}` and nothing else; a non-empty object | 200 same as GET; 422 `UNKNOWN_SETTING`, `INVALID_VALUE`, `INVALID_PHONE`, `INVALID_EMAIL` |
+| `GET /admin/delivery-zones` | administrator, manager | none | 200 `[{id, nameEn, nameSo, fee, isActive, isDemo, sortOrder, orders, updatedAt}]` |
+| `POST /admin/delivery-zones` | administrator | `{nameEn, nameSo, fee, isActive?, isDemo?, sortOrder?}`. The names are up to 80 characters. `fee` is 0–1000.00. `sortOrder` is 0–1000 | 201 zone; 409 `DUPLICATE_ZONE`; 422 `PRICE_TOO_HIGH`, `INVALID_FIELDS` |
+| `PATCH /admin/delivery-zones/{id}` | administrator | Any of the same fields | 200 zone; 404; 409 `DUPLICATE_ZONE` (renamed to a name another zone uses); 422 |
+| `GET /account-link-reviews` | manager, administrator | Query `status`: `pending` (default), `approved` or `rejected` | 200, up to 100, newest first: `[{id, reason, status, account {userId, name, email}, storeCustomer {id, name, email, phone, linkedToAnotherAccount}, orderNumber, decidedBy, decisionNote, createdAt}]` |
+| `POST /account-link-reviews/{id}/decision` | manager | `{decision: "approve" \| "reject", note}`. `note` is required (up to 255 characters): how the identity was checked | 200 `{id, decision: "approved" \| "rejected"}`; 404; 409 `INVALID_STATE` (already decided), `CANNOT_APPROVE` (the store record belongs to another account or was merged) |
+
+- **Setting keys** are snake_case: `store_name`, `store_city_en`,
+  `store_city_so`, `store_phone`, `store_whatsapp`, `store_email`,
+  `store_address_en`, `store_address_so`, `opening_hours_en`,
+  `opening_hours_so`, `warranty_terms_en`, `warranty_terms_so`,
+  `delivery_note_en` and `delivery_note_so`.
+- **Setting values.** `null` or an empty string restores the default. Phone
+  values need 7–15 digits.
+- **Approving a link review** links the in-store record to the account, or
+  merges it into the account's own customer record. When records are merged,
+  the orders, warranties and returns move to the account's record. The account
+  holder is notified either way.
+
+### Sales reports
+
+| Method and path | Roles | Request | Success; notable errors |
+|---|---|---|---|
+| `GET /reports/sales` | manager, administrator | Query `from`, `to` (`YYYY-MM-DD` business dates; default: the last 30 days up to today) | 200 report; 422 `INVALID_DATE`, `INVALID_RANGE` (`from` after `to`, or more than 366 days apart) |
+| `GET /reports/sales/export` | manager, administrator | Same as above | 200 CSV; same errors |
+
+The report has these parts:
+
+- **Header fields:** `from`, `to`, `currency` and `demonstrationData`.
+- **`summary`:** `ordersPlacedOnline`, `ordersPlacedInStore`, `ordersCancelled`,
+  `openUnpaidOrdersExcluded`, `unitsSold`, `grossRevenue`, `deliveryFees`,
+  `catalogDiscounts`, `staffDiscounts`, `refundCount`, `refunds`, `netRevenue`,
+  `warrantiesRegistered`, `warrantiesExpiringWithin30Days`, `claimsOpened`,
+  `repairsCompleted`, `replacementsCompleted`, `customers`,
+  `customersWithOnlineAccount` and `newSelfRegistrations`.
+- **Breakdowns:** `byChannel`, `byBrand` and `byCategory` (`units`, `revenue`),
+  and `bestSellers`.
+- **`daily`:** `{date, units, revenue, refunds}` for every date in the range.
+- **`stock`:** `byStatus`, and `lowStock`, which lists up to 25 active variants
+  at or below their low-stock level.
+
+Revenue rules:
+
+- **When a unit counts.** On the business date it was handed over, and only if
+  its order was paid (`paid`, `partially_refunded` or `refunded`). Pending,
+  unpaid and cancelled orders never count.
+- **Exchanges.** Units given in an exchange are not counted again.
+- **Delivery fees** count when the whole order was handed over.
+- **Refunds** are subtracted on the date they were made:
+  `netRevenue = grossRevenue + deliveryFees - refunds`.
+- **`bestSellers`** holds the 10 products with the highest revenue, listed by
+  units sold.
+
+The CSV export:
+
+- **Content.** It holds the same figures: a title row marked as demonstration
+  data, the summary, then the sections Sales channel, Brand, Category, Best
+  sellers, Daily and Low stock.
+- **Format.** A UTF-8 byte-order mark, CRLF line endings, and the same quoting
+  and formula protection as the warranty export (Phase 5D).
+- **Headers.** `Content-Disposition: attachment;
+  filename="dammaanad-sales_{from}_to_{to}_demo.csv"` and
+  `Cache-Control: no-store`.
+- **Built in memory.** Unlike the warranty export, it is not streamed and has
+  no `X-Export-Row-Count` header.
+
+### Changes to existing endpoints
+
+- **`POST /auth/session` and `GET /me`.** With migration 011, a customer's
+  profile adds `emailVerified`.
+- **`PATCH /me`.** With migration 011, changing the sign-in email clears the
+  confirmation. Open confirmation links stop working, and the new address must
+  be confirmed before checkout or purchase linking.
+- **`GET /inventory/units/{id}`** adds `returnedFaulty`. It is true when the
+  unit's last customer return was inspected as `damaged` or `faulty` and the
+  unit has not been sold since.
+- **`POST /inventory/units/{id}/status`.** For such a unit, only a manager may
+  set `in_stock` (`403 MANAGER_REQUIRED`), by any route. `allowedTransitions`
+  leaves `in_stock` out for staff.
+- **Notifications.** There is a new category, `order`, once migration 012 is
+  applied. Customers get it in the app and by email; staff and managers in the
+  app. `GET`/`PUT /me/notification-preferences` list it for those roles.
+- **`GET /dashboard`.** `system.migrations` lists 011–014.
+- **CORS.** `Access-Control-Allow-Headers` adds `Idempotency-Key`.
+- **Configuration.** `DEMO_PAYMENTS` and `ACADEMIC_DEMO_SITE` must be `on` or
+  `off`. Production with `DEMO_PAYMENTS=on` needs `ACADEMIC_DEMO_SITE=on`.
+  Otherwise every request gets `500 CONFIGURATION_ERROR`.
+
+### Error codes added in Phase 6C–6H
+
+Top-level `error.code` values:
+
+| Code | HTTP | Raised by |
+|---|---|---|
+| `PAYMENTS_UNAVAILABLE` | 503 | Checkout, payments, payment resolution, order and return refunds, when `DEMO_PAYMENTS` is off |
+| `REGISTRATION_UNAVAILABLE` | 503 | `POST /auth/register` when outgoing mail is not configured |
+| `EMAIL_UNAVAILABLE` | 503 | `POST /me/email-verification` when the email cannot be sent |
+| `REGISTRATION_THROTTLED` | 429 | `POST /auth/register` |
+| `RATE_LIMITED` | 429 | `POST /auth/verify-email`, `POST /me/email-verification`, `POST /me/purchase-links`, `POST /orders/{id}/link-code` (all send `Retry-After`) |
+| `VERIFICATION_LINK_INVALID` | 410 | `POST /auth/verify-email` |
+| `EMAIL_NOT_VERIFIED` | 403 | `POST /orders`, `POST /me/purchase-links` |
+| `MANAGER_REQUIRED` | 403 | `POST /orders/{id}/cancel` (staff, paid order); `POST /inventory/units/{id}/status` (returned faulty unit) |
+| `LINK_CODE_INVALID` | 422 | `POST /me/purchase-links` |
+| `REFUND_TOO_LARGE` | 422 | Order and return refunds (detail `amount`) |
+| `ALREADY_VERIFIED` | 409 | `POST /me/email-verification` |
+| `CUSTOMER_PROFILE_REQUIRED` | 409 | Addresses, wishlist, cart, devices; `POST /orders` |
+| `ADDRESS_LIMIT`, `WISHLIST_LIMIT`, `CART_FULL` | 409 | Address, wishlist and cart limits (10, 100, 20 lines) |
+| `UNAVAILABLE` | 409 | `POST /me/cart/items`; `PATCH /me/cart/items/{id}` with `acceptPrice` |
+| `TOO_MANY_OPEN_ORDERS` | 409 | `POST /orders` |
+| `TOO_MANY_UNITS_HELD` | 409 | `POST /orders` (RC2: more than `MAX_OPEN_ONLINE_UNITS` devices in online orders not handed over yet) |
+| `CART_NOT_ORDERABLE` | 409 | `POST /orders` (details carry the line issue codes) |
+| `PRICE_CHANGED` | 409 | `POST /orders` |
+| `INSUFFICIENT_STOCK` | 409 | `POST /orders` (units taken between the check and the reservation) |
+| `CUSTOMER_MERGED` | 409 | `POST /orders`, `POST /pos/sales` |
+| `WARRANTY_POLICY_MISSING` | 409 | `POST /orders`, hand-over, exchange |
+| `PARTIALLY_HANDED_OVER` | 409 | `POST /orders/{id}/cancel`; discount rejection |
+| `PAYMENT_REQUIRED` | 409 | `POST /orders/{id}/status`, `POST /orders/{id}/handover` |
+| `DISCOUNT_APPROVAL_PENDING` | 409 | `POST /orders/{id}/status`, `POST /orders/{id}/payments` |
+| `ALREADY_PAID`, `RESERVATION_EXPIRED`, `PAYMENT_PENDING` | 409 | `POST /orders/{id}/payments` |
+| `PAYMENT_NOT_PENDING` | 409 | `POST /demo-payments/{id}/resolve` |
+| `NOTHING_TO_HAND_OVER` | 409 | `POST /orders/{id}/handover` |
+| `USE_RETURNS` | 409 | `POST /orders/{id}/refunds` |
+| `CANCEL_TO_REFUND` | 409 | `POST /orders/{id}/refunds` |
+| `PAY_AT_STORE` | 409 | `POST /orders/{id}/payments` |
+| `NOT_PAID` | 409 | Order and return refunds |
+| `IDEMPOTENCY_CONFLICT` | 409 | Order and return refunds |
+| `ALREADY_LINKED` | 409 | `POST /orders/{id}/link-code` |
+| `TRY_AGAIN` | 409 | `POST /pos/sales` (a unit changed during the sale) |
+| `NOT_RETURNABLE`, `RETURN_WINDOW_CLOSED`, `RETURN_ALREADY_OPEN` | 409 | `POST /returns` |
+| `OPEN_CLAIM` | 409 | `POST /returns/{id}/receive` |
+| `EXCHANGE_UNIT_INVALID` | 409 | `POST /returns/{id}/exchange` |
+| `DUPLICATE_ZONE` | 409 | `POST /admin/delivery-zones`, `PATCH /admin/delivery-zones/{id}` |
+| `CANNOT_APPROVE` | 409 | `POST /account-link-reviews/{id}/decision` |
+
+These endpoints also reuse earlier codes: `INVALID_JSON` (400), `NOT_FOUND`
+(404), `FORBIDDEN` (403),
+`INVALID_STATE`, `INVALID_TRANSITION`, `UNIT_NOT_AVAILABLE`, `WARRANTY_OVERLAP`
+and `CONFLICT` (409), `UNSUPPORTED_MEDIA_TYPE` (415), and
+`MIGRATION_REQUIRED` (503).
+
+Detail codes inside `422 VALIDATION_FAILED`:
+
+- **Body and fields:** `INVALID_FIELDS`, `REQUIRED`, `INVALID_VALUE`.
+- **Payments:** `CREDENTIALS_NOT_ACCEPTED`, `PAYMENT_METHOD_NOT_ALLOWED`.
+- **Cart and delivery:** `CART_EMPTY`, `TOO_MANY_LINES`,
+  `DELIVERY_ZONE_REQUIRED`, `DELIVERY_ZONE_UNKNOWN`, `NOT_FOUND` (`addressId`).
+- **Contact and password:** `INVALID_PHONE`, `INVALID_EMAIL`,
+  `PASSWORD_MISMATCH`, and the password policy codes.
+- **Orders:** `USE_CANCEL`, `CONFIRMATION_REQUIRED`, `UNIT_NOT_PENDING`.
+- **Point of sale:** `UNIT_NOT_FOUND`, `DUPLICATE_UNIT`, `DISCOUNT_TOO_LARGE`.
+- **Settings:** `UNKNOWN_SETTING`.
+- **Money:** `INVALID_PRICE`, `PRICE_TOO_HIGH`, `PRICE_NOT_POSITIVE`.
+- **Report dates:** `INVALID_DATE`, `INVALID_RANGE`.

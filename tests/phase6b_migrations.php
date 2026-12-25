@@ -29,7 +29,7 @@ if (!isset($pdo, $db, $root, $mysqlCli)) {
 
 const PHASE5E_SCHEMA_COMMIT = 'c0815da';
 
-section('Phase 6B - upgrade of a Phase 5E database with data, and rollback');
+section('Phase 6B-6H - upgrade of a Phase 5E database with data (migrations 007-014), and rollback');
 $phase5eSchema = shell_exec('git -C ' . escapeshellarg($root) . ' show ' . PHASE5E_SCHEMA_COMMIT . ':database/database.sql');
 if (!is_string($phase5eSchema) || !str_contains($phase5eSchema, 'CREATE TABLE')) {
     echo "  SKIP  the Phase 5E schema is not available from git; upgrade checks skipped\n";
@@ -45,7 +45,7 @@ $rollbackSql = static function (string $prefix) use ($migrationFile): string {
     }
     $statements = [];
     foreach (preg_split('/\R/', substr($text, $start)) ?: [] as $line) {
-        if (preg_match('/^-- ((?:ALTER|DROP) .+;)\s*$/', $line, $match) === 1) {
+        if (preg_match('/^-- ((?:ALTER|DROP|DELETE) .+;)\s*$/', $line, $match) === 1) {
             $statements[] = $match[1];
         }
     }
@@ -76,13 +76,13 @@ $warranties = (int) $pdo->query('SELECT COUNT(*) FROM warranties')->fetchColumn(
 check('6B upgrade: Phase 5E schema with seed data loaded', $units > 0 && $warranties > 0 && !isset($originalColumns['product_variants']), $units . ' units, ' . $warranties . ' warranties');
 
 $applyNew = static function () use ($migrationFile, $db, $mysqlCli): void {
-    foreach (['007', '008', '009', '010'] as $prefix) {
+    foreach (['007', '008', '009', '010', '011', '012', '013', '014'] as $prefix) {
         runSqlScript((string) file_get_contents($migrationFile($prefix)), $db, $mysqlCli);
     }
 };
 $applyNew();
 $applyNew();
-check('Migrations 007-010 apply twice on a Phase 5E database with data', true);
+check('Migrations 007-014 apply twice on a Phase 5E database with data', true);
 $registered = (int) $pdo->query('SELECT COUNT(*) FROM product_item_imeis')->fetchColumn();
 $inUse = (int) $pdo->query('SELECT COUNT(imei) + COUNT(secondary_imei) FROM product_items')->fetchColumn();
 $mismatches = $pdo->query("SELECT CONCAT('missing ', pi.id, ' primary ', pi.imei) FROM product_items pi
@@ -105,16 +105,20 @@ check('Existing units stay untracked (no invented stock status)', $tracked === 0
 $published = (int) $pdo->query('SELECT COUNT(*) FROM products WHERE is_published = 1 OR is_featured = 1 OR brand_id IS NOT NULL OR slug IS NOT NULL')->fetchColumn();
 check('Existing products are not published, featured or linked by the upgrade', $published === 0, (string) $published);
 $categories = (int) $pdo->query('SELECT COUNT(*) FROM catalog_categories')->fetchColumn();
-$empty = (int) $pdo->query('SELECT (SELECT COUNT(*) FROM brands) + (SELECT COUNT(*) FROM product_variants) + (SELECT COUNT(*) FROM product_images) + (SELECT COUNT(*) FROM inventory_events)')->fetchColumn();
-check('The upgrade adds the six categories and no other rows', $categories === 6 && $empty === 0, $categories . ' / ' . $empty);
+$empty = (int) $pdo->query('SELECT (SELECT COUNT(*) FROM brands) + (SELECT COUNT(*) FROM product_variants) + (SELECT COUNT(*) FROM product_images) + (SELECT COUNT(*) FROM inventory_events)
+    + (SELECT COUNT(*) FROM store_settings) + (SELECT COUNT(*) FROM delivery_zones) + (SELECT COUNT(*) FROM orders) + (SELECT COUNT(*) FROM demo_payments)
+    + (SELECT COUNT(*) FROM purchase_link_codes) + (SELECT COUNT(*) FROM return_requests)')->fetchColumn();
+check('The upgrade adds the six categories and no other rows (no zones, settings, orders or payments invented)', $categories === 6 && $empty === 0, $categories . ' / ' . $empty);
+$unverified = (int) $pdo->query('SELECT COUNT(*) FROM users WHERE email_verified_at IS NOT NULL OR self_registered_at IS NOT NULL')->fetchColumn();
+check('Existing accounts are not marked as confirmed or self-registered by the upgrade', $unverified === 0, (string) $unverified);
 $upgradedSchema = schemaFingerprint($pdo);
 $broken = (int) $pdo->query('SELECT COUNT(*) FROM warranties w LEFT JOIN product_items i ON i.id = w.product_item_id WHERE i.id IS NULL')->fetchColumn();
 check('Every warranty still points at its unit', $broken === 0, (string) $broken);
 
-foreach (['010', '009', '008', '007'] as $prefix) {
+foreach (['014', '013', '012', '011', '010', '009', '008', '007'] as $prefix) {
     runSqlScript($rollbackSql($prefix), $db, $mysqlCli);
 }
-check('The documented rollback (010, 009, 008, 007) restores the Phase 5E schema (triggers included)', schemaFingerprint($pdo) === $beforeSchema);
+check('The documented rollback (014 down to 007) restores the Phase 5E schema (triggers included)', schemaFingerprint($pdo) === $beforeSchema);
 check('...and every row is as before the upgrade', $dataHash() === $beforeData);
 $applyNew();
 check('The migrations apply again after a rollback', schemaFingerprint($pdo) === $upgradedSchema && $dataHash() === $beforeData);

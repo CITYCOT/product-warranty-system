@@ -75,6 +75,19 @@ function mailConfigurationError(): ?string
         if (!in_array(SMTP_ENCRYPTION, ['starttls', 'smtps', 'none'], true)) {
             return 'SMTP_ENCRYPTION must be starttls, smtps or none.';
         }
+        // RC2: a value copied from deploy/settings.example.php but never filled in.
+        foreach (['MAIL_FROM_ADDRESS' => MAIL_FROM_ADDRESS, 'SMTP_HOST' => SMTP_HOST, 'SMTP_USERNAME' => SMTP_USERNAME, 'SMTP_PASSWORD' => SMTP_PASSWORD] as $name => $value) {
+            if (str_contains(strtoupper($value), 'CHANGE-ME')) {
+                return $name . ' still holds the CHANGE-ME placeholder of the settings template.';
+            }
+        }
+        if (APP_ENV === 'production' && (SMTP_USERNAME === '' || SMTP_PASSWORD === '')) {
+            return 'Production SMTP requires authentication: set SMTP_USERNAME and SMTP_PASSWORD (the mailbox and its password).';
+        }
+        // Providers such as LXI (ticket #640) only accept mail from the mailbox that signed in.
+        if (str_contains(SMTP_USERNAME, '@') && strcasecmp(SMTP_USERNAME, MAIL_FROM_ADDRESS) !== 0) {
+            return 'MAIL_FROM_ADDRESS must be the mailbox that signs in to SMTP (SMTP_USERNAME).';
+        }
         if (!is_file(dirname(__DIR__, 2) . '/vendor/autoload.php')) {
             return 'MAIL_TRANSPORT=smtp needs the PHPMailer dependency: run "composer install" in the project folder.';
         }
@@ -258,7 +271,7 @@ function deliverByCapture(MailMessage $message): string
         'Message-ID: ' . $message->messageId,
         'Date: ' . gmdate('D, d M Y H:i:s') . ' +0000',
         'From: ' . encodeMailHeader(MAIL_FROM_NAME) . ' <' . MAIL_FROM_ADDRESS . '>',
-        'To: ' . encodeMailHeader($message->toName) . ' <' . $message->toEmail . '>',
+        'To: ' . ($message->toName !== '' ? encodeMailHeader($message->toName) . ' ' : '') . '<' . $message->toEmail . '>',
         'Subject: ' . encodeMailHeader($message->subject),
         'Content-Language: ' . $message->language,
         'MIME-Version: 1.0',
@@ -283,12 +296,19 @@ function deliverByCapture(MailMessage $message): string
 function deliverBySmtp(MailMessage $message): string
 {
     require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
+    require_once __DIR__ . '/bounded_smtp.php';
     $mail = new PHPMailer\PHPMailer\PHPMailer(true);
+    // RC2: one attempt never takes longer than MAIL_MESSAGE_TIME_LIMIT, however slowly the
+    // server answers (PHPMailer alone waits up to 300 seconds for each reply).
+    $smtp = new BoundedSmtp();
+    $smtp->deadline = microtime(true) + MAIL_MESSAGE_TIME_LIMIT;
+    $smtp->Timelimit = min(SMTP_TIMEOUT, MAIL_MESSAGE_TIME_LIMIT);
+    $mail->setSMTPInstance($smtp);
     try {
         $mail->isSMTP();
         $mail->Host = SMTP_HOST;
         $mail->Port = SMTP_PORT;
-        $mail->Timeout = SMTP_TIMEOUT;
+        $mail->Timeout = min(SMTP_TIMEOUT, MAIL_MESSAGE_TIME_LIMIT);
         $mail->CharSet = PHPMailer\PHPMailer\PHPMailer::CHARSET_UTF8;
         $mail->SMTPDebug = 0;
         if (SMTP_ENCRYPTION === 'starttls') {
@@ -312,6 +332,8 @@ function deliverBySmtp(MailMessage $message): string
             $mail->Password = SMTP_PASSWORD;
         }
         $mail->setFrom(MAIL_FROM_ADDRESS, MAIL_FROM_NAME);
+        // The envelope sender (MAIL FROM) is the same authenticated mailbox as the From header.
+        $mail->Sender = MAIL_FROM_ADDRESS;
         $mail->addAddress($message->toEmail, $message->toName);
         $mail->MessageID = $message->messageId;
         $mail->Subject = $message->subject;
@@ -321,7 +343,15 @@ function deliverBySmtp(MailMessage $message): string
         $mail->addCustomHeader('Content-Language', $message->language);
         $mail->send();
     } catch (Throwable $exception) {
+        if ($smtp->deadlineReached) {
+            // If this happened after the message text was sent, the server may still have accepted
+            // it: the retry keeps the same Message-ID, so delivery is at least once, not exactly once.
+            throw new MailDeliveryException('The time limit for one message (' . MAIL_MESSAGE_TIME_LIMIT . ' s) was reached; it will be retried.');
+        }
         throw new MailDeliveryException(safeMailError($mail->ErrorInfo !== '' ? $mail->ErrorInfo : $exception->getMessage()));
+    } finally {
+        // Closes the connection without waiting any longer (PHPMailer already said QUIT after a success).
+        $smtp->close();
     }
     return $message->messageId;
 }

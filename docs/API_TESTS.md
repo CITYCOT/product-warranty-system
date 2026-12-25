@@ -1285,3 +1285,160 @@ key.
 
 Result: `tests/api_integration.php` 816 passed, 0 failed (799 before; 17 new
 checks).
+
+## Phases 6C–6L verification: store, sales, returns and deployment package (25 December 2026)
+
+All checks ran on the disposable `test` database with synthetic data, one
+suite at a time. `dammaanad_db` and `dammaanad_test` were not used. No
+external email was sent (capture transport).
+
+### New integration checks (`tests/phase6c_commerce.php` and `tests/phase6k_deployment.php`, run by `tests/api_integration.php`)
+
+| Section | Checks |
+|---|---|
+| Store settings and delivery zones (administrator), including duplicate names on rename | 19 |
+| Public storefront, filters and data minimisation (stock shown as a band; no IMEI, serial, cost or supplier in public answers) | 30 |
+| Quotes: server prices, stock and delivery fees | 10 |
+| Customer registration and email confirmation | 23 |
+| Server cart, guest cart merge, wishlist and addresses | 17 |
+| Checkout, reservations, duplicates, overselling and the 3 unpaid orders limit | 26 |
+| Simulated payments, including Pay at the store (409 `PAY_AT_STORE`) | 19 |
+| Order statuses, hand-over and warranty activation | 28 |
+| Cancellation, simulated refunds (`USE_RETURNS`, `CANCEL_TO_REFUND`, `IDEMPOTENCY_CONFLICT`) and reservation expiry | 21 |
+| Point of sale, discount approval, receipt and purchase linking; store sales not cancelled or paid by the customer | 42 |
+| Returns, inspection, refunds and exchanges; faulty units back on sale by managers only; a new request after a rejection | 26 |
+| Sales reports | 9 |
+| Authentication and role boundaries on every new endpoint | 6 |
+| Simulated payments switched off | 3 |
+| Store catalog seed: 47 models, verified specifications, demonstration prices, synthetic stock | 26 |
+| Private settings file; production refuses an empty database name or user | 6 |
+| First administrator (`cli/create_admin.php`) | 11 |
+| Deployment package (`deploy/build_package.php`): checksums, layout, no private files or personal data, `install.sql` without `CREATE DATABASE` or `USE` | 8 |
+| Fresh install from the package `install.sql` (imported twice), first administrator, store catalog, optional triggers equal to the migrated schema | 4 |
+| Upgrade of a Phase 5E database with data through migrations 007–014, and rollback | 17 |
+
+The `orders` command-line tool refusing the protected databases is checked
+in the cancellation section.
+
+### Other suites
+
+- `tests/e2e_replay.php`: new group `phase6c` (205 checks): shop journey,
+  filters, product page, cart, checkout with simulated payment, order and
+  hand-over, customer devices, Somali and English, light and dark, 360 to
+  1920 px without horizontal overflow. The store seed runs just before this
+  group so earlier groups see only their own data. The overflow check now
+  names the elements that extend past the screen.
+- `tests/postman_replay.php`: new folder "StoreAndOrders (Phase 6C-6H)"
+  with 30 requests (settings, catalog, unit reception, zones, quote with a
+  changed price, checkout, simulated payment, status steps, hand-over,
+  refund refused after hand-over, sales report, customer devices).
+- `tests/run.php`: the email template check compares the exact list of 15
+  templates in English and Somali (it counted 8 before).
+- `tests/print_check.php`: new section "Order summary of an in-store sale"
+  (8 checks in Edge, 6 in Firefox): a synthetic sale is paid (simulated)
+  and handed over, then the staff "Print summary" is printed. It found two
+  defects, both fixed: the printout showed the "Print summary" and "Back to
+  orders" buttons, and it had no order number.
+- `tests/keyboard_check.php` (no new checks): 5 bell checks failed because
+  headless Edge stopped passing arrow keys to the page once the dashboard
+  Tab loop had moved focus past the end of the page. A probe showed that
+  the keys never reached the page and that the bell works in a fresh
+  session; `tests/cdp.php` now sends arrow keys the way it already sent Home
+  and End.
+- `tests/e2e_replay.php`: the total line now lists groups without a result
+  (one Firefox run lost two groups at browser start-up while printing "0
+  failed"; its exit code was already 1), and a browser that fails to start
+  is started again once, with a note in the log.
+- `tests/e2e_runner.html`: when "chart fills its card" fails, the detail
+  now says whether the chart redraws within 30 more seconds (diagnosis
+  only; the check is unchanged).
+
+### Results (final code, one sequential run)
+
+| Check (disposable `test` database, synthetic data) | Result |
+|---|---|
+| `php -l` | 84 files, 0 errors |
+| `tests/run.php` | 183 passed, 0 failed, 0 skipped (the email template check is now an exact list of 15 templates in both languages) |
+| `tests/api_integration.php` (Phases 5C–6K, the deployment package, a fresh install from the package, migrations 001–014 with upgrade and rollback) | 1156 passed, 0 failed (816 at the end of Phase 6B) |
+| `tests/frontend.html` | 300 passed in Edge, 300 in Firefox |
+| `tests/postman_replay.php` | 163 requests, 170 tests: 169 passed, 1 skipped (HttpOnly cookie not readable in a browser), 0 failed (137 tests before; new folder "StoreAndOrders (Phase 6C-6H)") |
+| `tests/keyboard_check.php` | 92 passed, 0 failed |
+| `tests/print_check.php` | Edge 50, Firefox 36 passed, 0 failed (42 and 30 before; new: order summary of an in-store sale) |
+| `tests/data_audit.php` | 11 passed, 0 failed |
+| `tests/e2e_replay.php`, headless Edge | 2627 passed, 1 failed (`1920px chart fills its card`: the intermittent headless-Edge timing failure explained in [API_TESTS.md](API_TESTS.md)); 0 integrity findings; 0 PHP warnings (2343 before; new group `phase6c`: 205) |
+| `tests/e2e_replay.php`, headless Firefox | 2628 passed, 0 failed; 0 integrity findings; 0 PHP warnings |
+
+
+### Intermittent Edge failure: "chart fills its card"
+
+The final full Edge run had one failure: `1920px chart fills its card`
+(group `responsive`). This check has been intermittent in headless Edge
+since Phase 5 (see "Chart width check" in `AI_LOG.md`). On 25 December the
+group ran seven times in Edge: four passed, three failed (at 1366 px or
+1920 px). With the new diagnosis, the failing run showed no rendering frames
+during the whole 20 s wait (`rAF false`), and the chart redrew 0.1 s after
+the check. The dashboard's resize code is not at fault: the browser drew no
+frame in which it could run. The check passed in all three Firefox runs. It
+was not loosened. RC2 found and corrected the cause; see "RC2 verification" below.
+
+### Not tested here
+
+- The LXI hosting itself: SMTP, cron, the `TRIGGER` privilege and PHP 8.4
+  were not exercised (nothing was deployed).
+- Safari, iOS and Android browsers, real phones and screen readers.
+- Real email delivery (capture transport only).
+
+## RC2 verification: final audit and corrections (25 December 2026)
+
+All runs used the disposable `test` database and synthetic data, one suite at
+a time, on the final code. `dammaanad_db` and `dammaanad_test` were not
+written to; their last-change times were the same before and after.
+
+| Check | Before RC2 | RC2 (final) |
+|---|---|---|
+| `php -l` | 84 files, 0 errors | 88 files, 0 errors |
+| `tests/run.php` | 183 passed | 183 passed, 0 failed, 0 skipped |
+| `tests/api_integration.php` | 1156 passed | 1199 passed, 0 failed |
+| `tests/frontend.html` | 300 in Edge and in Firefox | 313 passed in Edge, 313 in Firefox, 0 failed |
+| `tests/postman_replay.php` | 169 passed, 1 skipped | 163 requests, 170 tests: 169 passed, 1 skipped, 0 failed |
+| `tests/keyboard_check.php` | 92 passed | 92 passed, 0 failed |
+| `tests/print_check.php` | Edge 50, Firefox 36 | Edge 51, Firefox 37 passed, 0 failed |
+| `tests/data_audit.php` | 11 passed | 11 passed, 0 failed |
+| `tests/e2e_replay.php`, headless Edge | 2627 passed, 1 failed (chart) | 2680 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; data audit after the run: 0 findings) |
+| `tests/e2e_replay.php`, headless Firefox | 2628 passed | 2680 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; data audit after the run: 0 findings) |
+| Responsive group, Edge, 10 runs in a row | 4 of 7 runs passed before the fix | 10 of 10 passed (402 checks each, 8 chart checks each) |
+| Responsive group, Firefox, 3 runs in a row | passed | 3 of 3 passed (402 checks each) |
+| Deployment package audit (isolated copy laid out as `workspace/dammaanad` + `workspace/public_html`) | not run | 31 passed, 0 failed (run on the delivered RC2 deployment archive; it holds the same files as a fresh build) |
+| Pickup wording and screenshots, 360 to 1920 px, Somali and English | not run | 36 passed, 0 failed |
+
+The last code change was the built-in delivery note (owner's pickup wording), with its
+regression check. The full Firefox E2E run started after it; the full integration suite
+(1199/0) and the Edge storefront group (213/0) were run again after it. The other suites
+ran just before it; none of them reads that text.
+
+**New automated checks:**
+- `tests/rc2_operations.php`, included in the integration suite:
+  - every mutating command-line tool refuses the protected databases;
+  - bounded email delivery against a local SMTP test server (`tests/smtp_fixture.php`): authentication, STARTTLS refused when not offered, self-signed certificates refused, temporary failure, slow server, hang after DATA, run budget, killed run, unique event key, the per-message limit kept below the run budgets;
+  - production email settings for the LXI values;
+  - the `cli/cron.php` dispatcher;
+  - security corrections: sign-in is JSON only, and an administrator's email change needs a new confirmation.
+- Other suites:
+  - `phase6c_commerce.php`: at most 10 devices held online (`TOO_MANY_UNITS_HELD`); `?status=closed` lists the finished returns; the confirmation email has no typed name.
+  - `api_integration.php` (Throttling): an address without an account is throttled like an existing one.
+  - `print_check.php`: the printed order summary lists each device with its IMEI, serial number, warranty reference and dates.
+  - `frontend.html`: 13 chart lifecycle checks.
+  - `e2e_runner.html`: "chart fills its card as soon as it is drawn", and 1024 px in the catalog, inventory and storefront layout sweeps.
+
+**Failures found during RC2 and how they were resolved (no reruns until a pass):**
+1. *Production never falls back to local capture.* After the new rule that production SMTP must authenticate, this older test's "complete" production settings had no sign-in. The test data now includes a synthetic mailbox sign-in. Its assertion is unchanged, and the refusal without a sign-in is tested in `rc2_operations.php`.
+2. *A run killed while sending leaves the row claimed*, which caused the next check to fail too. This was a real defect. With `MAIL_MESSAGE_TIME_LIMIT` equal to the outbox budget (30 s and 30 s), the outbox never started a message, so no email would ever be sent. The limit is now kept 5 s below both budgets, the outbox budget's minimum is 10 s, and `check_config.php` warns when it lowers the configured value. There is a new regression check.
+3. The screenshot script (a scratch tool, not a repository test) first read the checkout before its summary had loaded. It now waits for the rendered summary and an enabled button. The pages were correct in both runs (see the screenshots).
+4. The package audit (a scratch tool) first flagged two comment lines in `install.sql` that *say* there is no `CREATE DATABASE`, and two harmless `/lab3/` strings: the never-served private copy of `api/.htaccess`, and a fallback in `web/index.php`. The audit now ignores SQL comments and names those two known strings exactly.
+
+**Chart fix (root cause).**
+- **Cause.** The chart was drawn at a 640 px fallback and widened only by a `ResizeObserver` callback, which needs a rendered frame. Headless Edge under virtual time sometimes rendered no frame during the whole wait.
+- **Fix.** The chart is now a `<chart-frame>` element that measures itself synchronously when attached, checks again in a microtask, then observes resizes. Hidden cards are drawn when shown, and the observer is disconnected when the element is removed.
+- **Results.** Edge: 10 consecutive runs, all passed (402 checks, 8 chart checks each; 116 to 139 s per run). Firefox: 3 consecutive runs, all passed. The check was not loosened.
+
+**Not tested here:** the LXI hosting itself, including sending email through `mail.lxi.be`, the dispatcher as a scheduled task there, the `TRIGGER` privilege, and the visitor address seen behind the hosting's proxy. Also not tested: PHP 8.3/8.4 (the local runs used 8.2.12), Safari, iOS, Android, screen readers and real email clients.

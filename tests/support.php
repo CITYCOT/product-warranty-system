@@ -14,6 +14,12 @@ if (PHP_SAPI !== 'cli') {
  */
 
 const SCHEMA_TABLES = [
+    // Phase 6C-6H storefront, order, sales and returns tables (they reference
+    // orders, customers, products, product_items, warranties and users).
+    'return_requests', 'account_link_reviews', 'purchase_link_codes',
+    'demo_refunds', 'demo_payments', 'order_status_history', 'order_item_units', 'order_items', 'orders',
+    'cart_items', 'carts', 'wishlist_items', 'customer_addresses', 'delivery_zones', 'store_settings',
+    'email_verification_tokens',
     // Phase 6B catalog and inventory tables (they reference products, product_items and users).
     'product_item_imeis', 'inventory_events', 'product_images',
     // Phase 5C tables: they reference users and warranties.
@@ -211,6 +217,8 @@ function startServer(string $php, string $root, array $db, int $port, array $ext
     $env['DB_USER'] = $db['user'];
     $env['DB_PASSWORD'] = $db['pass'];
     $env['APP_BASE_PATH'] = '/lab3';
+    // Phase 6K: never read a developer's private settings file (config/settings.php) in tests.
+    $env['DAMMAANAD_SETTINGS_FILE'] = $extraEnv['DAMMAANAD_SETTINGS_FILE'] ?? 'none';
     // Tests may override these three explicitly (production and HTTPS checks).
     $env['APP_ENV'] = $extraEnv['APP_ENV'] ?? 'test';
     $env['APP_PUBLIC_URL'] = $extraEnv['APP_PUBLIC_URL'] ?? 'http://127.0.0.1:' . $port . '/lab3';
@@ -293,6 +301,7 @@ function runCliTool(string $php, string $root, array $db, array $arguments, arra
     $env['DB_USER'] = $db['user'];
     $env['DB_PASSWORD'] = $db['pass'];
     $env['APP_ENV'] = $extraEnv['APP_ENV'] ?? 'test';
+    $env['DAMMAANAD_SETTINGS_FILE'] = $extraEnv['DAMMAANAD_SETTINGS_FILE'] ?? 'none';
     $process = proc_open(array_merge([$php], $arguments), [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root, $env);
     fclose($pipes[0]);
     $out = stream_get_contents($pipes[1]);

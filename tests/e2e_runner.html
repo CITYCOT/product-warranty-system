@@ -377,17 +377,21 @@ function effectiveBackground(element) {
     return "rgb(255, 255, 255)";
 }
 
+// Phase 6E-6I: orders, returns, point of sale, sales reports, store settings,
+// purchase-link reviews and the customer's orders, devices, addresses and
+// purchase linking, by role (administrators read orders and returns; the
+// point of sale is for staff and managers; store settings for administrators).
 const navExpectations = {
-    admin: ["customers", "products", "warranty-lookup", "claims", "repairs", "replacements", "catalog", "inventory", "reports", "qr-verification", "users-and-roles", "settings", "profile"],
-    manager: ["customers", "products", "warranty-registration", "warranty-lookup", "qr-verification", "claims", "repairs", "replacements", "catalog", "inventory", "reports", "settings", "profile"],
-    staff: ["customers", "products", "warranty-registration", "warranty-lookup", "qr-verification", "claims", "repairs", "replacements", "catalog", "inventory", "settings", "profile"],
-    customer: ["my-warranties", "submit-claim", "claim-tracking", "repairs", "replacements", "qr-verification", "settings", "profile"]
+    admin: ["customers", "products", "warranty-lookup", "claims", "repairs", "replacements", "catalog", "inventory", "orders", "returns", "reports", "sales-reports", "store-settings", "link-reviews", "qr-verification", "users-and-roles", "settings", "profile"],
+    manager: ["customers", "products", "warranty-registration", "warranty-lookup", "qr-verification", "claims", "repairs", "replacements", "catalog", "inventory", "pos", "orders", "returns", "reports", "sales-reports", "link-reviews", "settings", "profile"],
+    staff: ["customers", "products", "warranty-registration", "warranty-lookup", "qr-verification", "claims", "repairs", "replacements", "catalog", "inventory", "pos", "orders", "returns", "settings", "profile"],
+    customer: ["my-warranties", "my-orders", "my-devices", "submit-claim", "claim-tracking", "repairs", "replacements", "qr-verification", "my-addresses", "link-purchase", "settings", "profile"]
 };
 const forbiddenModules = {
-    admin: ["warranty-registration", "my-warranties", "submit-claim"],
-    manager: ["users-and-roles", "my-warranties"],
-    staff: ["reports", "users-and-roles", "my-warranties"],
-    customer: ["customers", "products", "claims", "reports", "users-and-roles", "warranty-registration", "warranty-lookup", "catalog", "inventory"]
+    admin: ["warranty-registration", "my-warranties", "submit-claim", "pos", "my-orders"],
+    manager: ["users-and-roles", "my-warranties", "store-settings", "my-devices"],
+    staff: ["reports", "users-and-roles", "my-warranties", "sales-reports", "store-settings", "link-reviews"],
+    customer: ["customers", "products", "claims", "reports", "users-and-roles", "warranty-registration", "warranty-lookup", "catalog", "inventory", "orders", "pos", "sales-reports", "store-settings", "link-reviews"]
 };
 
 /* -------------------------------------------------------------- fixtures */
@@ -1495,12 +1499,18 @@ const groups = {
         for (const width of [1366, 1920]) {
             await open(`${web}?page=dashboard`, width, 1100);
             await waitFor(() => $(".chart-svg"), 20000);
-            // The chart redraws from a ResizeObserver once the layout settles (scroll bars,
-            // late cards): wait for that redraw instead of a fixed pause, then check it.
-            // Under headless virtual time the frame can stop producing rendering frames
-            // (no requestAnimationFrame, no ResizeObserver callbacks) for several virtual
-            // seconds after a navigation, so the wait allows up to 20 s. The condition is
-            // unchanged and the failure message records whether the frame was rendering.
+            // RC2: the chart box (<chart-frame>) draws the chart at its own width when it is
+            // attached, without waiting for a rendering frame or a ResizeObserver callback
+            // (headless Edge under virtual time can stop rendering for more than 20 s, which
+            // left the chart at its first 640px drawing). So the chart must already fill its
+            // card the moment it exists.
+            const firstSvg = $(".chart-svg");
+            const firstBox = firstSvg?.closest(".chart-scroll");
+            const firstFills = Boolean(firstSvg && firstBox) && firstSvg.getBoundingClientRect().width >= firstBox.getBoundingClientRect().width - 4;
+            check(`${width}px chart fills its card as soon as it is drawn`, firstFills, `chart ${firstSvg?.getBoundingClientRect().width.toFixed(1)}px in ${firstBox?.getBoundingClientRect().width.toFixed(1)}px; box ${firstBox?.tagName.toLowerCase()}`);
+            // Later layout changes (scroll bars, late cards) still go through the ResizeObserver:
+            // wait for any such redraw instead of a fixed pause, then check it. The condition
+            // is unchanged and the failure message records whether the frame was rendering.
             await waitFor(() => {
                 const drawn = $(".chart-svg");
                 return drawn && drawn.getBoundingClientRect().width >= drawn.closest(".chart-scroll").getBoundingClientRect().width - 4;
@@ -1515,7 +1525,15 @@ const groups = {
             const current = $(".chart-svg");
             const svgWidth = current.getBoundingClientRect().width;
             const scrollWidth = current.closest(".chart-scroll").getBoundingClientRect().width;
-            check(`${width}px chart fills its card`, svgWidth >= scrollWidth - 4, `chart ${svgWidth.toFixed(1)}px in ${scrollWidth.toFixed(1)}px; charts on page ${$$(".chart-svg").length}; frame rendering (rAF) ${rafFires}; frame visible ${doc().visibilityState}; viewBox ${current.getAttribute("viewBox")}; frame errors: ${frameErrors.slice(0, 3).join(" | ") || "none"}`);
+            const fills = svgWidth >= scrollWidth - 4;
+            // Diagnosis only (the check above still fails): does the redraw come late or never?
+            let late = "";
+            if (!fills) {
+                const started = Date.now();
+                const redrawn = await waitFor(() => { const c = $(".chart-svg"); return c && c.getBoundingClientRect().width >= c.closest(".chart-scroll").getBoundingClientRect().width - 4; }, 30000);
+                late = redrawn ? `; redrawn ${((Date.now() - started) / 1000).toFixed(1)} s after this check` : "; not redrawn within 30 s more";
+            }
+            check(`${width}px chart fills its card`, fills, `chart ${svgWidth.toFixed(1)}px in ${scrollWidth.toFixed(1)}px; charts on page ${$$(".chart-svg").length}; frame rendering (rAF) ${rafFires}; frame visible ${doc().visibilityState}; viewBox ${current.getAttribute("viewBox")}; frame errors: ${frameErrors.slice(0, 3).join(" | ") || "none"}${late}`);
         }
         await apiSignOut();
         for (const width of [360, 390, 768]) {
@@ -1649,7 +1667,7 @@ const groups = {
         await waitFor(() => $("#resetInvalid"), 15000);
         check("Somali invalid-link screen at 360px", text("#resetInvalid h2").length > 0 && !/reset link/i.test(text("#resetInvalid")) && doc().documentElement.scrollWidth <= 361);
         noErrors("Somali recovery");
-        localStorage.removeItem("dammaanad-language");
+        localStorage.setItem("dammaanad-language", "en");
         localStorage.removeItem("dammaanad-theme");
     },
 
@@ -1712,7 +1730,7 @@ const groups = {
         check("Somali result explanation at 412 px", /^Dammaanaddan way shaqaynaysaa ilaa /.test(text(".verification-explanation")) && doc().documentElement.scrollWidth <= 413, `${text(".verification-explanation")} | ${doc().documentElement.scrollWidth}px`);
         const explanation = $(".verification-explanation");
         check("dark theme: explanation contrast at least 4.5:1", contrast(win().getComputedStyle(explanation).color, effectiveBackground(explanation)) >= 4.5);
-        localStorage.removeItem("dammaanad-language");
+        localStorage.setItem("dammaanad-language", "en");
         localStorage.removeItem("dammaanad-theme");
 
         // Manager: "Download all matching rows" streams the file from the server.
@@ -1772,7 +1790,7 @@ const groups = {
 
     // Phase 5E: fixes from the final four-role review (M1, M2, L1-L6).
     async phase5e() {
-        const so = (on) => { if (on) localStorage.setItem("dammaanad-language", "so"); else localStorage.removeItem("dammaanad-language"); };
+        const so = (on) => { if (on) localStorage.setItem("dammaanad-language", "so"); else localStorage.setItem("dammaanad-language", "en"); };
         const dark = (on) => { if (on) localStorage.setItem("dammaanad-theme", "dark"); else localStorage.removeItem("dammaanad-theme"); };
         const resetPreferences = () => { so(false); dark(false); localStorage.removeItem("dammaanad-sidebar"); };
         const stripSpaces = (value) => String(value ?? "").replace(/\s+/g, "");
@@ -2195,7 +2213,7 @@ const groups = {
         check("390px dropdown fits the screen", panelBox.left >= -1 && panelBox.right <= 391, `${panelBox.left}–${panelBox.right}`);
         const panelTitle = $("#notificationPanel .notification-panel-title");
         check("dark dropdown text contrast at least 4.5:1", contrast(win().getComputedStyle(panelTitle).color, effectiveBackground(panelTitle)) >= 4.5);
-        localStorage.removeItem("dammaanad-language");
+        localStorage.setItem("dammaanad-language", "en");
         localStorage.removeItem("dammaanad-theme");
 
         // Preferences: switches, locked security row, saved on the server.
@@ -2487,13 +2505,13 @@ const groups = {
         check("customer session", await apiSignIn(accounts.customer));
         check("customer is refused the catalog and inventory APIs", (await apiAs("GET", "/catalog-admin/products")).status === 403 && (await apiAs("GET", "/inventory/units")).status === 403);
 
-        // Layout: five screens, six widths, English light and Somali dark.
+        // Layout: five screens, seven widths (RC2 adds 1024), English light and Somali dark.
         check("manager session for layout checks", await apiSignIn(accounts.manager));
         const screens = [["catalog list", "catalog", ""], ["catalog editor", "catalog", `&id=${productId}`], ["inventory", "inventory", ""], ["unit", "inventory", `&id=${unitId}`], ["older unit", "inventory", `&legacy=${legacyIds.KEEP}`]];
         for (const [language, theme] of [["en", "light"], ["so", "dark"]]) {
             localStorage.setItem("dammaanad-language", language);
             localStorage.setItem("dammaanad-theme", theme);
-            for (const width of [360, 390, 412, 768, 1366, 1920]) {
+            for (const width of [360, 390, 412, 768, 1024, 1366, 1920]) {
                 for (const [name, module, extra] of screens) {
                     await openModule(module, extra, width);
                     const label = `${name} ${width}px ${language} ${theme}`;
@@ -2533,9 +2551,277 @@ const groups = {
                 }
             }
         }
-        localStorage.removeItem("dammaanad-language");
+        localStorage.setItem("dammaanad-language", "en");
         localStorage.removeItem("dammaanad-theme");
         await apiSignOut();
+    },
+    // Phase 6C-6I: the public storefront and the online order journey through
+    // the real pages. A new visitor gets Somali; the shop's filters and sorting;
+    // a product page; the guest cart; registration with the emailed
+    // confirmation link; sign-in adds the guest cart to the account; checkout
+    // (store pickup, simulated EVC Plus); staff move the order on and hand it
+    // over, which starts the warranty; "My devices" shows it. Public pages
+    // never show IMEIs or serial numbers. The storefront at 360-1920 px in
+    // both languages and themes, and the role limits of the new screens.
+    async phase6c() {
+        const stamp = Date.now().toString(36);
+        /** The element is there and the page has had no request in flight for two polls in a row. */
+        const storeReady = async (selector, timeout = 20000) => {
+            let idlePolls = 0;
+            return waitFor(() => {
+                const ready = Boolean($(selector)) && pendingRequests() === 0 && !$(".store-grid-loading");
+                idlePolls = ready ? idlePolls + 1 : 0;
+                return idlePolls >= 2;
+            }, timeout);
+        };
+        const cards = () => $$(".store-card:not(.store-card-skeleton)");
+        // On failure the detail names the elements that stick out (leaf elements first), to find the cause quickly.
+        const overflowingElements = (width) => $$("body *").filter((element) => element.getBoundingClientRect().right > width + 1 && element.children.length === 0)
+            .slice(0, 3).map((element) => `${element.tagName.toLowerCase()}${element.id ? "#" + element.id : ""}.${[...element.classList].join(".")} ${Math.round(element.getBoundingClientRect().right)}px "${element.textContent.trim().slice(0, 30)}"`);
+        const fits = (label, width) => {
+            const fitsWidth = doc().documentElement.scrollWidth <= width + 1;
+            check(`${label}: no horizontal overflow`, fitsWidth, fitsWidth ? "" : `${doc().documentElement.scrollWidth}px ${overflowingElements(width).join(" | ")}`);
+        };
+        const money = (value) => Number(String(value).replace(/[^0-9.]/g, ""));
+        ["dammaanad-cart", "dammaanad-wishlist", "dammaanad-compare", "dammaanad-recent"].forEach((key) => localStorage.removeItem(key));
+        sessionStorage.clear();
+
+        // Real unit identifiers to look for on the public pages (staff can see them).
+        await asRole("staff");
+        const units = (await apiAs("GET", "/pos/units?q=0077")).json?.data ?? [];
+        const imeis = units.map((unit) => unit.imei).filter(Boolean).slice(0, 40);
+        const serials = units.map((unit) => unit.serialNumber).filter(Boolean).slice(0, 40);
+        check("fixture: synthetic store units exist", imeis.length > 5, String(imeis.length));
+        await apiSignOut();
+        const leaksIdentifiers = () => {
+            const html = doc().documentElement.outerHTML;
+            return imeis.concat(serials).find((value) => html.includes(value)) ?? (/\bIMEI\b/.test(pageText()) ? "IMEI label" : "");
+        };
+
+        // 1. A new visitor: the shop is the landing page, in Somali.
+        localStorage.removeItem("dammaanad-language");
+        localStorage.removeItem("dammaanad-theme");
+        await open(web);
+        await storeReady(".store-hero");
+        check("new visitor: the shop is the landing page", doc().body.dataset.page === "home" && Boolean($(".store-hero h1")), doc().body.dataset.page);
+        check("new visitor: Somali by default", doc().documentElement.lang === "so" && /^Dambiisha/.test(text("#storeCartLabel")), `${doc().documentElement.lang} | ${text("#storeCartLabel")}`);
+        check("the demonstration notice is shown", $("#storeDemoBanner") && !$("#storeDemoBanner").hidden && text("#storeDemoText").length > 20, text("#storeDemoText"));
+        check("featured products are listed", cards().length >= 4, String(cards().length));
+        check("no fabricated ratings or reviews on the home page", !/★|\b\d(\.\d)? ?\/ ?5\b|customer reviews|testimonials/i.test(pageText()));
+        check("home page shows no unit identifiers", leaksIdentifiers() === "", leaksIdentifiers());
+        noErrors("Somali home");
+        noRawData("Somali home");
+
+        // The language switch keeps the visitor on the page and remembers the choice.
+        click($("#storeHeader .language-toggle"));
+        await waitFor(() => doc().documentElement.lang === "en" && /^Cart/.test(text("#storeCartLabel")), 15000);
+        await storeReady(".store-hero");
+        check("language switch: English, remembered", doc().documentElement.lang === "en" && localStorage.getItem("dammaanad-language") === "en" && doc().body.dataset.page === "home");
+
+        // 2. Shop: filter by brand, sort by price, privacy.
+        await open(`${web}?page=shop&category=smartphones`);
+        await storeReady(".store-results-grid .store-card:not(.store-card-skeleton)");
+        const allCount = cards().length;
+        check("smartphones are listed with a results summary", allCount > 0 && /\d/.test(text(".store-results-summary")), text(".store-results-summary"));
+        const apple = $('#storeFilters input[name="brand"][value="apple"]');
+        check("brand filter offers Apple", Boolean(apple));
+        if (apple) {
+            apple.checked = true;
+            $("#storeFilters").requestSubmit();
+            await waitFor(() => win().location.search.includes("brand=apple"), 15000);
+            await storeReady(".store-results-grid .store-card:not(.store-card-skeleton)");
+            const names = cards().map((card) => card.querySelector(".store-card-title")?.textContent.trim() ?? "");
+            check("brand filter: only Apple products", names.length > 0 && names.every((name) => /^Apple /.test(name)), names.slice(0, 4).join(", "));
+        }
+        const sort = $("#shopSort");
+        sort.value = "price_asc";
+        sort.dispatchEvent(new (win().Event)("change", { bubbles: true }));
+        await waitFor(() => win().location.search.includes("sort=price_asc"), 15000);
+        await storeReady(".store-results-grid .store-card:not(.store-card-skeleton)");
+        const prices = cards().map((card) => money(card.querySelector(".store-card-price strong")?.textContent ?? "NaN"));
+        check("sorted by price, low to high", prices.length > 1 && prices.every((price, index) => index === 0 || price >= prices[index - 1]), prices.slice(0, 6).join(" "));
+        check("shop page shows no unit identifiers", leaksIdentifiers() === "", leaksIdentifiers());
+        noErrors("shop");
+        noRawData("shop");
+
+        // 3. Product page (a model with a licensed photo): gallery, credit, price, stock, add to cart.
+        await open(`${web}?page=shop&q=${encodeURIComponent("iPhone 15")}&category=smartphones`);
+        await storeReady(".store-results-grid .store-card:not(.store-card-skeleton)");
+        const productLink = cards().map((card) => card.querySelector("a.store-card-title")).find((a) => a && /iPhone 15$/.test(a.textContent.trim()));
+        check("search finds the iPhone 15", Boolean(productLink), cards().map((card) => card.textContent.trim().slice(0, 30)).join(" | "));
+        await open(new URL(productLink?.getAttribute("href") ?? "?page=product&slug=missing", win().location.href).href);
+        await storeReady(".store-product");
+        const stageImage = $(".store-gallery-stage img");
+        check("product page: photo with alt text and credit", stageImage && !$(".store-gallery-stage").classList.contains("is-placeholder") && /iPhone 15/.test(stageImage.alt) && /^Photo: .+Wikimedia Commons/.test(text(".store-image-credit")), `${stageImage?.alt ?? ""} | ${text(".store-image-credit")}`);
+        await waitFor(() => stageImage?.complete && stageImage.naturalWidth > 0, 10000);
+        check("product page: the photo file loads", stageImage?.naturalWidth > 0, stageImage?.currentSrc ?? "");
+        check("product page: demo price and warranty shown", /\$\d/.test(text(".store-price-now")) && /demo price/i.test(text(".store-price-box")) && /warranty/i.test(text(".store-product-warranty")), text(".store-price-box"));
+        check("product page: specifications table", $$(".store-spec-table tbody th").length > 3, String($$(".store-spec-table tbody th").length));
+        check("product page shows no unit identifiers", leaksIdentifiers() === "", leaksIdentifiers());
+        const productName = text(".store-product-info h1");
+        const addButton = buttonByText("Add to cart");
+        check("Add to cart is available for an in-stock configuration", addButton && !addButton.disabled);
+        click(addButton);
+        await waitFor(() => text("#storeCartCount") === "1", 15000);
+        check("cart counter shows 1", text("#storeCartCount") === "1", text("#storeCartCount"));
+        noErrors("product page");
+        noRawData("product page");
+
+        // 4. Guest cart: priced by the server, delivery decided at checkout.
+        await open(`${web}?page=cart`);
+        await storeReady(".store-summary");
+        check("guest cart lists the product with its price", pageText().includes(productName) && /\$\d/.test(text(".store-summary")), text(".store-summary"));
+        check("guest cart: delivery fee is settled at checkout (never assumed free)", /at checkout/i.test(text(".store-summary")));
+        noErrors("guest cart");
+        noRawData("guest cart");
+
+        // 5. Registration and the emailed confirmation link.
+        const shopper = { email: `e2e.shopper.${stamp}@example.test`, password: `Shop-${stamp}-${Math.random().toString(36).slice(2, 10)}` };
+        await open(`${web}?page=register`);
+        await storeReady("#register-email");
+        // Client-side checks first: nothing is sent while the form is incomplete.
+        click($(".store-register button[type=submit]"));
+        check("register: empty form shows field errors", text("#register-fullName-error").length > 0 && $("#register-email").getAttribute("aria-invalid") === "true");
+        setValue($("#register-fullName"), `Shopper ${stamp}`);
+        setValue($("#register-email"), shopper.email);
+        setValue($("#register-phone"), `+25263${String(Date.now() % 1e7).padStart(7, "0")}`);
+        setValue($("#register-password"), shopper.password);
+        setValue($("#register-passwordConfirm"), shopper.password);
+        click($(".store-register button[type=submit]"));
+        await waitFor(() => /Check your email/.test(text("#storeMain h1")), 15000);
+        check("register: asks the shopper to check their email", /Check your email/.test(text("#storeMain h1")), text("#storeMain h1"));
+        let mail = null;
+        for (let attempt = 0; attempt < 30 && !mail?.verifyLink; attempt += 1) {
+            mail = await (await fetch(`/__e2e_mail?to=${encodeURIComponent(shopper.email)}`, { cache: "no-store" })).json();
+            if (!mail?.verifyLink) await sleep(300);
+        }
+        check("confirmation email captured with a link to this site", Boolean(mail?.verifyLink) && mail.verifyLink.startsWith(`${base}/web/?page=verify-email#token=`));
+        await open(mail.verifyLink);
+        await waitFor(() => /confirmed|cannot be used/i.test(text("#storeMain h1")), 15000);
+        check("confirmation link confirms the email", /Your email is confirmed/.test(text("#storeMain h1")), text("#storeMain h1"));
+        check("confirmation token removed from the address bar", !win().location.href.includes("token"));
+        await open(mail.verifyLink);
+        await waitFor(() => /confirmed|cannot be used/i.test(text("#storeMain h1")), 15000);
+        check("the link works once only", /cannot be used/.test(text("#storeMain h1")), text("#storeMain h1"));
+
+        // 6. Sign in: the guest cart moves into the account; checkout.
+        await open(`${web}?page=login&next=checkout`);
+        await waitFor(() => $("#loginForm")?.dataset.ready === "true");
+        setValue($("#email"), shopper.email);
+        setValue($("#password"), shopper.password);
+        click($("#loginSubmit"));
+        await waitForNavigation((href) => href.includes("page=checkout"), 20000);
+        await storeReady(".store-checkout .store-review-body .store-summary-total", 25000);
+        check("sign-in returns to checkout", win().location.search.includes("page=checkout"), win().location.search);
+        check("the guest cart was added to the account", localStorage.getItem("dammaanad-cart") === "[]" && text("#storeCartCount") === "1" && pageText().includes(productName), `${localStorage.getItem("dammaanad-cart")} | ${text("#storeCartCount")}`);
+        check("checkout: pickup is free and chosen by default", $("#fulfilment-pickup")?.checked === true && /free/i.test(text('label[for="fulfilment-pickup"]')));
+        check("checkout: payments are labelled as a demonstration, no PIN asked", /Demonstration only/.test(pageText()) && !$('input[type="password"], input[autocomplete="cc-number"], input[name*="pin" i]'));
+        // Delivery needs a zone; the fee comes from the zone (never free).
+        click($("#fulfilment-delivery"));
+        await waitFor(() => !$(".store-delivery-box").hidden, 5000);
+        const zone = $("#checkoutZone");
+        check("delivery: the zones are labelled demo fees", zone && zone.options.length > 1 && Array.from(zone.options).slice(1).every((option) => /demo fee/.test(option.textContent)), Array.from(zone?.options ?? []).map((o) => o.textContent).join(" | "));
+        check("delivery: pay at the store is not offered", $('input[name="paymentMethod"][value="pay_at_store"]')?.disabled !== false);
+        click($("#fulfilment-pickup"));
+        await storeReady(".store-review-body");
+        noErrors("checkout");
+        noRawData("checkout");
+        click(buttonByText("Place order", $(".store-checkout")));
+        await waitForNavigation((href) => href.includes("page=order"), 20000);
+        await storeReady(".store-order");
+        const orderId = Number(new URLSearchParams(win().location.search).get("id"));
+        check("order placed: its own page, awaiting payment", orderId > 0 && /Waiting for payment/.test(pageText()), pageText().slice(0, 200));
+        check("cart emptied after the order", text("#storeCartCount") === "0" || text("#storeCartCount") === "", text("#storeCartCount"));
+
+        // 7. Simulated payment: a failure first (order stays open), then success.
+        $("#payMethod").value = "evc_plus";
+        $("#payScenario").value = "failure";
+        click($(".store-pay-form button[type=submit]"));
+        await waitForToast("failed");
+        await storeReady(".store-order");
+        check("failed payment: order still awaits payment", Boolean($("#payMethod")), pageText().slice(0, 200));
+        $("#payMethod").value = "evc_plus";
+        $("#payScenario").value = "success";
+        click($(".store-pay-form button[type=submit]"));
+        await waitForToast("Payment received");
+        await storeReady(".store-order");
+        check("successful payment: paid, no payment form left", !$("#payMethod") && /paid/i.test(pageText()), pageText().slice(0, 200));
+        noErrors("order page");
+        noRawData("order page");
+        const shopperAccount = { email: shopper.email, password: shopper.password };
+
+        // 8. Staff: progress and hand-over; the warranty starts on hand-over.
+        await formSignIn(accounts.staff);
+        await openModule("orders", `&id=${orderId}`);
+        check("staff order detail", Boolean($("#orderSummary")) && pageText().includes(productName));
+        for (const label of ["Mark as: Being prepared", "Mark as: Ready for pickup"]) {
+            const control = buttonByText(label);
+            check(`staff: "${label}" offered`, Boolean(control), $$("button").map((b) => b.textContent.trim()).filter((t) => t.startsWith("Mark")).join(" | "));
+            if (!control) break;
+            click(control);
+            await waitForToast("Status:");
+            await moduleReady();
+        }
+        const handOver = buttonByText("Confirm hand-over and activate warranties");
+        check("staff: hand-over form offered", Boolean(handOver) && Boolean($("#confirmHandover")));
+        click(handOver);
+        await waitForToast("Tick the devices");
+        check("hand-over needs the confirmation box", Boolean(buttonByText("Confirm hand-over and activate warranties")));
+        $("#confirmHandover").checked = true;
+        click(buttonByText("Confirm hand-over and activate warranties"));
+        await waitForToast("Handed over");
+        await moduleReady();
+        check("handed over: order completed", /Completed/.test(text("#orderSummary")) || /Completed/.test(pageText()), text("#orderSummary").slice(0, 200));
+        noErrors("staff order");
+        noRawData("staff order");
+        // Staff cannot open the store settings.
+        await open(`${web}?page=module&module=store-settings`);
+        await waitForNavigation((href) => href.includes("page=forbidden"), 15000);
+        check("staff: store settings are refused", win().location.search.includes("page=forbidden"));
+
+        // 9. The customer: My devices shows the warranty with the days left.
+        await formSignIn(shopperAccount);
+        await openModule("my-devices");
+        const device = $(".device-card");
+        const track = device?.querySelector('[role="progressbar"]');
+        check("My devices: the device with an active warranty", device && device.textContent.includes(productName) && /Covered/.test(device.querySelector(".device-status")?.textContent ?? ""), device?.textContent.slice(0, 160) ?? "none");
+        check("My devices: accessible time-left bar", track && Number(track.getAttribute("aria-valuenow")) > 300 && /days left/.test(track.getAttribute("aria-valuetext") ?? ""), track?.getAttribute("aria-valuetext") ?? "");
+        noErrors("My devices");
+        noRawData("My devices");
+        await openModule("my-orders", `&id=${orderId}`);
+        check("My orders: the order is completed", /Completed/.test(pageText()));
+        noErrors("My orders");
+        await open(`${web}?page=module&module=pos`);
+        await waitForNavigation((href) => href.includes("page=forbidden"), 15000);
+        check("customer: the point of sale is refused", win().location.search.includes("page=forbidden"));
+        const anotherOrder = await apiAs("GET", `/orders/${orderId - 1 > 0 ? orderId - 1 : orderId + 1000}`);
+        check("customer: another order is not found", anotherOrder.status === 404, String(anotherOrder.status));
+        await apiSignOut();
+
+        // 10. The storefront at every width (RC2 adds 1024), in both languages and themes.
+        const pages = [["home", "?page=home", ".store-hero"], ["shop", "?page=shop&category=laptops", ".store-results-grid .store-card:not(.store-card-skeleton)"], ["product", new URL(productLink?.getAttribute("href") ?? "?page=home", `${web}`).search, ".store-product"], ["cart", "?page=cart", ".store-cart, .store-empty, .store-panel"]];
+        for (const [language, theme] of [["so", "light"], ["en", "dark"]]) {
+            localStorage.setItem("dammaanad-language", language);
+            localStorage.setItem("dammaanad-theme", theme);
+            for (const width of [360, 390, 412, 768, 1024, 1366, 1920]) {
+                for (const [name, path, selector] of pages) {
+                    await open(`${web}${path}`, width, width < 768 ? 800 : 900);
+                    await storeReady(selector);
+                    const label = `${language}/${theme} ${width}px ${name}`;
+                    fits(label, width);
+                    if (width === 360 || width === 1920) {
+                        check(`${label}: language and theme applied`, doc().documentElement.lang === language && doc().documentElement.dataset.theme === theme);
+                        const heading = $("#storeMain h1, #storeMain h2");
+                        check(`${label}: heading text contrast at least 4.5:1`, heading && contrast(win().getComputedStyle(heading).color, effectiveBackground(heading)) >= 4.5);
+                        noErrors(label);
+                        noRawData(label);
+                    }
+                }
+            }
+        }
+        localStorage.setItem("dammaanad-language", "en");
+        localStorage.removeItem("dammaanad-theme");
+        ["dammaanad-cart", "dammaanad-wishlist", "dammaanad-compare", "dammaanad-recent"].forEach((key) => localStorage.removeItem(key));
     }
 };
 
@@ -2620,6 +2906,11 @@ groups.view = async () => {
 
 try {
     if (!groups[group]) throw new Error(`unknown group ${group}`);
+    // Phase 6C: Somali is the default for a new visitor. The groups check the
+    // English wording unless they switch to Somali themselves, so English is
+    // chosen first, as a visitor who picked it would have. (The storefront
+    // group checks the Somali default on its own, from a cleared preference.)
+    if (group !== "view") localStorage.setItem("dammaanad-language", "en");
     await groups[group]();
 } catch (error) {
     failed += 1;

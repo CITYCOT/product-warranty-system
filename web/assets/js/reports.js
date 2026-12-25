@@ -163,7 +163,7 @@ function renderSummary(container, data) {
         { key: "warranties", label: localText("Warranties", "Dammaanado"), tone: "tone-emerald" },
         { key: "claims", label: localText("Claims", "Codsiyo"), tone: "tone-amber" },
         { key: "customers", label: localText("New customers", "Macaamiil cusub"), tone: "tone-blue" },
-        { key: "productItems", label: localText("Units received", "Unugyo la helay"), tone: "tone-slate" }
+        { key: "productItems", label: localText("Units received", "Qalab la helay"), tone: "tone-slate" }
     ], { caption: localText("Records created each month", "Diiwaannada la abuuray bil kasta") }));
     const tones = {
         active: "tone-emerald", expired: "tone-slate", revoked: "tone-red", transferred: "tone-blue",

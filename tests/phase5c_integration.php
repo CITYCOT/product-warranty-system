@@ -374,13 +374,14 @@ section('Notification preferences (Phase 5C)');
 [$s, $b] = $customer->request('GET', '/me/notification-preferences');
 $prefs = d($b);
 $categories = array_column($prefs['categories'] ?? [], null, 'category');
-check('Customer preferences list warranty, reminder, claim, repair and replacement, email on by default', $s === 200 && array_keys($categories) === ['warranty', 'reminder', 'claim', 'repair', 'replacement'] && ($categories['claim']['email'] ?? null) === true && ($categories['claim']['inApp'] ?? null) === true, json_encode($prefs));
+// Migration 012 (orders) adds the order category; this suite runs with every migration applied.
+check('Customer preferences list warranty, reminder, claim, repair, replacement and order, email on by default', $s === 200 && array_keys($categories) === ['warranty', 'reminder', 'claim', 'repair', 'replacement', 'order'] && ($categories['claim']['email'] ?? null) === true && ($categories['claim']['inApp'] ?? null) === true && ($categories['order']['email'] ?? null) === true, json_encode($prefs));
 check('Security notices are listed as mandatory and locked', ($prefs['mandatory'][0]['category'] ?? '') === 'security' && ($prefs['mandatory'][0]['locked'] ?? false) === true);
 [$s, $b] = $customer->request('PUT', '/me/notification-preferences', ['preferences' => [['category' => 'security', 'email' => false]]]);
 check('Security notices cannot be turned off (422 MANDATORY_NOTIFICATION)', $s === 422 && ($b['error']['details'][0]['code'] ?? '') === 'MANDATORY_NOTIFICATION', $s . ' ' . json_encode($b['error']['details'] ?? null));
 [$s, $b] = $staff->request('GET', '/me/notification-preferences');
 $staffCategories = array_column(d($b)['categories'] ?? [], null, 'category');
-check('Staff preferences offer claim and replacement updates in the app only', $s === 200 && array_keys($staffCategories) === ['claim', 'replacement'] && array_key_exists('email', $staffCategories['claim']) && $staffCategories['claim']['email'] === null, json_encode(d($b)));
+check('Staff preferences offer claim, replacement and order updates in the app only', $s === 200 && array_keys($staffCategories) === ['claim', 'replacement', 'order'] && array_key_exists('email', $staffCategories['claim']) && $staffCategories['claim']['email'] === null && $staffCategories['order']['email'] === null, json_encode(d($b)));
 [$s, $b] = $staff->request('PUT', '/me/notification-preferences', ['preferences' => [['category' => 'claim', 'email' => true]]]);
 check('A channel the role does not offer is refused (422 CHANNEL_NOT_AVAILABLE)', $s === 422 && ($b['error']['details'][0]['code'] ?? '') === 'CHANNEL_NOT_AVAILABLE', $s . ' ' . json_encode($b['error']['details'] ?? null));
 [$s, $b] = $staff->request('PUT', '/me/notification-preferences', ['preferences' => [['category' => 'warranty', 'inApp' => false]]]);
@@ -531,7 +532,9 @@ foreach ([
     'capture' => ['MAIL_TRANSPORT' => 'capture'],
     'plain smtp' => ['MAIL_TRANSPORT' => 'smtp', 'SMTP_HOST' => 'smtp.example.test', 'SMTP_ENCRYPTION' => 'none'],
     'http url' => ['MAIL_TRANSPORT' => 'smtp', 'SMTP_HOST' => 'smtp.example.test', 'APP_PUBLIC_URL' => 'http://warranty.example.test/lab3'],
-    'complete' => ['MAIL_TRANSPORT' => 'smtp', 'SMTP_HOST' => 'smtp.example.test', 'SMTP_ENCRYPTION' => 'starttls'],
+    // RC2: production SMTP must sign in with the sender mailbox (tests/rc2_operations.php covers the refusals).
+    'complete' => ['MAIL_TRANSPORT' => 'smtp', 'SMTP_HOST' => 'smtp.example.test', 'SMTP_ENCRYPTION' => 'starttls', 'SMTP_USERNAME' => 'noreply@warranty.example.test',
+        'MAIL_FROM_ADDRESS' => 'noreply@warranty.example.test', 'SMTP_PASSWORD' => 'synthetic-' . bin2hex(random_bytes(6))],
 ] as $label => $env) {
     [, $out] = runCliTool($php, $root, $db, ['-r', $probe], $env + $prodBase);
     $results[$label] = json_decode($out, true)['error'] ?? 'ok';
