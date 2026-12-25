@@ -1,0 +1,14 @@
+{
+    "name": "dammaanad/warranty-system",
+    "description": "Dammaanad product warranty management system (Lab 06).",
+    "type": "project",
+    "license": "proprietary",
+    "require": {
+        "php": ">=8.2",
+        "phpmailer/phpmailer": "^7.5"
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true
+    }
+}

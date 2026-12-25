@@ -1,0 +1,632 @@
+@startuml
+title Dammaanad - Domain Class Diagram
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+hide empty members
+
+enum WarrantyStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+enum ClaimStatus {
+  SUBMITTED
+  APPROVED
+  REJECTED
+  IN_REPAIR
+  RESOLVED
+  CLOSED
+}
+enum ReplacementStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  FINALIZED
+}
+enum RepairStatus {
+  REQUESTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+' Phase 6C-6H online store (migrations 011-014)
+enum OrderChannel {
+  ONLINE
+  IN_STORE
+}
+enum Fulfilment {
+  PICKUP
+  DELIVERY
+}
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PREPARING
+  READY_FOR_PICKUP
+  OUT_FOR_DELIVERY
+  DELIVERED
+  COMPLETED
+  CANCELLED
+  RETURNED
+  REFUNDED
+}
+enum PaymentStatus {
+  UNPAID
+  PAID
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+enum DiscountApproval {
+  NOT_REQUIRED
+  PENDING
+  APPROVED
+  REJECTED
+}
+enum DemoPaymentMethod {
+  EVC_PLUS
+  ZAAD
+  EDAHAB
+  PAY_AT_STORE
+}
+enum DemoPaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+enum AllocationStatus {
+  RESERVED
+  SOLD
+  RELEASED
+  RETURNED
+}
+enum ReturnStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  RECEIVED
+  INSPECTED
+  REFUNDED
+  EXCHANGED
+  CLOSED
+}
+enum InspectionResult {
+  RESELLABLE
+  DAMAGED
+  FAULTY
+}
+enum LinkReviewReason {
+  CONTACT_MISMATCH
+  CUSTOMER_ALREADY_LINKED
+  ACCOUNT_HAS_PURCHASES
+}
+
+class Role {
+  +id: BIGINT
+  +name: VARCHAR(32)
+  +description: VARCHAR(255)
+  +createdAt: DATETIME
+  +assignTo(user: User): void
+  +revokeFrom(user: User): void
+}
+class User {
+  +id: BIGINT
+  +roleId: BIGINT?
+  +fullName: VARCHAR(160)
+  +email: VARCHAR(254)
+  +emailVerifiedAt: DATETIME?
+  +selfRegisteredAt: DATETIME?
+  +passwordHash: VARCHAR(255)
+  +isActive: BOOLEAN
+  +createdAt: DATETIME
+  +updatedAt: DATETIME
+  +authenticate(password: String): BOOLEAN
+  +hasPermission(action: String): BOOLEAN
+}
+class Customer {
+  +id: BIGINT
+  +userId: BIGINT?
+  +fullName: VARCHAR(160)
+  +phone: VARCHAR(32)?
+  +email: VARCHAR(254)?
+  +mergedIntoCustomerId: BIGINT?
+  +createdAt: DATETIME
+  +updatedAt: DATETIME
+  +updateProfile(): void
+  +mergeInto(target: Customer): void
+}
+class Product {
+  +id: BIGINT
+  +sku: VARCHAR(64)
+  +brand: VARCHAR(100)
+  +model: VARCHAR(120)
+  +category: VARCHAR(80)
+  +description: VARCHAR(500)?
+  +createdAt: DATETIME
+  +updatedAt: DATETIME
+  +identifyItem(serial: String?, imei: String?): ProductItem
+}
+class ProductItem {
+  +id: BIGINT
+  +productId: BIGINT
+  +variantId: BIGINT?
+  +serialNumber: VARCHAR(100)?
+  +imei: CHAR(15)?
+  +stockStatus: VARCHAR?
+  +createdAt: DATETIME
+  +validateIdentifiers(): BOOLEAN
+}
+class Warranty {
+  +id: BIGINT
+  +customerId: BIGINT
+  +productItemId: BIGINT
+  +orderItemUnitId: BIGINT?
+  +registeredBy: BIGINT
+  +purchaseDate: DATE?
+  +coverageStart: DATE
+  +coverageDurationDays: SMALLINT
+  +expiresOn: DATE
+  +receiptReference: VARCHAR(120)?
+  +salePrice: DECIMAL(10,2)?
+  +saleDiscount: DECIMAL(10,2)?
+  +handoverDate: DATE?
+  +termsEn: VARCHAR(500)?
+  +termsSo: VARCHAR(500)?
+  +qrTokenHash: CHAR(64)
+  +revokedAt: DATETIME?
+  +createdAt: DATETIME
+  +updatedAt: DATETIME
+  +statusOn(date: DATE): WarrantyStatus
+  +verify(): VerificationResult
+}
+class Claim {
+  +id: BIGINT
+  +warrantyId: BIGINT
+  +submittedBy: BIGINT?
+  +description: TEXT
+  +status: ClaimStatus
+  +createdAt: DATETIME
+  +updatedAt: DATETIME
+  +submit(): void
+  +recordDecision(status: ClaimStatus, reason: String): void
+}
+class ClaimStatusHistory {
+  +id: BIGINT
+  +claimId: BIGINT
+  +changedBy: BIGINT?
+  +previousStatus: ClaimStatus?
+  +newStatus: ClaimStatus
+  +reason: TEXT?
+  +changedAt: DATETIME
+  +append(previous: ClaimStatus?, next: ClaimStatus, reason: String?): void
+}
+class Repair {
+  +id: BIGINT
+  +claimId: BIGINT
+  +createdBy: BIGINT
+  +status: RepairStatus
+  +openedAt: DATETIME
+  +completedAt: DATETIME?
+  +notes: TEXT?
+  +createdAt: DATETIME
+  +updatedAt: DATETIME
+  +updateStatus(status: String): void
+}
+class Replacement {
+  +id: BIGINT
+  +claimId: BIGINT
+  +requestedBy: BIGINT
+  +status: ReplacementStatus
+  +decisionBy: BIGINT?
+  +decisionAt: DATETIME?
+  +decisionReason: TEXT?
+  +replacementProductItemId: BIGINT?
+  +finalizedAt: DATETIME?
+  +createdAt: DATETIME
+  +updatedAt: DATETIME
+  +decide(manager: User, approved: BOOLEAN, reason: String?): void
+  +finalize(item: ProductItem): void
+}
+class AuditLog {
+  +id: BIGINT
+  +actorUserId: BIGINT?
+  +action: VARCHAR(80)
+  +entityType: VARCHAR(40)
+  +entityId: BIGINT?
+  +occurredAt: DATETIME
+  +ipAddress: VARCHAR(45)?
+  +record(): void
+}
+class VerificationResult {
+  +isValid: BOOLEAN
+  +status: WarrantyStatus?
+  +expiresOn: DATE?
+}
+
+' Phase 6C-6H online store domain (migrations 011-014).
+' ProductVariant (Phase 6B, migration 008) is abridged.
+class ProductVariant {
+  +id: BIGINT
+  +productId: BIGINT
+  +sku: VARCHAR(64)
+  +listPrice: DECIMAL(10,2)
+  +salePrice: DECIMAL(10,2)?
+  +warrantyDays: SMALLINT?
+  +isActive: BOOLEAN
+}
+class EmailVerificationToken {
+  +id: BIGINT
+  +userId: BIGINT
+  +tokenHash: CHAR(64)
+  +expiresAt: DATETIME
+  +usedAt: DATETIME?
+  +invalidatedAt: DATETIME?
+  +confirm(): void
+}
+class StoreSetting {
+  +settingKey: VARCHAR(64)
+  +settingValue: VARCHAR(500)?
+  +updatedBy: BIGINT?
+  +updatedAt: DATETIME
+}
+class DeliveryZone {
+  +id: BIGINT
+  +nameEn: VARCHAR(80)
+  +nameSo: VARCHAR(80)
+  +fee: DECIMAL(10,2)
+  +isActive: BOOLEAN
+  +isDemo: BOOLEAN
+  +sortOrder: SMALLINT
+  +charge(fulfilment: Fulfilment): DECIMAL(10,2)
+}
+class CustomerAddress {
+  +id: BIGINT
+  +customerId: BIGINT
+  +label: VARCHAR(60)?
+  +recipientName: VARCHAR(160)
+  +phone: VARCHAR(32)
+  +deliveryZoneId: BIGINT?
+  +addressLine: VARCHAR(255)
+  +directions: VARCHAR(255)?
+  +isDefault: BOOLEAN
+}
+class WishlistItem {
+  +customerId: BIGINT
+  +productId: BIGINT
+  +createdAt: DATETIME
+}
+class Cart {
+  +id: BIGINT
+  +customerId: BIGINT
+  +quote(fulfilment: Fulfilment, zone: DeliveryZone?): Quote
+}
+class CartItem {
+  +id: BIGINT
+  +cartId: BIGINT
+  +variantId: BIGINT
+  +color: VARCHAR(40)
+  +quantity: SMALLINT
+  +priceSeen: DECIMAL(10,2)?
+}
+class Order {
+  +id: BIGINT
+  +orderNumber: VARCHAR(24)?
+  +customerId: BIGINT
+  +customerName: VARCHAR(160)
+  +channel: OrderChannel
+  +status: OrderStatus
+  +fulfilment: Fulfilment
+  +deliveryZoneName: VARCHAR(80)?
+  +deliveryFee: DECIMAL(10,2)
+  +subtotal: DECIMAL(10,2)
+  +discountTotal: DECIMAL(10,2)
+  +total: DECIMAL(10,2)
+  +paymentMethod: DemoPaymentMethod?
+  +paymentStatus: PaymentStatus
+  +reservedUntil: DATETIME?
+  +idempotencyKey: VARCHAR(64)?
+  +createdBy: BIGINT
+  +discountApproval: DiscountApproval
+  +paidAt: DATETIME?
+  +handedOverAt: DATETIME?
+  +cancelledAt: DATETIME?
+  +cancelReason: VARCHAR(255)?
+  +isDemo: BOOLEAN
+  +reserveUnits(): void
+  +markPaid(method: DemoPaymentMethod): void
+  +changeStatus(to: OrderStatus, note: String?): void
+  +handOver(unitIds: BIGINT[]?): Warranty[]
+  +cancel(reason: String): void
+  +expireReservation(): void
+  +decideDiscount(manager: User, approve: BOOLEAN): void
+}
+class OrderItem {
+  +id: BIGINT
+  +orderId: BIGINT
+  +productId: BIGINT
+  +variantId: BIGINT
+  +sku: VARCHAR(64)
+  +productName: VARCHAR(200)
+  +variantLabel: VARCHAR(200)
+  +quantity: SMALLINT
+  +listPrice: DECIMAL(10,2)
+  +unitPrice: DECIMAL(10,2)
+  +discountPerUnit: DECIMAL(10,2)
+  +lineTotal: DECIMAL(10,2)
+  +warrantyDays: SMALLINT
+}
+class OrderItemUnit {
+  +id: BIGINT
+  +orderItemId: BIGINT
+  +productItemId: BIGINT
+  +status: AllocationStatus
+  +activeItemId: BIGINT?
+  +unitPrice: DECIMAL(10,2)
+  +discount: DECIMAL(10,2)
+  +handedOverAt: DATETIME?
+  +handedOverBy: BIGINT?
+  +releasedAt: DATETIME?
+  +release(): void
+  +activateWarranty(handoverDate: DATE): Warranty
+}
+class OrderStatusHistory {
+  +id: BIGINT
+  +orderId: BIGINT
+  +fromStatus: VARCHAR(24)?
+  +toStatus: VARCHAR(24)
+  +actorUserId: BIGINT?
+  +note: VARCHAR(255)?
+  +createdAt: DATETIME
+}
+class DemoPayment {
+  +id: BIGINT
+  +orderId: BIGINT
+  +method: DemoPaymentMethod
+  +scenario: String
+  +status: DemoPaymentStatus
+  +succeededOrderId: BIGINT?
+  +amount: DECIMAL(10,2)
+  +reference: VARCHAR(40)
+  +idempotencyKey: VARCHAR(64)
+  +isSimulated: BOOLEAN
+  +resolve(outcome: String): void
+}
+class DemoRefund {
+  +id: BIGINT
+  +orderId: BIGINT
+  +paymentId: BIGINT
+  +returnRequestId: BIGINT?
+  +amount: DECIMAL(10,2)
+  +reason: VARCHAR(255)
+  +reference: VARCHAR(40)
+  +idempotencyKey: VARCHAR(64)
+  +isSimulated: BOOLEAN
+}
+class PurchaseLinkCode {
+  +id: BIGINT
+  +orderId: BIGINT
+  +customerId: BIGINT
+  +codeHash: CHAR(64)
+  +codeHint: CHAR(4)
+  +expiresAt: DATETIME
+  +usedAt: DATETIME?
+  +revokedAt: DATETIME?
+  +failedAttempts: SMALLINT
+  +redeem(account: User): void
+}
+class AccountLinkReview {
+  +id: BIGINT
+  +userId: BIGINT
+  +customerId: BIGINT
+  +orderId: BIGINT?
+  +linkCodeId: BIGINT?
+  +reason: LinkReviewReason
+  +status: String
+  +decidedBy: BIGINT?
+  +decisionNote: VARCHAR(255)?
+  +decide(manager: User, approve: BOOLEAN, note: String): void
+}
+class ReturnRequest {
+  +id: BIGINT
+  +orderId: BIGINT
+  +orderItemUnitId: BIGINT
+  +customerId: BIGINT
+  +reason: VARCHAR(500)
+  +preferredResolution: String
+  +status: ReturnStatus
+  +openUnitId: BIGINT?
+  +inspectionResult: InspectionResult?
+  +exchangeUnitId: BIGINT?
+  +warrantyRevoked: BOOLEAN
+  +decide(manager: User, approve: BOOLEAN, note: String?): void
+  +receive(): void
+  +inspect(result: InspectionResult): void
+  +refund(): DemoRefund
+  +exchange(unit: ProductItem): Warranty
+}
+
+Role "0..1" -- "0..*" User : assigned role
+User "0..1" -- "0..1" Customer : customer login
+Product "1" -- "0..*" ProductItem : catalog item
+Customer "1" -- "0..*" Warranty : owns registration
+ProductItem "1" -- "0..*" Warranty : covered device
+User "1" -- "0..*" Warranty : registers
+Warranty "1" -- "0..*" Claim : claim history
+User "0..1" -- "0..*" Claim : submits
+Claim "1" -- "0..*" Repair : service records
+Claim "1" -- "0..*" ClaimStatusHistory : status changes
+User "0..1" -- "0..*" ClaimStatusHistory : records
+User "1" -- "0..*" Repair : records
+Claim "1" -- "0..*" Replacement : replacement requests
+User "1" -- "0..*" Replacement : requests
+User "0..1" -- "0..*" Replacement : manager decision
+ProductItem "0..1" -- "0..*" Replacement : replacement device
+User "0..1" -- "0..*" AuditLog : audit actor
+Warranty ..> VerificationResult : produces
+
+' Phase 6C-6H associations
+Product "1" -- "0..*" ProductVariant : configurations
+ProductVariant "0..1" -- "0..*" ProductItem : stock units
+User "1" -- "0..*" EmailVerificationToken : confirmation links
+User "0..1" -- "0..*" StoreSetting : last editor
+Customer "1" -- "0..*" CustomerAddress : saved addresses
+DeliveryZone "0..1" -- "0..*" CustomerAddress : zone
+Customer "1" -- "0..*" WishlistItem : wishlist
+Product "1" -- "0..*" WishlistItem : wished product
+Customer "1" -- "0..1" Cart : saved cart
+Cart "1" -- "0..*" CartItem : lines
+ProductVariant "1" -- "0..*" CartItem : chosen configuration
+Customer "1" -- "0..*" Order : places
+User "1" -- "0..*" Order : created by
+DeliveryZone "0..1" -- "0..*" Order : delivery zone
+Order "1" -- "1..*" OrderItem : lines
+ProductVariant "1" -- "0..*" OrderItem : ordered configuration
+OrderItem "1" -- "1..*" OrderItemUnit : allocated units
+ProductItem "1" -- "0..*" OrderItemUnit : allocations
+Order "1" -- "0..*" OrderStatusHistory : status changes
+Order "1" -- "0..*" DemoPayment : simulated payments
+Order "1" -- "0..*" DemoRefund : simulated refunds
+DemoPayment "1" -- "0..*" DemoRefund : refunded payment
+OrderItemUnit "0..1" -- "0..1" Warranty : sale warranty
+Customer "0..1" -- "0..*" Customer : merged into
+Order "1" -- "0..*" PurchaseLinkCode : linking codes
+Customer "1" -- "0..*" PurchaseLinkCode : in-store record
+User "1" -- "0..*" AccountLinkReview : online account
+Customer "1" -- "0..*" AccountLinkReview : in-store record
+PurchaseLinkCode "0..1" -- "0..*" AccountLinkReview : from code
+Order "1" -- "0..*" ReturnRequest : returns
+OrderItemUnit "1" -- "0..*" ReturnRequest : returned unit
+OrderItemUnit "0..1" -- "0..*" ReturnRequest : exchange unit
+Customer "1" -- "0..*" ReturnRequest : requested for
+ReturnRequest "0..1" -- "0..1" DemoRefund : settled by
+
+package "Store API (api/controllers, Phase 6C-6H)" {
+  class StorefrontController <<controller>> {
+    +settings(): void
+    +home(): void
+    +index(): void
+    +show(slug: String): void
+    +quote(): void
+  }
+  class AccountController <<controller>> {
+    +register(): void
+    +verifyEmail(): void
+    +resendVerification(): void
+    +addresses() / createAddress() / updateAddress(id) / deleteAddress(id)
+    +wishlist() / addToWishlist(id) / removeFromWishlist(id) / mergeWishlist()
+    +cart() / addCartItem() / updateCartItem(id) / deleteCartItem(id) / mergeCart()
+    +devices(): void
+    +linkPurchase(): void
+  }
+  class OrderController <<controller>> {
+    +checkout(): void
+    +index(): void
+    +show(orderId: BIGINT): void
+    +cancel(orderId: BIGINT): void
+    +changeStatus(orderId: BIGINT): void
+    +pay(orderId: BIGINT): void
+    +resolvePayment(paymentId: BIGINT): void
+    +handOver(orderId: BIGINT): void
+    +refund(orderId: BIGINT): void
+    +decideDiscount(orderId: BIGINT): void
+    +issueLinkCode(orderId: BIGINT): void
+  }
+  class PosController <<controller>> {
+    +units(): void
+    +createSale(): void
+  }
+  class ReturnController <<controller>> {
+    +create(): void
+    +index(): void
+    +show(returnId: BIGINT): void
+    +decide(returnId: BIGINT): void
+    +receive(returnId: BIGINT): void
+    +inspect(returnId: BIGINT): void
+    +refund(returnId: BIGINT): void
+    +exchange(returnId: BIGINT): void
+  }
+  class StoreAdminController <<controller>> {
+    +settings(): void
+    +updateSettings(): void
+    +zones(): void
+    +createZone(): void
+    +updateZone(zoneId: BIGINT): void
+    +linkReviews(): void
+    +decideLinkReview(reviewId: BIGINT): void
+  }
+  class SalesReportController <<controller>> {
+    +sales(): void
+    +export(): void
+  }
+  class "commerce.php" as CommerceRules <<helper>> {
+    +quoteCartLines(lines): Quote
+    +deliveryCharge(fulfilment, zoneId): DeliveryCharge
+    +lockVariants(variantIds): ProductVariant[]
+    +reserveUnits(orderItemId, variantId, color, quantity): OrderItemUnit[]
+    +releaseOrderUnits(orderId): int
+    +expireStaleReservations(limit): int
+    +markOrderPaid(order, method): void
+    +handOverOrderUnits(orderId, unitIds): Warranty[]
+    +activateSaleWarranty(order, unit, handoverDate): Warranty
+    +cancelLockedOrder(order, reason): void
+    +recordDemoRefund(order, amount, reason, key): DemoRefund
+    +issuePurchaseLinkCode(order): String
+    +mergeCustomerInto(sourceId, targetId): void
+  }
+}
+
+StorefrontController ..> CommerceRules
+AccountController ..> CommerceRules
+OrderController ..> CommerceRules
+PosController ..> CommerceRules
+ReturnController ..> CommerceRules
+StoreAdminController ..> CommerceRules
+SalesReportController ..> Order : reads paid, handed-over units
+StorefrontController ..> ProductVariant : published catalog
+AccountController ..> Cart
+AccountController ..> PurchaseLinkCode
+OrderController ..> Order
+PosController ..> Order : in-store sale
+ReturnController ..> ReturnRequest
+StoreAdminController ..> StoreSetting
+StoreAdminController ..> DeliveryZone
+StoreAdminController ..> AccountLinkReview
+CommerceRules ..> OrderItemUnit : reserves, hands over
+CommerceRules ..> DemoRefund : records
+
+note bottom of Warranty
+  Status is evaluated from expiresOn, revokedAt,
+  the current date, and the date-boundary policy
+  approved for implementation; it is not a stored
+  mutable status field.
+end note
+note bottom of Replacement
+  finalizedAt may be set only after an approved
+  manager decision. Authorization is enforced by
+  the shared API; this is a proposed design.
+end note
+note bottom of OrderItemUnit
+  activeItemId = productItemId while status is
+  RESERVED or SOLD (generated column, unique):
+  a unit is in at most one active allocation.
+  activateWarranty runs only at hand-over of a
+  paid order; coverage starts on the hand-over date.
+end note
+note bottom of Order
+  Unpaid orders hold their units until reservedUntil
+  (24 h default) and are then cancelled. A customer
+  may hold at most 3 unpaid online orders (default).
+  Staff discounts above 5 % on an in-store sale
+  need a manager's approval.
+end note
+note bottom of DemoPayment
+  SIMULATED only (isSimulated = 1). At most one
+  succeeded payment per order (unique generated
+  succeededOrderId). No PIN, OTP, card or bank data.
+end note
+note bottom of ReturnRequest
+  openUnitId = orderItemUnitId while REQUESTED,
+  APPROVED, RECEIVED or INSPECTED (unique):
+  one open return per sold unit.
+end note
+@enduml

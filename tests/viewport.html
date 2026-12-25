@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Viewport preview</title>
+    <style>
+        body { margin: 0; padding: 12px; background: #cbd5e1; font: 12px Arial, sans-serif; }
+        .frames { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+        figure { margin: 0; }
+        figcaption { margin-bottom: 4px; color: #0f172a; }
+        iframe { display: block; border: 0; background: #fff; }
+    </style>
+</head>
+<body>
+<!--
+    Previews app pages at phone widths (headless browsers cannot shrink their
+    window below about 500px). Same-origin only.
+    Example: /lab3/tests/viewport.html?page=login&widths=360,390&height=900
+-->
+<div class="frames" id="frames"></div>
+<script>
+    const params = new URLSearchParams(location.search);
+    const page = (params.get("page") || "login").replace(/[^a-z-]/g, "");
+    const theme = params.get("theme") === "dark" ? "dark" : "";
+    const height = Math.min(2400, Math.max(300, Number(params.get("height")) || 860));
+    const widths = (params.get("widths") || "360,390").split(",").map(Number).filter((w) => w >= 280 && w <= 1600).slice(0, 4);
+    const container = document.getElementById("frames");
+    for (const width of widths) {
+        const figure = document.createElement("figure");
+        const caption = document.createElement("figcaption");
+        caption.textContent = `${width}px`;
+        const frame = document.createElement("iframe");
+        frame.width = String(width);
+        frame.height = String(height);
+        frame.title = `${page} at ${width}px`;
+        frame.src = `../web/?page=${encodeURIComponent(page)}`;
+        if (theme) {
+            frame.addEventListener("load", () => {
+                try { frame.contentDocument.documentElement.dataset.theme = theme; } catch { /* ignore */ }
+            });
+        }
+        figure.append(caption, frame);
+        container.append(figure);
+    }
+</script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+# Web app. The project root .htaccess refuses everything; this folder is
+# re-opened, except for internal files.
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_authz_core.c>
+    Require all granted
+
+    # Only index.php may run. Other PHP files (web/partials/) are included by it.
+    <FilesMatch "\.(php|phtml|phar|inc)$">
+        Require all denied
+    </FilesMatch>
+    <Files "index.php">
+        Require all granted
+    </Files>
+
+    # Hidden files, documentation, backups and configuration fragments.
+    <FilesMatch "(^\.|\.(md|markdown|txt|log|bak|old|orig|swp|sql|ini|env|lock|dist|example|zip|tar|gz)$|~$)">
+        Require all denied
+    </FilesMatch>
+</IfModule>
+
+# Security headers for files Apache serves itself (CSS, JavaScript, images).
+# Pages get theirs from index.php (documented in docs/API_DESIGN.md), so they
+# are not repeated here: setting them twice sent duplicate headers and two
+# conflicting Referrer-Policy values.
+<IfModule mod_headers.c>
+    <FilesMatch "\.(css|js|mjs|map|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|json)$">
+        Header always set X-Content-Type-Options "nosniff"
+        Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    </FilesMatch>
+    # RC3: the JavaScript modules import each other without version numbers, so
+    # after an update a browser must not mix a cached old module with a new one.
+    # "no-cache" still caches, but asks the server first (a short 304 when the
+    # file did not change).
+    <FilesMatch "\.(css|js|mjs|json|svg)$">
+        Header always set Cache-Control "no-cache"
+    </FilesMatch>
+</IfModule>

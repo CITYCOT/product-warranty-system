@@ -1,0 +1,176 @@
+@startuml
+title Dammaanad - Warranty Management and Online Store Use Cases
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam actorStyle awesome
+
+actor "Visitor\n(not signed in)" as Visitor
+actor Customer
+actor Staff
+actor Manager
+actor Administrator
+
+Visitor <|-- Customer
+
+rectangle "Dammaanad Warranty System" {
+  usecase "Sign in / Sign out" as UCAuth
+  usecase "Assign / change / revoke user roles" as UCRoles
+  usecase "Register / update customer" as UCCustomer
+  usecase "Register / maintain product" as UCProduct
+  usecase "Verify IMEI / serial number" as UCIdentifier
+  usecase "Register warranty" as UCWarranty
+  usecase "Calculate warranty expiry" as UCExpiry
+  usecase "Search and verify warranty" as UCSearch
+  usecase "Verify warranty by QR" as UCQR
+  usecase "Submit claim" as UCSubmitClaim
+  usecase "Review claim\n(approve / reject)" as UCReviewClaim
+  usecase "Record claim decision\nand reason" as UCDecision
+  usecase "Manage repairs" as UCRepair
+  usecase "Request replacement" as UCRequestReplacement
+  usecase "Approve / reject replacement" as UCApproveReplacement
+  usecase "Finalize approved replacement" as UCFinalizeReplacement
+  usecase "View warranty reports" as UCReports
+  usecase "View dashboard / statistics" as UCDashboard
+}
+
+' Phase 6C-6H online store, point of sale and returns
+rectangle "Dammaanad Online Store" {
+  usecase "Browse, search and compare\nthe catalog" as UCBrowse
+  usecase "Keep a cart and wishlist" as UCCart
+  usecase "Register a customer account" as UCRegister
+  usecase "Confirm email address" as UCVerifyEmail
+  usecase "Check out\n(store pickup or delivery)" as UCCheckout
+  usecase "Reserve units while unpaid\n(24 h by default)" as UCReserve
+  usecase "Pay online (simulated:\nEVC Plus, ZAAD, eDahab)" as UCPayOnline
+  usecase "Cancel own online order\n(pending / confirmed)" as UCCancelOwn
+  usecase "View my orders" as UCMyOrders
+  usecase "View my devices and\nwarranty progress" as UCMyDevices
+  usecase "Manage delivery addresses" as UCAddresses
+  usecase "Request a return\n(return window after hand-over,\n7 days by default)" as UCRequestReturn
+  usecase "Link an in-store purchase\n(receipt code)" as UCLinkPurchase
+  usecase "Record in-store sale (POS)" as UCPos
+  usecase "Update order status" as UCOrderStatus
+  usecase "Record counter payment\n(simulated, incl. Pay at Store)" as UCCounterPayment
+  usecase "Cancel an unpaid order" as UCCancelUnpaid
+  usecase "Hand over devices" as UCHandOver
+  usecase "Activate sale warranty" as UCActivateWarranty
+  usecase "Issue purchase linking code" as UCLinkCode
+  usecase "Receive and inspect\nreturned device" as UCReceiveReturn
+  usecase "Exchange returned device" as UCExchange
+  usecase "Approve / reject discount\nabove 5%" as UCApproveDiscount
+  usecase "Approve / reject return" as UCApproveReturn
+  usecase "Refund (simulated)" as UCRefund
+  usecase "Cancel a paid order\n(simulated refund)" as UCCancelPaid
+  usecase "Decide account link review" as UCLinkReview
+  usecase "Decide on a returned unit\n(only a manager puts it back in stock)" as UCRestock
+  usecase "View sales reports" as UCSalesReports
+  usecase "Manage catalog\n(products, variants, prices, photos)" as UCCatalog
+  usecase "Manage store settings" as UCStoreSettings
+  usecase "Manage delivery zones" as UCZones
+  usecase "View orders, returns and\nlink reviews (read-only)" as UCViewStore
+}
+
+Customer --> UCAuth
+Customer --> UCSubmitClaim
+Customer --> UCQR
+Customer --> UCSearch
+Staff --> UCAuth
+Staff --> UCCustomer
+Staff --> UCProduct
+Staff --> UCIdentifier
+Staff --> UCWarranty
+Staff --> UCSearch
+Staff --> UCQR
+Staff --> UCSubmitClaim : assist where permitted
+Staff --> UCRepair
+Staff --> UCRequestReplacement
+Staff --> UCFinalizeReplacement
+Manager --> UCAuth
+Manager --> UCApproveReplacement
+Manager --> UCReports
+Manager --> UCDashboard
+Manager --> UCSearch
+Administrator --> UCAuth
+Administrator --> UCRoles
+Administrator --> UCReports
+
+Visitor --> UCBrowse
+Visitor --> UCCart
+Visitor --> UCRegister
+Visitor --> UCVerifyEmail
+Visitor --> UCQR
+Customer --> UCCheckout
+Customer --> UCPayOnline
+Customer --> UCCancelOwn
+Customer --> UCMyOrders
+Customer --> UCMyDevices
+Customer --> UCAddresses
+Customer --> UCRequestReturn
+Customer --> UCLinkPurchase
+Staff --> UCPos
+Staff --> UCOrderStatus
+Staff --> UCCounterPayment
+Staff --> UCCancelUnpaid
+Staff --> UCHandOver
+Staff --> UCLinkCode
+Staff --> UCReceiveReturn
+Staff --> UCExchange
+Staff --> UCRequestReturn : for a customer
+Manager --> UCApproveDiscount
+Manager --> UCApproveReturn
+Manager --> UCRefund
+Manager --> UCCancelPaid
+Manager --> UCLinkReview
+Manager --> UCRestock
+Manager --> UCSalesReports
+Manager --> UCCatalog
+Administrator --> UCCatalog
+Administrator --> UCStoreSettings
+Administrator --> UCZones
+Administrator --> UCSalesReports
+Administrator --> UCViewStore
+
+UCWarranty .> UCIdentifier : <<include>>
+UCWarranty .> UCExpiry : <<include>>
+UCReviewClaim .> UCDecision : <<include>>
+UCCheckout .> UCReserve : <<include>>
+UCHandOver .> UCActivateWarranty : <<include>>
+UCExchange .> UCActivateWarranty : <<include>>
+UCActivateWarranty .> UCExpiry : <<include>>
+note right of UCPayOnline
+  Payments are simulated (demonstration only).
+  No PIN, OTP, card or bank detail is accepted.
+  Pay at Store is recorded by staff at the counter.
+  Customers cannot pay or cancel in-store sales.
+end note
+note bottom of UCCheckout
+  Needs a confirmed email address. At most 3 unpaid
+  online orders per customer (default). Prices and
+  delivery fees are calculated by the server.
+end note
+note bottom of UCActivateWarranty
+  A warranty starts only when the unit is
+  paid for and handed over.
+end note
+note bottom of UCPos
+  Managers can also perform the staff store use cases:
+  POS sale, order status, counter payment, cancellation,
+  hand-over, linking code, receive / inspect, exchange,
+  and requesting a return for a customer.
+end note
+note right of UCQR
+  Public verification is privacy-limited.
+  The result must not expose customer
+  personal information. Invalid, unknown,
+  or revoked tokens are not valid.
+end note
+note bottom of UCFinalizeReplacement
+  Finalization is blocked until an authorized
+  manager has approved the request.
+end note
+note bottom of UCAuth
+  Protected operations require authentication
+  and API-enforced role authorization.
+end note
+@enduml

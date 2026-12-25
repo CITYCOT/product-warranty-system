@@ -53,3 +53,21 @@ coverage/
 *.db
 *.dump
 *.bak
+/stitch-reference/
+# TLS certificates and keys (Phase 5D: keep them outside the project; see docs/HTTPS_SETUP.md)
+*.crt
+*.cer
+*.csr
+*.p12
+*.pfx
+*.srl
+/deploy/certs/
+# Local archives and database backups (keep backups outside the project; migrations stay tracked)
+/Dammaanad-Phase3.zip.zip
+*_backup.sql
+
+# Phase 6B: product images uploaded through the catalog (web/uploads/.htaccess stays tracked)
+/web/uploads/products/
+
+# Phase 6K: private settings file (deployment template: deploy/settings.example.php)
+/config/settings.php

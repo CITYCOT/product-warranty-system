@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Postman collection replay</title>
+</head>
+<body>
+<pre id="log"></pre>
+<p id="summary">running</p>
+<script type="module">
+/*
+ * Replays postman/Dammaanad.postman_collection.json in a browser with a small
+ * subset of the Postman sandbox (pm.test, pm.expect, pm.response,
+ * pm.variables, pm.collectionVariables). Served ONLY by tests/postman_replay.php
+ * from the PHP built-in server that points at the disposable test database;
+ * variables (including run-only passwords) come from that server, never from
+ * this file.
+ *
+ * Counting follows the Postman Runner: one result per pm.test() call. An
+ * exception thrown by a script outside any pm.test() is reported as a script
+ * error, not as a test, and a request whose scripts register no pm.test() is
+ * listed as having no tests.
+ */
+const log = document.getElementById("log");
+const summary = document.getElementById("summary");
+let tests = 0;
+let passed = 0;
+let failed = 0;
+let skipped = 0;
+let errors = 0;
+class SkipAssertion extends Error {}
+const failures = [];
+const withoutTests = [];
+
+function write(line) {
+    log.textContent += line + "\n";
+}
+
+function deepEqual(a, b) {
+    return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function typeOf(value) {
+    if (Array.isArray(value)) return "array";
+    if (value === null) return "null";
+    return typeof value;
+}
+
+/* Short response excerpt for failure lines; session tokens are masked. */
+function excerpt(body) {
+    return String(body).replace(/("(?:csrfToken|opaqueToken)"\s*:\s*")[^"]*"/g, '$1***"').slice(0, 300);
+}
+
+function expect(actual) {
+    let negate = false;
+    const assert = (condition, message) => {
+        if (negate ? condition : !condition) throw new Error((negate ? "NOT " : "") + message);
+    };
+    const chain = {
+        eql: (expected) => assert(deepEqual(actual, expected), `expected ${JSON.stringify(actual)} to eql ${JSON.stringify(expected)}`),
+        include: (part) => assert(Array.isArray(actual) ? actual.includes(part) : String(actual).includes(part), `expected ${JSON.stringify(actual)} to include ${JSON.stringify(part)}`),
+        above: (n) => assert(actual > n, `expected ${actual} to be above ${n}`),
+        below: (n) => assert(actual < n, `expected ${actual} to be below ${n}`),
+        least: (n) => assert(actual >= n, `expected ${actual} to be at least ${n}`),
+        match: (pattern) => assert(pattern.test(String(actual)), `expected ${JSON.stringify(actual)} to match ${pattern}`),
+        property: (...args) => {
+            const [key] = args;
+            const has = actual !== null && typeof actual === "object" && key in actual;
+            if (args.length > 1) {
+                assert(has && deepEqual(actual[key], args[1]), `expected object to have property ${key} equal to ${JSON.stringify(args[1])}`);
+            } else {
+                assert(has, `expected object to have property ${key}`);
+            }
+        },
+        a: (type) => assert(typeOf(actual) === type, `expected ${typeOf(actual)} to be ${type}`),
+    };
+    chain.an = chain.a;
+    const proxy = new Proxy(chain, {
+        get(target, key) {
+            if (key === "not") { negate = !negate; return proxy; }
+            if (["to", "be", "have", "at", "that", "is"].includes(key)) return proxy;
+            if (!(key in target)) throw new Error(`postman_runner.html does not implement expect().${String(key)}`);
+            return target[key];
+        }
+    });
+    return proxy;
+}
+
+async function main() {
+    const env = await (await fetch("/__postman_env")).json();
+    const collection = await (await fetch("/lab3/postman/Dammaanad.postman_collection.json")).json();
+    const vars = new Map(collection.variable.map((v) => [v.key, String(v.value ?? "")]));
+    for (const [key, value] of Object.entries(env)) vars.set(key, String(value));
+    const substitute = (text) => String(text).replace(/\{\{([^}]+)\}\}/g, (match, name) => {
+        if (name === "$timestamp") return String(Math.floor(Date.now() / 1000));
+        if (name === "$guid") return crypto.randomUUID();
+        return vars.has(name) ? substitute(vars.get(name)) : match;
+    });
+    const requests = [];
+    const walk = (items, folder) => items.forEach((item) => item.item ? walk(item.item, item.name) : requests.push([folder, item]));
+    walk(collection.item, "");
+
+    let index = 0;
+    for (const [folder, item] of requests) {
+        index += 1;
+        let registered = 0;
+        const response = { code: 0, body: "", json: null };
+        const pm = {
+            variables: { get: (k) => vars.get(k) },
+            collectionVariables: { get: (k) => vars.get(k), set: (k, v) => vars.set(k, String(v)), unset: (k) => vars.delete(k) },
+            test: (name, fn) => {
+                registered += 1;
+                tests += 1;
+                try { fn(); passed += 1; write(`  PASS  ${index} ${item.name} :: ${name}`); }
+                catch (error) {
+                    if (error instanceof SkipAssertion) { skipped += 1; write(`  SKIP  ${index} ${item.name} :: ${name} :: ${error.message}`); return; }
+                    failed += 1;
+                    failures.push(`${index} ${item.name}`);
+                    write(`  FAIL  ${index} ${item.name} :: ${name} :: ${error.message}`);
+                    write(`        response ${response.code}: ${excerpt(response.body)}`);
+                }
+            },
+            expect,
+            response: {
+                get code() { return response.code; },
+                headers: { get: (name) => {
+                    // Browsers never expose Set-Cookie to scripts; tests/api_integration.php checks it.
+                    if (String(name).toLowerCase() === "set-cookie") throw new SkipAssertion("Set-Cookie is not readable in a browser");
+                    return response.headers?.get(name) ?? null;
+                } },
+                json: () => { if (response.json === null) response.json = JSON.parse(response.body); return response.json; },
+                text: () => response.body,
+                to: { have: { status: (code) => { if (response.code !== code) throw new Error(`expected status ${code}, got ${response.code}`); } } },
+            },
+        };
+        const run = (listen) => {
+            for (const event of item.event ?? []) {
+                if (event.listen !== listen) continue;
+                try {
+                    new Function("pm", event.script.exec.join("\n"))(pm);
+                } catch (error) {
+                    // Postman reports this as a script error, separately from test results.
+                    errors += 1;
+                    failures.push(`${index} ${item.name}`);
+                    write(`  ERROR ${index} ${item.name} :: ${listen} script :: ${error.message}`);
+                }
+            }
+        };
+        run("prerequest");
+        const request = item.request;
+        const headers = {};
+        for (const header of request.header ?? []) headers[header.key] = substitute(header.value);
+        const url = substitute(typeof request.url === "string" ? request.url : request.url.raw);
+        const init = { method: request.method, headers, credentials: "same-origin" };
+        if (request.body?.raw !== undefined) init.body = substitute(request.body.raw);
+        try {
+            const result = await fetch(url, init);
+            response.code = result.status;
+            response.body = await result.text();
+            response.headers = result.headers;
+        } catch (error) {
+            response.body = String(error);
+        }
+        write(`${index}. [${folder}] ${request.method} ${url.replace(/^https?:\/\/[^/]+/, "")} -> ${response.code}`);
+        run("test");
+        if (registered === 0) {
+            withoutTests.push(`${index} ${item.name}`);
+            write(`  NOTESTS ${index} ${item.name}`);
+        }
+    }
+    if (failures.length) write("Failed requests: " + [...new Set(failures)].join(" | "));
+    if (withoutTests.length) write("Requests without tests: " + withoutTests.join(" | "));
+    summary.textContent = `RESULT requests=${requests.length} tests=${tests} passed=${passed} skipped=${skipped} failed=${failed} errors=${errors} without_tests=${withoutTests.length}`;
+}
+
+main().catch((error) => { summary.textContent = "RESULT error " + error.message; });
+</script>
+</body>
+</html>

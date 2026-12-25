@@ -1,0 +1,37 @@
+# REST API. The project root .htaccess refuses everything; this folder is
+# re-opened for the front controller only.
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_authz_core.c>
+    Require all granted
+
+    # Only index.php may run; config/, controllers/, helpers/ and middleware/
+    # are libraries it includes. (Also covers Windows short 8.3 folder names,
+    # which the rewrite rule below cannot see.)
+    <FilesMatch "\.(php|phtml|phar|inc)$">
+        Require all denied
+    </FilesMatch>
+    <Files "index.php">
+        Require all granted
+    </Files>
+
+    # Hidden files and documentation.
+    <FilesMatch "(^\.|\.(md|txt|log|bak|old|orig|swp|sql|ini|env|lock|dist|example)$|~$)">
+        Require all denied
+    </FilesMatch>
+</IfModule>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /lab3/api/
+
+    RewriteRule ^(config|controllers|helpers|middleware)(/|$) - [F,L,NC]
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ index.php [QSA,L]
+</IfModule>
+
+# Security headers are sent by api/index.php on every API response
+# (nosniff, no-referrer, X-Frame-Options: DENY). They are not repeated here:
+# setting them twice sent duplicate headers.

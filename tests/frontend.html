@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Frontend helper tests</title>
+    <style>
+        body { margin: 24px; font: 14px/1.5 Consolas, monospace; background: #fff; color: #0f172a; }
+        .pass { color: #047857; }
+        .fail { color: #b91c1c; font-weight: bold; }
+    </style>
+</head>
+<body>
+<!--
+    Unit tests for the web frontend helpers. Open through Apache:
+    http://localhost/lab3/tests/frontend.html
+    No API calls are made; results are written to #results and to the title.
+-->
+<h1>Frontend helper tests</h1>
+<pre id="results">Running…</pre>
+<script>
+    // apiDownload needs an API base; no request reaches it (fetch is replaced in those tests).
+    window.DAMMAANAD_CONFIG = { apiBaseUrl: "/lab3/api/v1-unit-test" };
+</script>
+<script type="module">
+    import { ApiError, errorMessage } from "../web/assets/js/api.js";
+    import { applyLanguage, hasTranslation, t } from "../web/assets/js/i18n.js";
+    import { daysUntil, formatDate, formatImei, formatLongCode, initials, parseReference, productName, referenceNumber } from "../web/assets/js/format.js";
+    import { productImageKey } from "../web/assets/js/product-media.js";
+    import { extractVerificationToken } from "../web/assets/js/qr-scanner.js";
+    import { identifier, statusBadge } from "../web/assets/js/module-ui.js";
+
+    const lines = [];
+    let passed = 0;
+    let failed = 0;
+    function check(name, actual, expected) {
+        const ok = JSON.stringify(actual) === JSON.stringify(expected);
+        if (ok) passed++; else failed++;
+        lines.push(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : `  expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`}`);
+    }
+
+    try {
+        applyLanguage("en");
+
+        // Reference numbers
+        check("warranty reference", referenceNumber("warranty", 12), "W-000012");
+        check("claim reference", referenceNumber("claim", 5), "CLM-000005");
+        check("invalid reference id", referenceNumber("claim", 0), "—");
+        check("parse RPR-000012", parseReference("RPR-000012"), "12");
+        check("parse #7", parseReference("#7"), "7");
+        check("parse plain 14", parseReference(" 14 "), "14");
+        check("parse rejects text", parseReference("abc"), "");
+        check("parse rejects zero", parseReference("0"), "");
+
+        // Identifiers and names
+        check("IMEI grouping", formatImei("356789012340001"), "35 678901 234000 1");
+        check("invalid IMEI unchanged", formatImei("12345"), "12345");
+        check("long code grouping", formatLongCode("abcdefgh12"), "abcd efgh 12");
+        check("initials", initials("Aamina Maxamuud Warsame"), "AM");
+        check("initials empty", initials(""), "—");
+        check("product name", productName({ brand: "Samsung", model: "Galaxy A15" }), "Samsung Galaxy A15");
+        check("date format en", formatDate("2026-01-15"), "15 Jan 2026");
+        check("date format empty", formatDate(""), "—");
+        check("days until today", daysUntil(new Date().toISOString().slice(0, 10)) <= 1, true);
+
+        // Product imagery (seed catalogue and free-text categories)
+        const products = [
+            [{ sku: "PH-SAM-A15", model: "Galaxy A15", category: "Smartphone" }, "smartphone"],
+            [{ sku: "LT-HP-250G10", model: "250 G10", category: "Laptop" }, "laptop"],
+            [{ sku: "TB-SAM-A9", model: "Galaxy Tab A9", category: "Tablet" }, "tablet"],
+            [{ sku: "TV-TCL-P635", model: "P635 43-inch", category: "Television" }, "television"],
+            [{ sku: "AU-JBL-FLIP6", model: "Flip 6", category: "Audio", description: "Portable Bluetooth speaker" }, "speaker"],
+            [{ model: "WH-1000XM5", category: "Headphones" }, "headphones"],
+            [{ model: "Watch 6", category: "Smartwatches" }, "smartwatch"],
+            [{ model: "65W charger", category: "Accessories" }, "accessory"],
+            [{ model: "Phone charger", category: "Electronics" }, "accessory"],
+            [{ model: "Lab Device", category: "" }, "device"],
+            [{ model: "Galaxy", category: "Telefoon" }, "smartphone"],
+            [{ sku: "AU-X", model: "X", category: "Audio" }, "speaker"]
+        ];
+        for (const [record, expected] of products) {
+            check(`image for ${record.category || "(no category)"} ${record.model}`, productImageKey(record), expected);
+        }
+
+        // QR token extraction
+        const token = "a".repeat(32) + "0123456789abcdef".repeat(2);
+        check("bare token", extractVerificationToken(token), token);
+        check("token with spaces", extractVerificationToken(formatLongCode(token)), token);
+        check("uppercase token", extractVerificationToken(token.toUpperCase()), token);
+        check("token in link fragment", extractVerificationToken(`http://localhost/lab3/web/?page=verify#token=${token}`), token);
+        check("token in query", extractVerificationToken(`https://example.com/verify?token=${token}`), token);
+        check("short code rejected", extractVerificationToken("abc123"), "");
+        check("non-hex rejected", extractVerificationToken("z".repeat(64)), "");
+
+        // Error messages never expose server text
+        const secret = "SQLSTATE[23000] internal detail";
+        check("network error", errorMessage(new ApiError(0, "NETWORK_ERROR", secret), t), t("common.networkError"));
+        check("known code translated", errorMessage(new ApiError(409, "WARRANTY_OVERLAP", secret), t), t("error.WARRANTY_OVERLAP"));
+        check("unknown 409 generic", errorMessage(new ApiError(409, "SOMETHING_NEW", secret), t), t("common.status409"));
+        check("500 generic", errorMessage(new ApiError(500, "INTERNAL_ERROR", secret), t).includes("SQLSTATE"), false);
+        check("422 detail translated", errorMessage(new ApiError(422, "VALIDATION_FAILED", secret, [{ field: "email", code: "INVALID_EMAIL", message: secret }]), t), t("validation.code.INVALID_EMAIL"));
+        check("non-ApiError generic", errorMessage(new Error(secret), t).includes("SQLSTATE"), false);
+        for (const code of ["WARRANTY_NOT_ACTIVE", "OPEN_CLAIM_EXISTS", "CLAIM_NOT_ELIGIBLE", "REPAIR_ALREADY_OPEN", "REPLACEMENT_EXISTS", "REPLACEMENT_ITEM_UNAVAILABLE", "LAST_ADMINISTRATOR"]) {
+            check(`error.${code} translated`, hasTranslation(`error.${code}`), true);
+        }
+
+        // Shared UI pieces
+        const badge = statusBadge("in_repair");
+        check("badge class", badge.className, "status-badge status-in_repair");
+        check("badge text", badge.textContent, t("status.in_repair"));
+        check("unknown status badge", statusBadge("<b>x</b>").className, "status-badge status-unknown");
+        // Phase 2 additions
+        check("transferred status badge", statusBadge("transferred").className, "status-badge status-transferred");
+        check("transferred status text", statusBadge("transferred").textContent, "Transferred");
+        for (const code of ["ACCOUNT_ROLE_REQUIRED", "LOGIN_THROTTLED", "RATE_LIMITED", "SESSION_REVOKED", "MIGRATION_REQUIRED", "WARRANTY_TRANSFERRED", "CLAIM_HAS_OPEN_WORK", "REAUTHENTICATION_FAILED", "EMAIL_IN_USE", "CUSTOMER_ALREADY_LINKED", "CANNOT_DEACTIVATE_SELF", "SELF_RESET_NOT_ALLOWED"]) {
+            check(`error.${code} translated`, hasTranslation(`error.${code}`), true);
+        }
+        check("password policy detail translated", errorMessage(new ApiError(422, "VALIDATION_FAILED", secret, [{ field: "newPassword", code: "PASSWORD_TOO_SHORT", message: secret }]), t), t("validation.code.PASSWORD_TOO_SHORT"));
+        check("identifier stack", identifier({ imei: "356789012340001", serialNumber: "SN-1" }).textContent, "IMEI 35 678901 234000 1S/N SN-1");
+
+        // Somali translations
+        applyLanguage("so");
+        check("Somali revoked status", t("status.revoked"), "La buriyey");
+        // Phase 5B wording review: "Jooji" (stop) is the action of cancelling a repair, so the
+        // dialog's dismiss button uses "Ka noqo" (go back) and the two can no longer be confused.
+        check("Somali cancel (dismiss) is distinct from stopping a repair", [t("common.cancel"), /jooji/i.test(t("common.cancel"))], ["Ka noqo", false]);
+        check("Somali transferred status", t("status.transferred"), "La wareejiyey");
+        check("Somali roleless sign-in message", t("error.ACCOUNT_ROLE_REQUIRED") !== "error.ACCOUNT_ROLE_REQUIRED" && t("error.ACCOUNT_ROLE_REQUIRED").startsWith("Akoonkan"), true);
+        check("Somali error translated", errorMessage(new ApiError(409, "OPEN_CLAIM_EXISTS", secret), t) !== t("common.status409"), true);
+        applyLanguage("en");
+
+        // Phase 3: QR codes are generated locally and decode back to the same link.
+        const { qrSvg, qrPngBlob, safeVerificationUrl } = await import("../web/assets/js/qr-code.js");
+        const sampleToken = "0123456789abcdef".repeat(4);
+        const sampleUrl = `http://localhost/lab3/web/?page=verify#token=${sampleToken}`;
+        check("verification link accepted", safeVerificationUrl(sampleUrl), sampleUrl);
+        check("javascript: link rejected", safeVerificationUrl(`javascript:alert(1)#token=${sampleToken}`), "");
+        check("link without a valid token rejected", safeVerificationUrl("http://localhost/lab3/web/?page=verify#token=abc"), "");
+        const svg = qrSvg(sampleUrl, "QR");
+        check("QR is an SVG with modules", svg.tagName === "svg" && (svg.querySelector("path")?.getAttribute("d") ?? "").length > 100, true);
+        const png = await qrPngBlob(sampleUrl, 6);
+        const bitmap = await createImageBitmap(png);
+        const canvas = document.createElement("canvas");
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        canvas.getContext("2d").drawImage(bitmap, 0, 0);
+        await new Promise((resolve, reject) => {
+            const script = document.createElement("script");
+            script.src = "../web/assets/vendor/jsqr/jsQR.js";
+            script.onload = resolve;
+            script.onerror = reject;
+            document.head.append(script);
+        });
+        const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+        check("generated QR decodes back to the link (jsQR)", window.jsQR(pixels.data, pixels.width, pixels.height)?.data, sampleUrl);
+        check("decoded link yields the token", extractVerificationToken(sampleUrl), sampleToken);
+
+        // Phase 3: password policy mirror, CSV safety, chart empty state.
+        const { passwordChecks, passwordStrength } = await import("../web/assets/js/profile.js");
+        check("password policy: short fails", passwordChecks("abc", "a@b.c").find((rule) => rule.key === "length").ok, false);
+        check("password policy: email fails", passwordChecks("person@example.test", "person@example.test").find((rule) => rule.key === "email").ok, false);
+        check("password policy: low variety fails", passwordChecks("aaaaaaaaaaaa", "x@y.z").find((rule) => rule.key === "variety").ok, false);
+        check("password policy: good password passes", passwordChecks("Kalluun-Badda-2026", "x@y.z").every((rule) => rule.ok), true);
+        check("password strength strong", passwordStrength("Kalluun-Badda-2026").level, "strong");
+        check("password strength weak", passwordStrength("aaaaaaaaaa").level, "weak");
+        const { csvText } = await import("../web/assets/js/reports.js");
+        check("CSV neutralises formulas and quotes", csvText(["A"], [["=SUM(1)"], ['say "hi"']]), '"A"\r\n"\'=SUM(1)"\r\n"say ""hi"""');
+        const { monthlyBarChart, distributionChart } = await import("../web/assets/js/charts.js");
+        check("monthly chart empty state", monthlyBarChart([{ month: "2026-01", warranties: 0 }], [{ key: "warranties", label: "W", tone: "tone-emerald" }]).querySelector(".chart-empty") !== null, true);
+        check("monthly chart draws bars", monthlyBarChart([{ month: "2026-01", warranties: 3 }], [{ key: "warranties", label: "W", tone: "tone-emerald" }]).querySelectorAll("rect.chart-bar").length, 1);
+        check("distribution chart shares", distributionChart([{ label: "A", value: 1, tone: "tone-emerald" }, { label: "B", value: 3, tone: "tone-amber" }]).textContent.includes("75%"), true);
+        const { availabilityLabel } = await import("../web/assets/js/pickers.js");
+        check("availability label", availabilityLabel("in_stock"), "In stock");
+        const { roleLabel } = await import("../web/assets/js/users.js");
+        check("role label for no role", roleLabel(null), "No role");
+
+        // ---- Phase 4 regression tests ----
+        const mui = await import("../web/assets/js/module-ui.js");
+        // Product catalog bug: a DOM node passed as a link label was shown as "[object HTMLSpanElement]".
+        const labelNode = document.createElement("span");
+        labelNode.textContent = "Samsung Galaxy A15";
+        const nodeLink = mui.link("?page=module&module=products&id=1", labelNode, "product-link");
+        check("link() appends a DOM node label instead of stringifying it", nodeLink.textContent, "Samsung Galaxy A15");
+        check("link() with a node label keeps the node", nodeLink.firstChild === labelNode, true);
+        check("link() keeps href and class with a node label", `${nodeLink.getAttribute("href")}|${nodeLink.className}`, "?page=module&module=products&id=1|product-link");
+        check("link() with a text label is unchanged", mui.link("#x", "Open").outerHTML, '<a class="text-link" href="#x">Open</a>');
+        check("node() never interprets markup in text", mui.node("p", "", "<img src=x onerror=alert(1)>").querySelector("img"), null);
+        check("node() accepts arrays of text and nodes", mui.node("p", "", ["A ", labelNode.cloneNode(true), " B"]).textContent, "A Samsung Galaxy A15 B");
+        check("node() ignores plain objects instead of showing [object Object]", mui.node("p", "", { a: 1 }).textContent, "");
+        check("button() accepts a node label", mui.button(labelNode.cloneNode(true)).textContent, "Samsung Galaxy A15");
+        const { productCell } = await import("../web/assets/js/records.js");
+        const catalogRow = mui.link("?id=1", productCell({ brand: "OPPO", model: "A58", category: "Smartphone", sku: "PH-OPP-A58" }, { meta: false }), "product-link");
+        check("catalog product link shows the product name", catalogRow.querySelector(".product-table-name")?.textContent, "OPPO A58");
+        check("catalog product link has an image", catalogRow.querySelector("img") !== null, true);
+        check("catalog product link does not repeat category and SKU", catalogRow.textContent.includes("PH-OPP-A58"), false);
+        check("catalog product link never shows [object …]", /\[object/.test(catalogRow.textContent), false);
+        const busy = mui.button("");
+        busy.append(document.createElement("svg"), document.createTextNode("Save"));
+        mui.setBusy(busy, true);
+        check("setBusy disables and shows progress", busy.disabled && busy.getAttribute("aria-busy") === "true", true);
+        mui.setBusy(busy, false);
+        check("setBusy restores the original child nodes", busy.childNodes.length === 2 && busy.textContent === "Save" && !busy.disabled, true);
+        const copyable = mui.copyableIdentifier("SN-VERY-LONG-SERIAL-0000000001", "serial");
+        check("copyable identifier keeps the full value in a tooltip", copyable.querySelector(".copyable-value").title, "SN-VERY-LONG-SERIAL-0000000001");
+        check("copyable identifier has a labelled copy button", copyable.querySelector("button").getAttribute("aria-label"), "Copy serial SN-VERY-LONG-SERIAL-0000000001");
+        check("copyable identifier shows a dash for empty values", mui.copyableIdentifier(null).textContent, "—");
+        // Filter reset control.
+        const filterForm = document.createElement("form");
+        filterForm.innerHTML = '<input name="q" type="search"><select name="status"><option value="">All</option><option value="active">Active</option></select><button type="submit">Search</button>';
+        document.body.append(filterForm);
+        let submits = 0;
+        filterForm.addEventListener("submit", (event) => { event.preventDefault(); submits++; });
+        mui.attachFilterReset(filterForm);
+        const resetButton = filterForm.querySelector(".filter-reset");
+        check("filter reset is hidden while no filter is set", resetButton.hidden, true);
+        filterForm.elements.q.value = "abc";
+        filterForm.elements.status.value = "active";
+        filterForm.dispatchEvent(new Event("input"));
+        check("filter reset counts active filters", resetButton.hidden === false && resetButton.textContent.includes("(2)"), true);
+        resetButton.click();
+        check("filter reset clears fields and searches again", filterForm.elements.q.value === "" && filterForm.elements.status.value === "" && submits === 1, true);
+        filterForm.remove();
+
+        // Somali date formatting does not depend on browser locale data.
+        const fmt = await import("../web/assets/js/format.js");
+        applyLanguage("so");
+        check("Somali long date", fmt.formatDate("2026-01-15", { month: "long" }), "15 Janaayo 2026");
+        check("Somali long date December", fmt.formatDate("2026-12-23", { month: "long" }), "23 Diseembar 2026");
+        check("Somali short date", fmt.formatDate("2026-05-04"), "4 Maj 2026");
+        // API date-times are UTC; the expected text is that moment in this machine's local time.
+        const pad2 = (n) => String(n).padStart(2, "0");
+        const localText = (utc, months) => `${utc.getDate()} ${months[utc.getMonth()]} ${utc.getFullYear()}, ${pad2(utc.getHours())}:${pad2(utc.getMinutes())}`;
+        const moment = new Date(Date.UTC(2026, 2, 9, 14, 5));
+        check("Somali date and time (UTC shown as local time)", fmt.formatDateTime("2026-03-09 14:05:00"), localText(moment, fmt.somaliMonthsShort));
+        check("Somali month label", fmt.formatMonth(new Date(2026, 7, 1), { long: true }), "Ogost 2026");
+        check("Somali weekday heading", fmt.formatLongDate(new Date(2026, 11, 23)), "Arbaco, 23 Diseembar 2026");
+        const chartsSo = await import("../web/assets/js/charts.js");
+        check("Somali chart axis month", chartsSo.monthLabel("2026-09"), "Seb 26");
+        applyLanguage("en");
+        check("English date unchanged", fmt.formatDate("2026-01-15"), "15 Jan 2026");
+        check("English September is always Sep", fmt.formatDate("2026-09-03"), "3 Sep 2026");
+        check("English month label", fmt.formatMonth(new Date(2026, 8, 1)), "Sep 2026");
+        const englishShort = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        check("English date and time (UTC shown as local time)", fmt.formatDateTime("2026-03-09 14:05:00"), localText(moment, englishShort));
+        const lateEvening = new Date(Date.UTC(2026, 11, 23, 22, 30));
+        check("a late-evening UTC time moves to the correct local day", fmt.formatDateTime("2026-12-23 22:30:00"), localText(lateEvening, englishShort));
+        check("a plain date is a calendar day and never shifts", fmt.formatDate("2026-12-23"), "23 Dec 2026");
+        check("English long heading", fmt.formatLongDate(new Date(2026, 11, 23)), "Wednesday, 23 December 2026");
+        check("number formatting groups thousands", fmt.formatNumber(12345), "12,345");
+        check("number formatting refuses non-numbers", fmt.formatNumber("abc"), "—");
+        check("number formatting refuses null", fmt.formatNumber(null), "—");
+        check("compact numbers for chart axes", [fmt.formatCompactNumber(950), fmt.formatCompactNumber(1200), fmt.formatCompactNumber(25000), fmt.formatCompactNumber(2500000)].join(" "), "950 1.2k 25k 2.5M");
+        check("date formatting never shows Invalid Date", fmt.formatDate("not a date"), "—");
+
+        // Charts keep the whole period, mark empty months and describe the data in text.
+        const series = [{ key: "warranties", label: "Warranties", tone: "tone-emerald" }];
+        const rows = Array.from({ length: 12 }, (_, index) => ({ month: `2026-${String(index + 1).padStart(2, "0")}`, warranties: index === 11 ? 7 : 0 }));
+        const chart = chartsSo.monthlyBarChart(rows, series, { ranges: [6] });
+        check("chart keeps every month of the period", chart.querySelectorAll(".chart-month").length, 12);
+        check("chart marks months without records", chart.querySelectorAll(".chart-zero").length, 11);
+        check("chart shows the value on the bar", chart.querySelector(".chart-value")?.textContent, "7");
+        check("chart has a text summary", /11 of 12 months had no records/.test(chart.querySelector(".chart-summary")?.textContent ?? ""), true);
+        check("chart months are keyboard focusable with a label", chart.querySelector(".chart-month")?.getAttribute("tabindex") === "0" && /January 2026/.test(chart.querySelector(".chart-month")?.getAttribute("aria-label") ?? ""), true);
+        chart.querySelector(".chart-period-button").click();
+        check("period switch only filters the returned months", chart.querySelectorAll(".chart-month").length, 6);
+
+        // Claim next step follows the role policy.
+        const { claimNextStep } = await import("../web/assets/js/service.js");
+        check("next step: submitted claim asks staff to decide", claimNextStep({ status: "submitted", repairs: [], replacements: [], allowedTransitions: [] }, "staff")?.target, "#claimDecision");
+        check("next step: customers get no staff action", claimNextStep({ status: "submitted", repairs: [], replacements: [] }, "customer"), null);
+        check("next step: administrators get no action", claimNextStep({ status: "submitted", repairs: [], replacements: [] }, "administrator"), null);
+        check("next step: pending replacement asks the manager", claimNextStep({ status: "approved", repairs: [], replacements: [{ id: 4, status: "pending" }] }, "manager")?.href, "?page=module&module=replacements&id=4");
+        check("next step: staff wait for the manager", claimNextStep({ status: "approved", repairs: [], replacements: [{ id: 4, status: "pending" }] }, "staff")?.waiting, true);
+        check("next step: approved replacement asks staff to finalize", /Finalize/.test(claimNextStep({ status: "approved", repairs: [], replacements: [{ id: 4, status: "approved" }] }, "staff")?.label ?? ""), true);
+        check("next step: finished repair asks to resolve", claimNextStep({ status: "in_repair", repairs: [{ id: 1, status: "completed" }], replacements: [], allowedTransitions: ["resolved", "closed"] }, "manager")?.target, "#claimFinish");
+
+        // New API error codes have translations in both languages.
+        for (const code of ["PASSWORD_CHANGE_REQUIRED", "CUSTOMER_LINK_CONFLICT"]) {
+            check(`error.${code} translated (English)`, hasTranslation(`error.${code}`), true);
+            applyLanguage("so");
+            check(`error.${code} translated (Somali)`, hasTranslation(`error.${code}`) && t(`error.${code}`) !== t(`error.${code}`.replace(/./, "x")), true);
+            applyLanguage("en");
+        }
+        check("CUSTOMER_LINK_REQUIRED detail is friendly", errorMessage(new ApiError(422, "VALIDATION_FAILED", "x", [{ field: "customerId", code: "CUSTOMER_LINK_REQUIRED", message: "raw" }]), t), "Choose the customer record this account belongs to.");
+        check("PASSWORD_CHANGE_REQUIRED is friendly", errorMessage(new ApiError(403, "PASSWORD_CHANGE_REQUIRED", "raw"), t).startsWith("Choose a new password"), true);
+
+        // ---- Phase 5A regression tests ----
+        check("countText singular", fmt.countText(1, "day", "days"), "1 day");
+        check("countText plural", fmt.countText(2, "replacement", "replacements"), "2 replacements");
+        check("countText zero is plural", fmt.countText(0, "claim", "claims"), "0 claims");
+        check("countText thousands", fmt.countText(1200, "day", "days"), "1,200 days");
+        check("countText unknown value", fmt.countText(undefined, "day", "days"), "— days");
+        const { summaryPresets } = await import("../web/assets/js/reports.js");
+        const presets = summaryPresets(new Date(2026, 11, 23));
+        check("report presets cover this month, 3 months, this year, 12 months", presets.map((preset) => `${preset.range.from}..${preset.range.to}`).join(" "), "2026-12-01..2026-12-23 2026-10-01..2026-12-23 2026-01-01..2026-12-23 2026-01-01..2026-12-23");
+        check("report presets cross the year boundary", summaryPresets(new Date(2027, 1, 10))[1].range.from, "2026-12-01");
+        const svc = await import("../web/assets/js/service.js");
+        check("repair next step: requested repair asks staff to update it", svc.repairNextStep({ status: "requested" }, "staff")?.target, "#repairUpdateForm");
+        check("repair next step: completed repair points to the claim", svc.repairNextStep({ status: "completed", claimStatus: "in_repair", claimId: 7 }, "manager")?.href, "?page=module&module=claims&id=7");
+        check("repair next step: administrators have no action", svc.repairNextStep({ status: "requested" }, "administrator"), null);
+        check("repair next step: customer sees a waiting note without an action", Boolean(svc.repairNextStep({ status: "in_progress" }, "customer")?.waiting) && !svc.repairNextStep({ status: "in_progress" }, "customer")?.label, true);
+        check("repair next step: finished repair needs nothing from the customer", svc.repairNextStep({ status: "completed" }, "customer"), null);
+        check("replacement next step: manager decides pending requests", svc.replacementNextStep({ status: "pending", claimId: 2 }, "manager")?.target, "#replacementDecision");
+        check("replacement next step: staff wait on pending requests", svc.replacementNextStep({ status: "pending", claimId: 2 }, "staff")?.waiting, true);
+        check("replacement next step: staff issue approved units", svc.replacementNextStep({ status: "approved", claimId: 2 }, "staff")?.target, "#replacementFinalizeCard");
+        check("replacement next step: manager cannot finalize", svc.replacementNextStep({ status: "approved", claimId: 2 }, "manager")?.target, undefined);
+        check("replacement next step: rejected request points staff to the claim", svc.replacementNextStep({ status: "rejected", claimId: 2 }, "staff")?.href, "?page=module&module=claims&id=2");
+        check("replacement next step: finalized needs no action", svc.replacementNextStep({ status: "finalized", claimId: 2 }, "staff"), null);
+        // Phase 5B: an open repair on the claim blocks finalization.
+        const blocked = svc.replacementNextStep({ status: "approved", claimId: 2 }, "staff", { id: 5, status: "requested" });
+        check("replacement next step: open repair sends staff to the repair, not the form", [blocked?.href, blocked?.target], ["?page=module&module=repairs&id=5", undefined]);
+        check("replacement next step: open repair is named by its reference", /RPR-000005/.test(blocked?.text ?? "") && /Complete or cancel/.test(blocked?.text ?? ""), true);
+        const managerBlocked = svc.replacementNextStep({ status: "approved", claimId: 2 }, "manager", { id: 5, status: "in_progress" });
+        check("replacement next step: manager waits for the repair, with no action", [managerBlocked?.waiting, managerBlocked?.label, /RPR-000005/.test(managerBlocked?.text ?? "")], [true, undefined, true]);
+        check("replacement next step: customers are not told about internal repairs", svc.replacementNextStep({ status: "approved", claimId: 2 }, "customer", { id: 5, status: "requested" })?.text?.includes("RPR-"), false);
+        check("replacement next step: a pending request ignores the repair", svc.replacementNextStep({ status: "pending", claimId: 2 }, "manager", { id: 5, status: "requested" })?.target, "#replacementDecision");
+        check("replacement next step: no open repair keeps the completion form", svc.replacementNextStep({ status: "approved", claimId: 2 }, "staff", null)?.target, "#replacementFinalizeCard");
+        check("Somali and English explain the open-repair refusal", [hasTranslation("error.OPEN_REPAIR_EXISTS"), t("error.OPEN_REPAIR_EXISTS").length > 20], [true, true]);
+
+        // Phase 5B: server validation details are tied to their fields.
+        const muiA11y = await import("../web/assets/js/module-ui.js");
+        const form = document.createElement("form");
+        const imeiField = muiA11y.createField({ label: "IMEI", name: "imei", help: "15 digits" });
+        const slot = document.createElement("div");
+        form.append(imeiField.wrapper, slot);
+        document.body.append(form);
+        muiA11y.appendError(slot, new ApiError(422, "VALIDATION_FAILED", "secret", [{ field: "imei", code: "INVALID_FORMAT", message: "secret" }, { field: "unknownField", code: "REQUIRED", message: "secret" }]));
+        const described = (imeiField.control.getAttribute("aria-describedby") ?? "").split(" ");
+        check("422 marks the matching field invalid", imeiField.control.getAttribute("aria-invalid"), "true");
+        check("the field's own message is linked and kept with its help text", [described.includes(imeiField.error.id), described.includes(`${imeiField.control.id}-help`), imeiField.error.textContent.length > 0, imeiField.error.textContent.includes("secret")], [true, true, true, false]);
+        check("focus moves to the first invalid field", document.activeElement === imeiField.control, true);
+        imeiField.control.dispatchEvent(new Event("input"));
+        check("editing the field clears the server error", [imeiField.control.hasAttribute("aria-invalid"), imeiField.error.textContent, (imeiField.control.getAttribute("aria-describedby") ?? "").includes(imeiField.error.id)], [false, "", false]);
+        muiA11y.appendError(slot, new ApiError(409, "WARRANTY_OVERLAP", "secret"));
+        check("business errors (409) mark no field", imeiField.control.hasAttribute("aria-invalid"), false);
+        form.remove();
+        const stacked = mui.table(["Person", "Role", ""], [["Amina", "Staff", "Manage"]], "none");
+        const cells = [...stacked.querySelectorAll("td")];
+        check("table cells carry their column heading for phone layout", cells.map((cell) => cell.dataset.label ?? "").join("|"), "Person|Role|");
+        check("table uses the stacking class", stacked.querySelector("table").classList.contains("data-table-stack"), true);
+        const sized = chartsSo.monthlyBarChart([{ month: "2026-11", warranties: 2 }, { month: "2026-12", warranties: 5 }], series);
+        const sizedSvg = sized.querySelector("svg.chart-svg");
+        check("chart is drawn in CSS pixels (width attribute matches the view box)", sizedSvg?.getAttribute("width") === sizedSvg?.getAttribute("viewBox")?.split(" ")[2], true);
+        check("chart keeps a fixed height", sizedSvg?.getAttribute("height"), "220");
+        const tickChart = chartsSo.monthlyBarChart([{ month: "2026-12", warranties: 21 }], series);
+        check("chart axis uses whole-number ticks", [...tickChart.querySelectorAll("text.chart-axis")].map((label) => label.textContent).filter((label) => /^\d+$/.test(label)).join(","), "0,5,10,15,20,25");
+
+        // RC2: the chart box (<chart-frame>) draws the chart at its own width as soon as it is
+        // attached, follows later size changes, and stops observing when it leaves the page.
+        const waitUntil = async (condition, ms = 3000) => {
+            const end = Date.now() + ms;
+            while (Date.now() < end) {
+                if (condition()) return true;
+                await new Promise((resolve) => setTimeout(resolve, 25));
+            }
+            return condition();
+        };
+        const chartHost = document.createElement("div");
+        chartHost.style.width = "700px";
+        document.body.append(chartHost);
+        const live = chartsSo.monthlyBarChart([{ month: "2026-11", warranties: 2 }, { month: "2026-12", warranties: 5 }], series);
+        const liveFrame = live.querySelector("chart-frame.chart-scroll");
+        const liveWidth = () => live.querySelector("svg.chart-svg")?.getAttribute("width");
+        check("chart box is a chart-frame element", Boolean(liveFrame), true);
+        Object.assign(liveFrame.style, { display: "block", overflowX: "auto" }); // the app.css rules (not loaded here)
+        live.style.margin = "0"; // app.css: .chart { margin: 0; } (a figure has 40px side margins by default)
+        check("a chart not yet on the page is drawn at the fallback width", liveWidth(), "640");
+        chartHost.append(live);
+        check("the chart is redrawn at its box's width as soon as it is attached", liveWidth(), "700");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        let chartRedraws = 0;
+        const drawChart = liveFrame.drawAt;
+        liveFrame.drawAt = (width) => { chartRedraws += 1; drawChart(width); };
+        liveFrame.fit();
+        liveFrame.fit();
+        check("an unchanged width does not redraw the chart", chartRedraws, 0);
+        chartHost.style.width = "520px";
+        check("the chart follows a narrower box", await waitUntil(() => liveWidth() === "520"), true);
+        check("one size change redraws the chart once", chartRedraws, 1);
+        chartHost.style.width = "300px";
+        check("below 440px the chart keeps 440px", await waitUntil(() => liveWidth() === "440"), true);
+        check("a narrow box scrolls the chart sideways", liveFrame.scrollWidth > liveFrame.clientWidth, true);
+        chartHost.style.display = "none";
+        chartHost.style.width = "800px";
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        check("a hidden box keeps its drawing", liveWidth(), "440");
+        chartHost.style.display = "block";
+        check("a hidden box is redrawn when it is shown", await waitUntil(() => liveWidth() === "800"), true);
+        let observerStopped = false;
+        const stopObserver = liveFrame.observer.disconnect.bind(liveFrame.observer);
+        liveFrame.observer.disconnect = () => { observerStopped = true; stopObserver(); };
+        chartHost.remove();
+        check("the size observer stops when the chart leaves the page", observerStopped, true);
+        const otherHost = document.createElement("div");
+        otherHost.style.width = "600px";
+        document.body.append(otherHost);
+        otherHost.append(live);
+        check("a chart moved to another box is redrawn at once", liveWidth(), "600");
+        check("the chart months stay keyboard focusable after a redraw", live.querySelectorAll(".chart-month[tabindex='0'][aria-label]").length, 2);
+        otherHost.remove();
+        check("repair next step: open repair on a resolved claim asks to finish it", /already resolved/.test(svc.repairNextStep({ status: "requested", claimStatus: "resolved", claimId: 2 }, "staff")?.text ?? ""), true);
+
+        // Phase 5C: IMEI check digit, notifications, recovery link handling, translations.
+        applyLanguage("en");
+        const fmt5c = await import("../web/assets/js/format.js");
+        check("IMEI check digit: valid numbers accepted", ["490154203237518", "356789012340004", "012345678901237"].map(fmt5c.imeiCheckDigitValid), [true, true, true]);
+        check("IMEI check digit: wrong digit, wrong length and letters refused", ["490154203237517", "356789012340001", "49015420323751", "4901542032375180", "49015420323751X", "", null].map(fmt5c.imeiCheckDigitValid), [false, false, false, false, false, false, false]);
+        const notes = await import("../web/assets/js/notifications.js");
+        const reminder = (daysLeft) => notes.describeNotification({ type: "warranty.expiry_reminder", category: "reminder", params: { warrantyId: 3, product: "Samsung Galaxy A15", expiresOn: "2027-01-23", daysLeft } }, "customer");
+        check("reminder title: days left (English)", [reminder(30).title, reminder(1).title, reminder(0).title], ["Warranty ends in 30 days", "Warranty ends in 1 day", "Warranty ends today"]);
+        check("reminder body names the product, reference and date", reminder(7).body, "Samsung Galaxy A15 (W-000003) is covered until 23 Jan 2027. If it has a fault, submit a claim before then.");
+        const claimNote = notes.describeNotification({ type: "claim.status_changed", category: "claim", params: { claimId: 12, product: "Phone <b>X</b>", status: "rejected", reason: "No fault found" } }, "customer");
+        check("claim status notice: title and rejection reason", [claimNote.title, claimNote.body], ["Claim CLM-000012: Rejected", "Your claim for Phone <b>X</b> was not approved. Reason: No fault found"]);
+        const staffDecision = notes.describeNotification({ type: "replacement.decided", category: "replacement", params: { replacementId: 4, claimId: 2, product: "Tab", decision: "approved", coverageReview: true } }, "staff");
+        check("replacement approved without coverage asks for review", /needs? review|must review/.test(staffDecision.body), true);
+        const unknownNote = notes.describeNotification({ type: "future.type", category: "system", params: {} }, "staff");
+        check("unknown notice types get a neutral text", unknownNote.title, "Notification");
+        check("security notice by method", notes.describeNotification({ type: "security.password_changed", category: "security", params: { method: "recovery" } }, "staff").body.startsWith("It was changed with a reset link"), true);
+        check("links: warranty for customer and staff", [notes.notificationLink({ entityType: "warranty", entityId: 9, category: "warranty" }, "customer"), notes.notificationLink({ entityType: "warranty", entityId: 9, category: "warranty" }, "staff")], ["?page=module&module=my-warranties&id=9", "?page=module&module=warranty-lookup&id=9"]);
+        check("links: claim for customer and manager", [notes.notificationLink({ entityType: "claim", entityId: 2 }, "customer"), notes.notificationLink({ entityType: "claim", entityId: 2 }, "manager")], ["?page=module&module=claim-tracking&id=2", "?page=module&module=claims&id=2"]);
+        check("links: account notices open users only for administrators; security opens the profile", [notes.notificationLink({ entityType: "user", entityId: 5, category: "account" }, "administrator"), notes.notificationLink({ entityType: "user", entityId: 5, category: "account" }, "staff"), notes.notificationLink({ entityType: "user", entityId: 5, category: "security" }, "staff")], ["?page=module&module=users-and-roles&id=5", "", "?page=module&module=profile"]);
+        check("links: notices without a record have no link", notes.notificationLink({ entityType: null, entityId: null, category: "system" }, "administrator"), "");
+        const now = new Date("2026-12-24T12:00:00Z");
+        check("relative time", ["2026-12-24 11:59:40", "2026-12-24 11:55:00", "2026-12-24 09:00:00", "2026-12-23 08:00:00", "2026-12-20 12:00:00", "2026-11-01 12:00:00"].map((value) => notes.relativeTime(value, now)), ["Just now", "5 min ago", "3 h ago", "Yesterday", "4 days ago", "1 Nov 2026"]);
+        applyLanguage("so");
+        check("reminder title: Somali counted plural", [reminder(7).title, reminder(1).title, reminder(0).title], ["Dammaanaddu waxay dhammaanaysaa 7 maalmood kadib", "Dammaanaddu waxay dhammaanaysaa 1 maalin kadib", "Dammaanaddu maanta ayay dhammaanaysaa"]);
+        check("relative time (Somali)", notes.relativeTime("2026-12-24 09:00:00", now), "3 saacadood kahor");
+        applyLanguage("en");
+        const { takeResetToken } = await import("../web/assets/js/recovery.js");
+        const replaced = [];
+        const fakeHistory = { replaceState: (state, title, url) => replaced.push(url) };
+        const resetToken = "A".repeat(20) + "b_-" + "9".repeat(20);
+        check("reset link: token read from the fragment", takeResetToken({ hash: `#token=${resetToken}`, pathname: "/lab3/web/" }, fakeHistory), resetToken);
+        check("reset link: fragment removed from the address bar and history", replaced, ["/lab3/web/?page=reset-password"]);
+        check("reset link: malformed token ignored (and still removed)", [takeResetToken({ hash: "#token=short", pathname: "/w/" }, fakeHistory), replaced.length], ["", 2]);
+        check("reset link: no fragment, no history change", [takeResetToken({ hash: "", pathname: "/w/" }, fakeHistory), replaced.length], ["", 2]);
+        for (const key of ["login.forgotPassword", "recovery.title", "recovery.sentBody", "reset.title", "reset.invalidTitle", "reset.successBody", "nav.notifications", "error.RESET_LINK_INVALID", "error.RECOVERY_THROTTLED", "error.COVERAGE_REVIEW_REQUIRED", "validation.code.INVALID_CHECK_DIGIT", "validation.code.MANDATORY_NOTIFICATION"]) {
+            applyLanguage("so");
+            const somali = t(key);
+            applyLanguage("en");
+            check(`Phase 5C text in English and Somali: ${key}`, hasTranslation(key) && somali !== key && somali !== t(key), true);
+        }
+        check("recovery and reset errors are translated", [errorMessage(new ApiError(410, "RESET_LINK_INVALID", ""), t), errorMessage(new ApiError(422, "VALIDATION_FAILED", "", [{ field: "imei", code: "INVALID_CHECK_DIGIT" }]), t)], ["This password reset link is invalid, has already been used or has expired. Request a new link.", "The IMEI check digit is not valid. Check the number on the device (dial *#06#) or its box."]);
+
+        // Phase 5D: CSV cells, notice times and groups, streamed downloads, scanner steps, translations.
+        applyLanguage("en");
+        const reportsModule = await import("../web/assets/js/reports.js");
+        check("CSV: formula-looking text is stored as text; quotes doubled; line breaks kept inside the cell", reportsModule.csvText(["Customer", "Note"], [["=SUM(A1)", "He said \"hi\"\nthen left"], ["+252 61", "-5"], ["@cmd", null], ["Cabdi, Xasan – ✓", 0]]), "\"Customer\",\"Note\"\r\n\"'=SUM(A1)\",\"He said \"\"hi\"\"\nthen left\"\r\n\"'+252 61\",\"'-5\"\r\n\"'@cmd\",\"\"\r\n\"Cabdi, Xasan – ✓\",\"0\"");
+        const utcStamp = (date) => date.toISOString().slice(0, 19).replace("T", " ");
+        const localNoon = new Date(2026, 11, 24, 12, 0, 0);
+        const daysBefore = (days, hour = 9) => utcStamp(new Date(2026, 11, 24 - days, hour, 30, 0));
+        check("notice groups follow the local calendar: today, yesterday, this week, older", [daysBefore(0, 1), daysBefore(1, 23), daysBefore(1, 0), daysBefore(6), daysBefore(7), daysBefore(40), "not a date"].map((value) => notes.noticeGroup(value, localNoon)), ["today", "yesterday", "yesterday", "week", "older", "older", "older"]);
+        check("centre time: relative time and the local clock", notes.centreTime(utcStamp(new Date(2026, 11, 24, 11, 55, 0)), localNoon), "5 min ago · 11:55");
+        check("centre time: older than a week shows the full local date and time", notes.centreTime(daysBefore(10), localNoon), "14 Dec 2026, 09:30");
+        check("relative time: older notices use the local calendar date (no UTC day shift)", notes.relativeTime(utcStamp(new Date(2026, 10, 1, 0, 30, 0)), localNoon), formatDate(new Date(2026, 10, 1, 0, 30, 0)));
+        check("centre time: invalid value gives no text", notes.centreTime("", localNoon), "");
+        applyLanguage("so");
+        check("centre time (Somali)", notes.centreTime(utcStamp(new Date(2026, 11, 24, 11, 55, 0)), localNoon), "5 daqiiqo kahor · 11:55");
+        applyLanguage("en");
+
+        const { apiDownload } = await import("../web/assets/js/api.js");
+        const realFetch = window.fetch;
+        const streamOf = (chunks, failAfter = -1) => new ReadableStream({
+            start(controller) {
+                chunks.forEach((chunk, index) => {
+                    if (index === failAfter) controller.error(new TypeError("network lost"));
+                    else if (failAfter < 0 || index < failAfter) controller.enqueue(new TextEncoder().encode(chunk));
+                });
+                if (failAfter < 0) controller.close();
+            }
+        });
+        const csvHeaders = { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": "attachment; filename=\"dammaanad-active-warranties_all-dates_20261224-090000Z.csv\"", "X-Export-Row-Count": "2" };
+        const requested = [];
+        try {
+            window.fetch = async (url, init) => {
+                requested.push([url, init.credentials, init.cache]);
+                return new Response(streamOf(["\uFEFF\"Warranty\"\r\n", "\"W-000002\"\r\n", "\"W-000001\"\r\n"]), { status: 200, headers: csvHeaders });
+            };
+            const progress = [];
+            const fileResult = await apiDownload("/reports/warranties/export?category=active", { onProgress: (p) => progress.push(p.rows), incompleteMarker: "# EXPORT INCOMPLETE" });
+            check("download: file name and row count from the response headers", [fileResult.filename, fileResult.rows, fileResult.blob.size > 30], ["dammaanad-active-warranties_all-dates_20261224-090000Z.csv", 2, true]);
+            check("download: progress reported for each received part, with the cookie session", [progress.length >= 1, requested[0]], [true, ["/lab3/api/v1-unit-test/reports/warranties/export?category=active", "include", "no-store"]]);
+            window.fetch = async () => new Response(streamOf(["\"W-000002\"\r\n", "\r\n\"# EXPORT INCOMPLETE: the download stopped early. Download the file again.\"\r\n"]), { status: 200, headers: csvHeaders });
+            const markerError = await apiDownload("/reports/warranties/export?category=active", { incompleteMarker: "# EXPORT INCOMPLETE" }).then(() => null, (error) => error);
+            check("download: a file the server could not finish is refused (EXPORT_INCOMPLETE)", [markerError?.status, markerError?.code], [0, "EXPORT_INCOMPLETE"]);
+            window.fetch = async () => new Response(streamOf(["\"W-000002\"\r\n", "more"], 1), { status: 200, headers: csvHeaders });
+            const dropError = await apiDownload("/reports/warranties/export?category=active").then(() => null, (error) => error);
+            check("download: a connection lost part-way never yields a partial file", dropError?.code, "EXPORT_INCOMPLETE");
+            window.fetch = async () => new Response(JSON.stringify({ error: { code: "FORBIDDEN", message: "No" } }), { status: 403, headers: { "Content-Type": "application/json" } });
+            const deniedError = await apiDownload("/reports/warranties/export?category=active").then(() => null, (error) => error);
+            check("download: server refusals keep their status and code", [deniedError instanceof ApiError, deniedError?.status, deniedError?.code], [true, 403, "FORBIDDEN"]);
+            window.fetch = (url, init) => new Promise((resolve, reject) => init.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
+            const controller = new AbortController();
+            const pendingDownload = apiDownload("/reports/warranties/export?category=active", { signal: controller.signal }).then(() => null, (error) => error);
+            controller.abort();
+            check("download: cancelling aborts the request (AbortError, not an API error)", (await pendingDownload)?.name, "AbortError");
+            check("download: unsafe paths are refused before any request", (await apiDownload("../secret").then(() => null, (error) => error))?.code, "INVALID_PATH");
+        } finally {
+            window.fetch = realFetch;
+        }
+        check("incomplete export message (English)", errorMessage(new ApiError(0, "EXPORT_INCOMPLETE", ""), t).includes("again"), true);
+        check("unrecognised QR code message mentions replaced codes", /newer code/.test(errorMessage(new ApiError(404, "QR_NOT_FOUND", ""), t)), true);
+        applyLanguage("so");
+        check("incomplete export and QR messages are translated to Somali", [errorMessage(new ApiError(0, "EXPORT_INCOMPLETE", ""), t) !== "", /koodh cusub/.test(errorMessage(new ApiError(404, "QR_NOT_FOUND", ""), t))], [true, true]);
+        applyLanguage("en");
+
+        // Scanner lifecycle with a synthetic camera (a canvas stream); no real camera is used.
+        const scannerModule = await import("../web/assets/js/qr-scanner.js");
+        const media = navigator.mediaDevices;
+        if (window.isSecureContext && media && typeof HTMLCanvasElement.prototype.captureStream === "function") {
+            const canvas = document.createElement("canvas");
+            canvas.width = 64;
+            canvas.height = 64;
+            canvas.getContext("2d").fillRect(0, 0, 64, 64);
+            const realGetUserMedia = media.getUserMedia;
+            const requests = [];
+            let synthetic = null;
+            media.getUserMedia = async (constraints) => {
+                requests.push(constraints);
+                synthetic = canvas.captureStream(5);
+                return synthetic;
+            };
+            scannerModule.registerQrDecoder({ isSupported: () => true, create: async () => ({ detect: async () => "" }) });
+            const video = document.createElement("video");
+            video.muted = true;
+            video.playsInline = true;
+            document.body.append(video);
+            const statuses = [];
+            const scanner = scannerModule.createQrScanner({ video, onStatus: (status) => statuses.push(status), onDetected: () => false, timeoutMs: 5000 });
+            try {
+                await scanner.start();
+                check("scanner steps: preparing the decoder, then asking for the camera, then scanning", statuses, ["preparing", "requesting", "scanning"]);
+                check("scanner asks for the rear camera without audio", [requests[0]?.video?.facingMode?.ideal, requests[0]?.audio], ["environment", false]);
+                check("scanner shows the video while scanning", [video.hidden, scanner.isRunning()], [false, true]);
+                scanner.stop();
+                check("stopping releases the camera (every track ended) and hides the video", [synthetic.getTracks().every((track) => track.readyState === "ended"), video.hidden, video.srcObject, scanner.isRunning(), statuses.at(-1)], [true, true, null, false, "stopped"]);
+                media.getUserMedia = async () => { throw new DOMException("Permission denied", "NotAllowedError"); };
+                statuses.length = 0;
+                await scanner.start();
+                check("a refused camera permission is reported as denied (no camera left running)", [statuses.at(-1), scanner.isRunning()], ["denied", false]);
+            } finally {
+                scanner.dispose();
+                video.remove();
+                media.getUserMedia = realGetUserMedia;
+            }
+        } else {
+            lines.push("SKIP  scanner lifecycle (no secure context or canvas capture in this browser)");
+        }
+
+        // Translation keys: English and Somali hold exactly the same keys.
+        const i18nSource = await (await fetch("../web/assets/js/i18n.js", { cache: "no-store" })).text();
+        const [enBlock, soBlock] = i18nSource.split(/\r?\n\s{4}so: \{\r?\n/);
+        const keysOf = (block) => [...block.matchAll(/^\s{8}"([^"]+)":/gm)].map((match) => match[1]).sort();
+        const enKeys = keysOf(enBlock);
+        const soKeys = keysOf(soBlock.split(/\r?\n\};/)[0]);
+        check("translation key parity: same keys in English and Somali", [enKeys.length > 300, enKeys.filter((key) => !soKeys.includes(key)), soKeys.filter((key) => !enKeys.includes(key))], [true, [], []]);
+        check("Phase 5D Somali corrections are in place", [/Dooro fure cusub|fure cusub/.test(i18nSource + (await (await fetch("../web/assets/js/profile.js", { cache: "no-store" })).text())), /Dhammaan u calaamadee kuwo la akhriyey/.test((await (await fetch("../web/assets/js/notifications.js", { cache: "no-store" })).text()) + i18nSource), /Daboolistu/.test(i18nSource)], [true, true, false]);
+
+        // Phase 5E: one short announcement through the hidden status region.
+        const { announce } = await import("../web/assets/js/ui.js");
+        const announcerRegion = document.createElement("div");
+        announcerRegion.id = "screenAnnouncer";
+        document.body.append(announcerRegion);
+        announcerRegion.textContent = "Claims is ready.";
+        announce("Claims is ready.");
+        check("announce clears the region first so a repeated message is spoken again", announcerRegion.textContent, "");
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        check("announce then sets the message", announcerRegion.textContent, "Claims is ready.");
+        announce("");
+        check("announce ignores an empty message", announcerRegion.textContent, "Claims is ready.");
+        announcerRegion.remove();
+        check("screen-ready announcement in English", t("common.screenReady").replace("{screen}", "Claims"), "Claims is ready.");
+        applyLanguage("so");
+        check("screen-ready announcement in Somali", t("common.screenReady").replace("{screen}", "Codsiyada"), "Codsiyada waa diyaar.");
+        check("Somali bottom-bar labels are shorter than the full ones", ["nav.myWarranties", "nav.submitClaim", "nav.claimTracking"].map((key) => t(`${key}Short`).length <= t(key).length && t(`${key}Short`).length > 0), [true, true, true]);
+        check("Somali short label for My warranties", t("nav.myWarrantiesShort"), "Dammaanado");
+        applyLanguage("en");
+        check("English bottom-bar labels keep the full wording", ["nav.myWarranties", "nav.submitClaim", "nav.claimTracking"].map((key) => t(`${key}Short`) === t(key)), [true, true, true]);
+
+        // Phase 6B: catalog and inventory display helpers.
+        {
+            const fmt = await import("../web/assets/js/catalog-format.js");
+            applyLanguage("en");
+            check("money: thousands separator and two decimals", [fmt.formatMoney("1234.5"), fmt.formatMoney("0.05"), fmt.formatMoney("100000.00"), fmt.formatMoney("499")], ["$1,234.50", "$0.05", "$100,000.00", "$499.00"]);
+            check("money: invalid values show a dash", [fmt.formatMoney(null), fmt.formatMoney(""), fmt.formatMoney("abc"), fmt.formatMoney("1.999")], ["—", "—", "—", "—"]);
+            check("discount preview: 10% of 499.99", fmt.previewDiscount("499.99", "449.99"), { amountCents: 5000, percent: 10 });
+            check("discount preview rounds the percent down", fmt.previewDiscount("1000.00", "900.10")?.percent, 9);
+            check("discount preview: no discount when sale is not lower or invalid", [fmt.previewDiscount("100", "100"), fmt.previewDiscount("100", "120"), fmt.previewDiscount("100", ""), fmt.previewDiscount("1.999", "1")], [null, null, null, null]);
+            check("price summary with a sale price", fmt.priceSummary({ price: "449.99", listPrice: "499.99", salePrice: "449.99", discountPercent: 10 }), "$449.99 (was $499.99, 10% off)");
+            check("price summary without a sale price", fmt.priceSummary({ price: "379.50", listPrice: "379.50", salePrice: null, discountPercent: 0 }), "$379.50");
+            check("eight inventory statuses with English labels", fmt.inventoryStatuses.map(fmt.inventoryStatusLabel), ["In stock", "Reserved", "Sold", "Returned", "Under repair", "Issued as replacement", "Damaged", "Unavailable"]);
+            const band = fmt.stockBandBadge("low_stock", 2);
+            check("stock band badge shows the band and the count", [band.textContent, band.classList.contains("band-low_stock")], ["Low stock · 2", true]);
+            check("unknown stock status gets a neutral badge", fmt.inventoryStatusBadge("lost").className, "status-badge stock-status stock-unknown");
+            // Phase 6B final corrections: product stock with mixed variant availability.
+            const mixedBadges = fmt.productStockBadges({ band: "in_stock", available: 3, activeVariants: 2, someVariantsUnavailable: true });
+            check("mixed availability: band with the count plus a separate indicator", mixedBadges.map((badge) => [badge.textContent, badge.className]),
+                [["In stock · 3", "status-badge stock-band band-in_stock"], ["Some variants unavailable", "status-badge stock-band band-partial"]]);
+            check("low stock with a sold-out variant keeps both badges", fmt.productStockBadges({ band: "low_stock", available: 2, activeVariants: 2, someVariantsUnavailable: true }).map((badge) => badge.textContent), ["Low stock · 2", "Some variants unavailable"]);
+            check("every variant available: no indicator", fmt.productStockBadges({ band: "in_stock", available: 9, activeVariants: 2, someVariantsUnavailable: false }).map((badge) => badge.textContent), ["In stock · 9"]);
+            check("out of stock never shows the indicator", fmt.productStockBadges({ band: "out_of_stock", available: 0, activeVariants: 2, someVariantsUnavailable: false }).map((badge) => badge.textContent), ["Out of stock · 0"]);
+            check("no active variant: band without a count", fmt.productStockBadges({ band: "not_for_sale", available: 0, activeVariants: 0, someVariantsUnavailable: false }).map((badge) => badge.textContent), ["No active variant"]);
+            check("the four stock presentations are distinct", new Set(["in_stock", "low_stock", "out_of_stock"].map((value) => fmt.stockBandLabel(value)).concat(fmt.someVariantsUnavailableBadge().textContent)).size, 4);
+            check("image check: type and size", [
+                fmt.imageFileProblem(null) !== "", fmt.imageFileProblem({ type: "image/gif", size: 10 }) !== "",
+                fmt.imageFileProblem({ type: "image/svg+xml", size: 10 }) !== "", fmt.imageFileProblem({ type: "image/png", size: 5 * 1024 * 1024 + 1 }) !== "",
+                fmt.imageFileProblem({ type: "image/webp", size: 2048 })
+            ], [true, true, true, true, ""]);
+            check("category name follows the language", fmt.categoryName({ categoryNameEn: "Smartphones", categoryNameSo: "Telefoonnada casriga ah" }), "Smartphones");
+            check("image description falls back to English", fmt.imageAlt({ altEn: "Front view", altSo: null }), "Front view");
+            applyLanguage("so");
+            check("Somali inventory status labels", [fmt.inventoryStatusLabel("in_stock"), fmt.inventoryStatusLabel("under_repair"), fmt.conditionLabel("refurbished")], ["Bakhaarka ku jira", "Dayactir ku jira", "Dib loo habeeyey"]);
+            check("Somali price summary", fmt.priceSummary({ price: "449.99", listPrice: "499.99", salePrice: "449.99", discountPercent: 10 }), "$449.99 (hore $499.99, 10% dhimis)");
+            check("Somali category and image description", [fmt.categoryName({ categoryNameEn: "Laptops", categoryNameSo: "Laabtoobyada" }), fmt.imageAlt({ altEn: "Front", altSo: "Hore" })], ["Laabtoobyada", "Hore"]);
+            check("Somali navigation labels for catalog and inventory", [t("nav.catalog"), t("nav.inventory")], ["Alaabta dukaanka", "Kaydka bakhaarka"]);
+            check("Somali stock wording (reviewed)", [fmt.stockBandLabel("in_stock"), fmt.stockBandLabel("low_stock"), fmt.stockBandLabel("out_of_stock"), fmt.someVariantsUnavailableBadge().textContent],
+                ["Waa la heli karaa", "Kaydku wuu yar yahay", "Kaydku wuu dhammaaday", "Noocyada qaar waa dhammaadeen"]);
+            check("Somali archived status no longer reads as \"saved\"", [fmt.productStatusLabel("archived"), fmt.inventoryStatusLabel("damaged")], ["Meel la dhigay", "Waxyeelloobay"]);
+            check("Somali legacy-link messages", [errorMessage(new ApiError(409, "LEGACY_STATUS_FIXED", ""), t), errorMessage(new ApiError(422, "VALIDATION_FAILED", "", [{ field: "confirm", code: "CONFIRMATION_REQUIRED" }]), t)],
+                [t("error.LEGACY_STATUS_FIXED"), "Xaqiiji inaad hubisay qalabka iyo taariikhdiisa."]);
+            applyLanguage("en");
+            check("Phase 6B error codes are translated", ["SKU_IN_USE", "PRODUCT_INCOMPLETE", "INVALID_TRANSITION", "MANAGER_REQUIRED", "UNIT_UNDER_WARRANTY", "IMAGE_LIMIT_REACHED", "IMAGE_PROCESSING_UNAVAILABLE", "UNSUPPORTED_IMAGE_TYPE", "IMAGE_TOO_LARGE", "UNIT_NOT_AVAILABLE", "UNIT_ALREADY_TRACKED", "LEGACY_STATUS_FIXED"].every((code) => hasTranslation(`error.${code}`)), true);
+            check("Phase 6B validation codes are translated", ["INVALID_PRICE", "SALE_PRICE_NOT_LOWER", "PRICE_TOO_HIGH", "SAME_AS_PRIMARY", "IMAGE_TOO_SMALL", "IMAGE_DIMENSIONS_TOO_LARGE", "UNKNOWN_SPECIFICATION", "INVALID_SLUG", "CONFIRMATION_REQUIRED"].every((code) => hasTranslation(`validation.code.${code}`)), true);
+            check("409 SKU_IN_USE message", errorMessage(new ApiError(409, "SKU_IN_USE", ""), t), "This SKU is already used by another product or variant.");
+            check("422 sale price detail message", errorMessage(new ApiError(422, "VALIDATION_FAILED", "", [{ field: "salePrice", code: "SALE_PRICE_NOT_LOWER" }]), t), t("validation.code.SALE_PRICE_NOT_LOWER"));
+            const { scopedField } = await import("../web/assets/js/catalog.js");
+            const one = scopedField("formA", { label: "SKU", name: "sku", help: "Unique" });
+            const two = scopedField("formB", { label: "SKU", name: "sku" });
+            check("scoped fields keep ids unique across forms and link label, help and error", [one.control.id, two.control.id, one.wrapper.querySelector("label").htmlFor, one.control.getAttribute("aria-describedby"), one.error.id], ["formA-sku", "formB-sku", "formA-sku", "formA-sku-help", "formA-sku-error"]);
+            const spec = scopedField("formA", { label: "Display", name: "specifications.display" });
+            check("specification fields keep the API name and get a safe id", [spec.control.name, spec.control.id], ["specifications.display", "formA-specifications-display"]);
+        }
+
+        // RC3: WhatsApp chat links. The number comes from the store settings only; nothing is sent automatically.
+        {
+            const core = await import("../web/assets/js/store-core.js");
+            check("WhatsApp link: international number with spaces and +, text encoded", core.whatsappChatUrl("+252 61 234 5678", "Salaan & mahadsanid?"), "https://wa.me/252612345678?text=Salaan%20%26%20mahadsanid%3F");
+            check("WhatsApp link without text; brackets, dots and dashes are separators", [core.whatsappChatUrl("252612345678"), core.whatsappChatUrl("(252) 61-234.5678")], ["https://wa.me/252612345678", "https://wa.me/252612345678"]);
+            check("WhatsApp link refused: empty, missing, local number, too short, too long, letters",
+                [core.whatsappChatUrl(""), core.whatsappChatUrl(null), core.whatsappChatUrl(undefined), core.whatsappChatUrl("0612345678"), core.whatsappChatUrl("+252 61"), core.whatsappChatUrl("1234567890123456"), core.whatsappChatUrl("+252 61 CALL ME")],
+                [null, null, null, null, null, null, null]);
+            check("WhatsApp link accepts 8 to 15 digits", [core.whatsappChatUrl("12345678"), core.whatsappChatUrl("123456789012345"), core.whatsappChatUrl("1234567")], ["https://wa.me/12345678", "https://wa.me/123456789012345", null]);
+            check("WhatsApp greeting in Somali and English", [core.whatsappMessage("so"), core.whatsappMessage("en")],
+                ["Salaan Dammaanad Electronics, waxaan rabaa faahfaahin dheeraad ah.", "Hello Dammaanad Electronics, I would like more information."]);
+            check("WhatsApp product text: greeting, public name and public link only",
+                core.whatsappMessage("so", { id: 7, name: "Galaxy S22", slug: "galaxy-s22", price: "499.00", stock: 3 }, "https://shop.example", "/web/"),
+                "Salaan Dammaanad Electronics, waxaan rabaa faahfaahin dheeraad ah.\nAlaabta: Galaxy S22\nhttps://shop.example/web/?page=product&slug=galaxy-s22");
+            check("WhatsApp product text in English; without a slug only the greeting", [core.whatsappMessage("en", { name: "ThinkPad E14", slug: "thinkpad-e14" }, "https://shop.example", "/web/"), core.whatsappMessage("en", { name: "No slug" })],
+                ["Hello Dammaanad Electronics, I would like more information.\nProduct: ThinkPad E14\nhttps://shop.example/web/?page=product&slug=thinkpad-e14", "Hello Dammaanad Electronics, I would like more information."]);
+        }
+
+        // Every screen module must link (a missing export breaks the whole app).
+        for (const path of ["dashboard.js", "modules.js", "records.js", "warranties.js", "service.js", "admin.js", "ui.js", "auth.js", "users.js", "profile.js", "reports.js", "pickers.js", "charts.js", "qr-code.js", "notifications.js", "recovery.js", "catalog.js", "inventory.js", "catalog-format.js", "store-core.js"]) {
+            try {
+                await import(`../web/assets/js/${path}`);
+                check(`module loads: ${path}`, true, true);
+            } catch (error) {
+                check(`module loads: ${path}`, String(error?.message ?? error), "loaded");
+            }
+        }
+    } catch (error) {
+        failed++;
+        lines.push(`FAIL  test page error: ${error?.message ?? error}`);
+    }
+
+    const output = document.getElementById("results");
+    output.replaceChildren(...lines.map((line) => {
+        const span = document.createElement("span");
+        span.className = line.startsWith("PASS") ? "pass" : "fail";
+        span.textContent = `${line}\n`;
+        return span;
+    }), document.createTextNode(`\nResult: ${passed} passed, ${failed} failed`));
+    document.title = failed === 0 ? `PASS ${passed}` : `FAIL ${failed} of ${passed + failed}`;
+    document.body.dataset.result = failed === 0 ? "pass" : "fail";
+</script>
+</body>
+</html>

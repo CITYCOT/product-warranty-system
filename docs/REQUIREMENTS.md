@@ -143,3 +143,67 @@ measurement windows must be agreed before acceptance.
   NFR-04–NFR-07 define observable pass criteria. All targets require
   agreement before testing.
 - **Evidence:** No requirement is represented as client-approved or tested.
+
+## 8. Approved scope change: store foundation (Lab 06 Phase 6B, 24 December 2026)
+
+The product owner approved extending the system toward a store for
+Dammaanad Electronics (online and in-store sales, USD, new, used and
+refurbished devices, English and Somali, light and dark). Warranty
+management remains the core purpose. The work is split into phases; Phase 6B
+delivers only the database, inventory and product-management foundation.
+This changes section 2 for the items below; the rest of "Future Commercial
+Possibilities" still needs separate approval.
+
+| ID | Priority | Requirement | Status in Phase 6B |
+|---|---|---|---|
+| FR-17 | Must | Managers and administrators shall maintain a store catalog: brands, six categories, products with display name, unique SKU and web address, English and Somali descriptions, structured specifications, release year, standard warranty and coverage summary, featured flag and publication. Products are archived, never deleted. | Implemented |
+| FR-18 | Must | Each product shall have variants (condition new, used or refurbished; RAM; storage; processor option) with a unique SKU, original and optional sale price in USD (exact decimals), the computed discount and a low-stock level. | Implemented; prices marked as demonstration prices |
+| FR-19 | Must | Staff and managers shall receive serialized units (serial number, IMEI, optional second IMEI, colour, condition through the variant, acquisition details) with no duplicate identifier, including between first and second IMEIs. | Implemented |
+| FR-20 | Must | Each unit shall have one of eight stock statuses (in stock, reserved, sold, returned, under repair, replaced, damaged, unavailable) with safe transitions, a reason for manual changes and a full history. Stock shall be counted from the units, not stored as a number. | Implemented; reserved, sold, returned set only by workflows |
+| FR-21 | Should | Products shall have a gallery of up to 12 photos (JPEG, PNG or WebP, checked by content, re-encoded, thumbnails, main photo, order, descriptions in both languages). | Implemented; needs GD on the server |
+| FR-22 | Must | Warranty registration and replacement finalization shall keep tracked stock correct (a registered unit becomes sold; an issued replacement becomes replaced) without changing the warranty, claim, repair and replacement rules. | Implemented |
+| FR-23 | Should | A repeatable seed shall load the 47 approved store models (more phones than laptops) without inventing manufacturer specifications or prices, plus a small fictional fixture set. | Implemented (names and SKUs only); verified specifications are Phase 6C |
+| FR-24 | Must | Stock shall be shown as in stock, low stock, out of stock and, separately, "some variants unavailable" when units are available but some active variants have none; low stock uses each variant's own low-stock level. | Implemented (final corrections) |
+| FR-25 | Should | A manager shall be able to link a unit registered before stock tracking to a variant, after an explicit confirmation and with a reason. A unit with warranty or replacement history is never made available stock, and no warranty, owner, claim, repair or replacement changes. Each link is recorded in the unit history and the audit log. | Implemented (final corrections) |
+
+Not in Phase 6B (later phases, already approved as direction): public
+storefront and landing page, cart, checkout, orders, 24-hour reservations,
+pickup and neighbourhood delivery fees, demonstration payment, printable
+receipts, 7-day returns, staff discount enforcement at sale time (the 5%
+limit is stored and tested as a rule), sales reports and revenue after
+confirmed payment and handover, account linking for buyers. No payment
+gateway or financial credential is in scope.
+
+Constraints recorded for this scope: PHP 8.4 and MariaDB shared hosting (LXI)
+with a 5 GB storage limit, no background services or frameworks; photos are
+stored as compressed WebP (about 1200 px and 400 px thumbnails); no
+hotlinked or downloaded third-party images.
+
+## 9. Store sales and service (Lab 06 Phases 6C–6L, 25 December 2026)
+
+These requirements cover the later phases approved as direction in section 8.
+Warranty management stays central: a warranty starts only when a device is
+both paid and handed over. All payments and refunds are simulated
+(demonstration only); no payment gateway or financial credential is used.
+Prices are demonstration prices in USD; there is no VAT.
+
+| ID | Priority | Requirement | Status |
+|---|---|---|---|
+| FR-26 | Must | The public shop shall be the landing page: search, category, brand, condition and price filters, sorting, product pages with variants and photos (with credit), stock shown as a level only, in English and Somali (Somali by default for a new visitor; a saved choice is kept), light and dark, 360–1920 px. | Implemented |
+| FR-27 | Must | Customers shall register with email confirmation, keep a cart and wishlist (server-side once signed in), compare products, and see their orders, devices, warranties, claims and returns in their own dashboard. | Implemented |
+| FR-28 | Must | Checkout shall offer free store pickup or delivery to an administrator-configured neighbourhood zone with its fee (demonstration fees; unknown zones refused). The server recalculates every price and fee and refuses a changed total; a repeated request does not create a second order. | Implemented |
+| FR-29 | Must | An order shall reserve its units for 24 hours (configurable); unpaid orders are cancelled when the reservation ends and the units go back in stock. A customer holds at most 3 unpaid online orders (configurable). | Implemented (`cli/orders.php expire`, plus a check on every order request) |
+| FR-30 | Must | Simulated payments: EVC Plus, ZAAD and eDahab with success, failure, cancellation and pending outcomes, and Pay at the store (recorded by the store at collection). Refunds are simulated and recorded by managers. | Implemented; switched off in production unless `DEMO_PAYMENTS=on` |
+| FR-31 | Must | Staff shall sell in the store (point of sale). A discount of up to 5% of the current price per device needs no approval; a larger one waits for a manager. | Implemented |
+| FR-32 | Must | A hand-over step shall record which paid devices the customer received; each gets its warranty from that day, a QR code and an entry in "My devices". | Implemented |
+| FR-33 | Must | Returns within 7 days of hand-over (configurable): request, manager decision, receipt, inspection, then a simulated refund or an exchange for the same configuration. One open return per device; a faulty returned unit goes back on sale only by a manager. | Implemented |
+| FR-34 | Should | A customer who bought in the store without an online account shall be able to link that purchase with a one-time code (30 days). | Implemented |
+| FR-35 | Should | Sales reports for a date range (revenue from paid orders only; refunds, net revenue; by channel, brand, category, best sellers and day; low stock; warranty, claim and repair counts) with CSV export, marked as demonstration data. | Implemented |
+| FR-36 | Should | Order, payment, hand-over and return emails in English and Somali, through the existing outbox. | Implemented; only the capture transport was used (no external email sent) |
+| FR-37 | Should | A deployment package for the LXI hosting with a database install script that cannot select a protected database. | Prepared and tested locally; not deployed |
+
+Photos: 32 of the 47 models show a freely licensed Wikimedia Commons photo
+of that exact model, downloaded once, resized and credited in
+[IMAGE_CREDITS.md](IMAGE_CREDITS.md); nothing is hot-linked. The other 15
+show a neutral drawing. Limits that remain are listed in
+[LIMITATIONS.md](LIMITATIONS.md).
