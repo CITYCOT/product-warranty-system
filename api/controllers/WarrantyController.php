@@ -183,7 +183,7 @@ final class WarrantyController
 
         $statement = $this->pdo->prepare(
             'SELECT w.id, w.customer_id AS customerId, w.product_item_id AS productItemId,
-                    c.full_name AS customerName, p.sku, p.brand, p.model, p.category,
+                    c.full_name AS customerName, p.id AS productId, p.sku, p.brand, p.model, p.category,
                     pi.serial_number AS serialNumber, pi.imei, w.purchase_date AS purchaseDate,
                     w.coverage_start AS coverageStart, w.coverage_duration_days AS coverageDurationDays,
                     w.expires_on AS expiresOn, w.receipt_reference AS receiptReference,
@@ -194,7 +194,7 @@ final class WarrantyController
         $statement->bindValue(':limit', $pagination['limit'], PDO::PARAM_INT);
         $statement->bindValue(':offset', $pagination['offset'], PDO::PARAM_INT);
         $statement->execute();
-        $rows = array_map([$this, 'publicWarranty'], $statement->fetchAll());
+        $rows = withProductImages($this->pdo, array_map([$this, 'publicWarranty'], $statement->fetchAll()));
         sendSuccess(200, $rows, paginationMeta($pagination, $total));
     }
 
@@ -204,7 +204,7 @@ final class WarrantyController
         $statement = $this->pdo->prepare(
             'SELECT w.id, w.customer_id AS customerId, w.product_item_id AS productItemId,
                     c.full_name AS customerName, c.phone AS customerPhone, c.email AS customerEmail,
-                    p.sku, p.brand, p.model, p.category, pi.serial_number AS serialNumber, pi.imei,
+                    p.id AS productId, p.sku, p.brand, p.model, p.category, pi.serial_number AS serialNumber, pi.imei,
                     w.purchase_date AS purchaseDate, w.coverage_start AS coverageStart,
                     w.coverage_duration_days AS coverageDurationDays, w.expires_on AS expiresOn,
                     w.receipt_reference AS receiptReference, w.revoked_at AS revokedAt, ' . $this->transferColumns() . '
@@ -219,7 +219,7 @@ final class WarrantyController
         if (!$row) {
             apiError(404, 'NOT_FOUND', 'The requested warranty was not found.');
         }
-        sendSuccess(200, $this->publicWarranty($row));
+        sendSuccess(200, withProductImages($this->pdo, [$this->publicWarranty($row)])[0]);
     }
 
     /**
@@ -352,6 +352,9 @@ final class WarrantyController
             $row[$key] = isset($row[$key]) ? (int) $row[$key] : null;
         }
         unset($row['revokedAt']);
+        if (isset($row['productId'])) {
+            $row['productId'] = (int) $row['productId'];
+        }
         return $row;
     }
 

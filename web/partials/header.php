@@ -54,14 +54,17 @@
                 <span class="sr-only" data-i18n="shell.accountMenu">Account menu</span>
             </button>
             <div class="account-dropdown" id="accountDropdown" hidden>
+                <!-- RC4: avatar, full name and role; the password is changed in Settings > Security. -->
                 <div class="account-dropdown-header">
-                    <strong id="accountMenuName">—</strong>
-                    <small id="accountMenuEmail">—</small>
+                    <span class="avatar avatar-small" id="accountMenuAvatar" aria-hidden="true">—</span>
+                    <span class="account-dropdown-identity">
+                        <strong id="accountMenuName">—</strong>
+                        <small id="accountMenuRole">—</small>
+                    </span>
                 </div>
                 <ul class="account-dropdown-list">
                     <li><a href="?page=module&amp;module=profile"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#id-card"></use></svg><span data-i18n="nav.profile">My profile</span></a></li>
                     <li><a href="?page=module&amp;module=settings"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#settings"></use></svg><span data-i18n="nav.settings">Settings</span></a></li>
-                    <li><a href="?page=module&amp;module=profile#change-password"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#key"></use></svg><span data-i18n="shell.changePassword">Change password</span></a></li>
                     <li class="account-dropdown-divider" aria-hidden="true"></li>
                     <li><button class="account-signout" id="logoutButton" type="button"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#logout"></use></svg><span data-i18n="auth.signOut">Sign out</span></button></li>
                 </ul>

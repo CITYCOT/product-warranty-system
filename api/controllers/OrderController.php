@@ -214,12 +214,14 @@ final class OrderController
             'SELECT o.id, o.order_number, o.channel, o.status, o.fulfilment, o.total, o.payment_method, o.payment_status, o.discount_approval, o.customer_name,
                     o.reserved_until, o.created_at, o.is_demo,
                     (SELECT COALESCE(SUM(i.quantity), 0) FROM order_items i WHERE i.order_id = o.id) AS units,
-                    (SELECT i.product_name FROM order_items i WHERE i.order_id = o.id ORDER BY i.id LIMIT 1) AS first_item'
+                    (SELECT i.product_name FROM order_items i WHERE i.order_id = o.id ORDER BY i.id LIMIT 1) AS first_item,
+                    (SELECT i.product_id FROM order_items i WHERE i.order_id = o.id ORDER BY i.id LIMIT 1) AS first_product_id'
                 . $sql . ' ORDER BY o.created_at DESC, o.id DESC',
             $params,
             $pagination
         );
-        sendSuccess(200, array_map(static fn (array $r): array => [
+        // RC4: "image" is the first item's product photo (thumbnail URL or null).
+        sendSuccess(200, withProductImages($this->pdo, array_map(static fn (array $r): array => [
             'id' => (int) $r['id'],
             'orderNumber' => $r['order_number'],
             'channel' => $r['channel'],
@@ -232,10 +234,11 @@ final class OrderController
             'customerName' => $r['customer_name'],
             'units' => (int) $r['units'],
             'firstItem' => $r['first_item'],
+            'firstProductId' => $r['first_product_id'] === null ? null : (int) $r['first_product_id'],
             'reservedUntil' => isoUtc($r['reserved_until']),
             'createdAt' => isoUtc($r['created_at']),
             'isDemo' => (int) $r['is_demo'] === 1,
-        ], $rows), paginationMeta($pagination, $total));
+        ], $rows), 'firstProductId'), paginationMeta($pagination, $total));
     }
 
     public function show(int $orderId): never

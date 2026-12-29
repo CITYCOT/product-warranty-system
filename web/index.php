@@ -88,12 +88,12 @@ if ($hstsSeconds > 0 && $servedOverHttps) {
     <script>
         // Apply the saved theme before the first paint, so dark mode never
         // flashes light while the modules load (same rule as initializePreferences).
+        // RC4: light is the default; only a saved "dark" choice turns dark mode on.
+        // The operating system's colour scheme is deliberately not consulted.
         try {
             // Somali is the default language for new visitors (Phase 6C); a saved choice is kept.
             document.documentElement.lang = localStorage.getItem("dammaanad-language") === "en" ? "en" : "so";
-            const savedTheme = localStorage.getItem("dammaanad-theme");
-            const darkTheme = savedTheme === "dark" || (savedTheme !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-            document.documentElement.dataset.theme = darkTheme ? "dark" : "light";
+            document.documentElement.dataset.theme = localStorage.getItem("dammaanad-theme") === "dark" ? "dark" : "light";
         } catch (error) {
             // Storage unavailable: keep the light theme.
         }

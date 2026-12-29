@@ -41,7 +41,7 @@ final class ProductController
         $statement->bindValue(':limit', $pagination['limit'], PDO::PARAM_INT);
         $statement->bindValue(':offset', $pagination['offset'], PDO::PARAM_INT);
         $statement->execute();
-        sendSuccess(200, $statement->fetchAll(), paginationMeta($pagination, $total));
+        sendSuccess(200, withProductImages($this->pdo, $statement->fetchAll(), 'id'), paginationMeta($pagination, $total));
     }
 
     public function create(): never
@@ -75,7 +75,7 @@ final class ProductController
         if (!$product) {
             apiError(404, 'NOT_FOUND', 'The requested product was not found.');
         }
-        sendSuccess($status, $product);
+        sendSuccess($status, withProductImages($this->pdo, [$product], 'id')[0]);
     }
 
     public function update(int $productId, bool $replace = false): never

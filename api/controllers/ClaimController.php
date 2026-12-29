@@ -126,7 +126,7 @@ final class ClaimController
         $statement->bindValue(':limit', $pagination['limit'], PDO::PARAM_INT);
         $statement->bindValue(':offset', $pagination['offset'], PDO::PARAM_INT);
         $statement->execute();
-        sendSuccess(200, $statement->fetchAll(), paginationMeta($pagination, $total));
+        sendSuccess(200, withProductImages($this->pdo, $statement->fetchAll()), paginationMeta($pagination, $total));
     }
 
     public function show(int $claimId, int $status = 200): never
@@ -170,7 +170,7 @@ final class ClaimController
         if (isCustomer()) {
             unset($claim['submittedBy']);
         }
-        sendSuccess($status, $claim);
+        sendSuccess($status, withProductImages($this->pdo, [$claim])[0]);
     }
 
     public function decide(int $claimId): never

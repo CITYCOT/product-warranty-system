@@ -119,12 +119,16 @@ final class DashboardController
             // A customer account without a customer record has no records to show.
             sendSuccess(200, ['role' => 'customer', 'customerId' => null, 'linked' => false]);
         }
+        $expiring = expiringWarranties($this->pdo, self::EXPIRING_DAYS, $customerId, 5);
+        if (isset($expiring['items'])) {
+            $expiring['items'] = withProductImages($this->pdo, $expiring['items']);
+        }
         sendSuccess(200, [
             'role' => 'customer',
             'customerId' => $customerId,
             'linked' => true,
             'warranties' => warrantyStatusCounts($this->pdo, $customerId),
-            'expiringSoon' => expiringWarranties($this->pdo, self::EXPIRING_DAYS, $customerId, 5),
+            'expiringSoon' => $expiring,
             'claims' => (object) claimStatusCounts($this->pdo, $customerId),
             'repairs' => (object) repairStatusCounts($this->pdo, $customerId),
             'replacements' => replacementStatusCounts($this->pdo, $customerId),

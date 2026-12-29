@@ -130,7 +130,7 @@ function expiringWarranties(PDO $pdo, int $days, ?int $customerId = null, int $l
     $result = ['withinDays' => $days, 'total' => (int) $count->fetchColumn()];
     if ($limit > 0) {
         $statement = $pdo->prepare(
-            'SELECT w.id, w.expires_on, c.full_name, p.brand, p.model, pi.serial_number, pi.imei
+            'SELECT w.id, w.expires_on, c.full_name, p.id AS product_id, p.brand, p.model, pi.serial_number, pi.imei
              FROM warranties w JOIN customers c ON c.id = w.customer_id
              JOIN product_items pi ON pi.id = w.product_item_id JOIN products p ON p.id = pi.product_id'
             . $where . ' ORDER BY w.expires_on, w.id LIMIT ' . max(1, min(50, $limit))
@@ -141,6 +141,7 @@ function expiringWarranties(PDO $pdo, int $days, ?int $customerId = null, int $l
             'warrantyId' => (int) $row['id'],
             'expiresOn' => $row['expires_on'],
             'customerName' => $row['full_name'],
+            'productId' => (int) $row['product_id'],
             'brand' => $row['brand'],
             'model' => $row['model'],
             'serialNumber' => $row['serial_number'],

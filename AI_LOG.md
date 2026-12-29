@@ -1878,3 +1878,166 @@ None was rerun until it passed by luck.
 - PHP 8.3 and 8.4, Safari, iOS, Android, screen readers, real email clients and the WhatsApp app were not tested. "Reduce motion" was emulated in Edge only.
 - The device picture is cut from a generated design illustration; the devices are generic, not catalog models.
 - The new Somali texts need a native-speaker review.
+
+## Lab 06 — RC4: product photos, account menu and light theme (2026-12-28)
+
+Assistant: Claude (Claude Code). Requested by the project owner, as one
+assignment:
+- correct every product photo, everywhere it is shown;
+- simplify the account menu and move the password change to *Settings › Security*;
+- make light mode the default;
+- verify it with before and after screenshots in Edge and Firefox;
+- prepare an RC3 to RC4 hosting update and the RC4 archives.
+
+Branch `feature/rc4-ui-product-fixes`, created from `main` (`47fd824`). No
+commit, push, merge, deployment, live email, real payment or access to the
+live hosting or its database was allowed.
+
+### What was done
+
+| Area | Change |
+|---|---|
+| Photo audit | all 47 catalogue products checked against brand, model, generation and variant on a contact sheet; the 32 RC3 photos kept byte for byte; Wikimedia Commons searched again for the 15 models without a photo, Openverse for six of the twelve that still have none (it refused every request for the other six laptops) |
+| New photos | Galaxy S23, MacBook Air 13-inch M4 and MacBook Pro 14-inch (2021), CC BY-SA 4.0, local WebP; sources and edits in `docs/IMAGE_CREDITS.md` |
+| Without a photo | 12 models keep the labelled drawing; no similar model's photo is used (`docs/IMAGE_AUDIT_RC4.md`, `docs/LIMITATIONS.md`) |
+| Photo root causes | the product page cut off portrait photos (23 of 35, since RC3) at the bottom of its square frame; the workspace screens always drew the type drawing; the warranty, claim, repair, replacement, product, unit, customer dashboard and order-list APIs returned no photo (new `image` fields, `withProductImages()`); order, device and point-of-sale screens had no picture; `object-fit: cover` cropped photos; checkout had no pictures |
+| Existing databases | `cli/catalog_images.php` `status`, `add` and `rollback`: adds only missing manifest photos, writes a journal before committing, and rolls back exactly; it refuses the protected databases |
+| Account menu | avatar initials, full name and role, then *My profile*, *Settings* and *Sign out*, for every role, in English and Somali; no *Change password* entry and no email address |
+| Settings | *Appearance* (Light, Dark), *Language* (English, Somali), *Security › Change password* (current, new, confirm, *Update password*); the profile holds personal details only; old `#change-password` links open Settings; the API, password rules, sessions and the mandatory change after a reset are unchanged |
+| Theme | light on every first visit and for new accounts, whatever the system setting; dark applied before the first paint (no flash), saved and kept after signing out and in; the toggle and Settings stay in step; Light listed before Dark |
+| Hosting update | `deploy/UPDATE-RC3-TO-RC4.md` and `Dammaanad-Electronics-RC3-to-RC4-Update.zip`: changed files only, no SQL, the photo step as one-off scheduled tasks, backup and rollback |
+
+### Verification
+
+Everything ran on disposable databases on a separate MariaDB 10.11.14
+server (the hosting's version), one suite at a time, on the final code:
+- `php -l`: 92 files, 0 errors;
+- `run.php`: 184 passed, 0 failed, 0 skipped;
+- integration: 1206 passed, 0 failed (one section skipped by design, as in RC3);
+- `frontend.html`: Edge 337 passed, 0 failed; Firefox 337 passed, 0 failed;
+- Postman replay: 163 requests, 170 tests: 169 passed, 1 skipped, 0 failed;
+- keyboard: 92 passed, 0 failed;
+- print: Edge 51 passed, 0 failed; Firefox 37 passed, 0 failed;
+- data audit: 11 passed, 0 failed;
+- E2E Edge: 2685 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; data audit after the run: 0 findings);
+- E2E Firefox: 2685 passed, 0 failed, with the same notes. In the first full run, one group (`responsive`) gave no result because a browser call timed out. It passed alone and in two later full runs, the second on the final code. The cause was not found, and it is reported as an unexplained intermittent timeout;
+- storefront visual check: Edge 94 passed, 0 failed; Firefox 91 passed, 0 failed, 1 skipped (media emulation, Edge only);
+- new `rc4_ui_check.php`: Edge 98 passed, 0 failed; Firefox 98 passed, 0 failed;
+- new `rc4_catalog_images.php`: 20 passed, 0 failed;
+- package audit: 37 passed, 0 failed (the RC3 checks with 35 photos, plus the photo tool run from the package);
+- the RC3 to RC4 update on a copy of the RC3 hosting layout, with the photo step and the rollback: 31 passed, 0 failed (no SQL; the photo step; permissions dry run; rollback of the photos, then the files);
+- screenshots: before: Edge 25 passed, Firefox 25 passed (23 pictures each); after: Edge 26 passed, 0 failed, Firefox 26 passed, 0 failed (24 pictures each).
+
+During the work:
+- the screenshot review found a real defect from RC3: the product page cut off portrait photos, 23 of the 35. It was fixed, and the RC4 check now measures every picture against the frames that clip it. With the old rule that measurement failed in Edge; it passes in Edge and Firefox with the fix. Every browser suite, the packages, the audit, the update test and the screenshots ran again afterwards;
+- the new check found a real gap (checkout showed no product pictures), which was fixed;
+- a review of the new photo tool before its test was written led to the rollback refusing a journal for another image folder;
+- the other failures were test and tool defects, listed with their causes in `docs/API_TESTS.md` ("RC4 verification").
+
+None was rerun until it passed by luck.
+
+- **Unchanged:**
+  - `dammaanad_db` and `dammaanad_test` (no file in their folders changed after 24 December 2026);
+  - `app/` and `stitch-reference/`;
+  - Apache, XAMPP, `php.ini`, the firewall and Windows scheduled tasks;
+  - Git history and settings;
+  - the LXI hosting and the live database.
+- **Archives:** the RC2 and RC3 archives in Downloads, and the other files there, were not changed (same SHA-256 before and after). The four RC4 archives are new files.
+
+### Remaining limitations
+
+- 12 of the 47 models have no photo (the reasons are listed per model in `docs/IMAGE_CREDITS.md`). The owner's own photos can be added through *Catalog › product › Photos*.
+- Three near matches are disclosed: the ThinkPad T14 photo is the Gen 2 AMD model, the 14-inch MacBook Pro's chip is not visible, and the MacBook Air M4 photo shows a shop demo screen.
+- The update and the photo step were not run on the hosting, and MariaDB 10.4 was not rerun for RC4 (no schema change).
+- PHP 8.3 and 8.4, Safari, iOS, Android, real phones and screen readers were not tested.
+- The new Somali texts need a native-speaker review.
+
+## Lab 06 — RC4 photo review (2026-12-28)
+
+### Request
+
+A review of the first RC4 build asked to continue RC4 in the same working tree
+(no reset, no commit, push or deployment, no live data). The SKUs,
+configurations and links come from `database/catalog/store_catalog.json`; a
+source link identifies a device but does not give the right to use a photo.
+
+1. ThinkPad T14: the SKU is the Gen 2 Intel and the photo showed the Gen 2 AMD.
+   Replace it with a verified Gen 2 Intel photo, or disclose the pictured
+   variant in both languages; never change the hardware specifications.
+2. Check the twelve models without a photo against the exact hardware, the
+   offered colours and the usage terms (Wikimedia, Openverse, Flickr, supplier
+   feeds with permission, the shop's own photos). The blue Spark 20 reference
+   is not an offered colour: do not publish it, recolour it or invent stock.
+   Check the MacBook Air M4 price masking. The M1 Pro needs chip evidence; do
+   not infer the chip from the case.
+3. Keep the manifest, WebP pairs, credits, audit and tests in step; make sure
+   the database update handles the incorrect photos already loaded and
+   protects the store's own photos; test preview, add and undo on a disposable
+   database; show the result in Edge and Firefox, light and dark, with
+   labelled before/after contact sheets; rebuild the four archives.
+
+### What was done
+
+- **ThinkPad T14:** replaced by the CC0 photo "ThinkPad T14.jpg" (Edvard10).
+  It was identified as the Gen 2 Intel from what it shows, checked against
+  Lenovo PSREF: the T14 label, the 11th-generation Intel Core i5 sticker and the
+  fingerprint reader on the palm rest (Gen 1 and Gen 2 only; the Gen 1 has 10th
+  generation processors). The screen content was blurred. The pictured unit's
+  Nordic keyboard is named in the alt text, because the catalogue states no
+  layout. The specifications were not changed.
+- **MacBook Pro M1 Pro:** the first RC4 photo was withdrawn (it does not show
+  the chip). The new photo is the underside of a 14-inch 2021 MacBook Pro, a
+  still from its owner's unboxing video, which names the M1 Pro (CC BY 3.0; the
+  licence was read on the video page). The serial number was blurred, and no
+  colour is claimed.
+- **MacBook Air M4:** the price masking was measured and is complete; the photo
+  is unchanged.
+- **Spark 20:** the blue picture is reference only. Nothing was added.
+- **The twelve models:** still without a photo. Commons (lookups by name and
+  category, because its search refused requests; the earlier search tool had
+  counted those refusals as "no results"), Openverse, a Flickr web search, and
+  supplier or shop photos (none with a permission) found nothing usable.
+  Openverse kept refusing requests for five laptops (EliteBook x360 1040 G8,
+  Latitude 5420, MacBook Air M3, MacBook Pro M2 Pro and M3 Pro), so they were
+  not searched there. The reasons are in the manifest and
+  `docs/IMAGE_CREDITS.md`.
+- **`cli/catalog_images.php`:** retires the withdrawn photos (manifest
+  `withdrawn`, exact stored names, own product only). It records every retired
+  row in the journal, promotes the next photo where a retired main photo has no
+  replacement, and restores everything on rollback, keeping a main photo the
+  store chose since. A store photo is never touched.
+- Documents, the update guide, the Somali review list and the test
+  expectations were updated. The four archives were rebuilt.
+
+### Verification
+
+All runs used disposable databases and synthetic data, one suite at a time,
+on the separate MariaDB 10.11.14 test server (final code and photos):
+- `php -l`: 92 files, 0 errors;
+- `run.php`: 184 passed, 0 failed, 0 skipped;
+- integration: 1206 passed, 0 failed (one section skipped by design, as in RC3);
+- `frontend.html`: Edge 337 passed, 0 failed; Firefox 337 passed, 0 failed;
+- Postman replay: 163 requests, 170 tests: 169 passed, 1 skipped, 0 failed;
+- keyboard: 92 passed, 0 failed;
+- print: Edge 51 passed, 0 failed; Firefox 37 passed, 0 failed;
+- data audit: 11 passed, 0 failed;
+- E2E Edge and Firefox: 2685 passed, 0 failed each (15 groups; API server: 0 PHP errors or warnings; groups without a result: 0; data integrity after the run: 0 findings);
+- storefront visual check: Edge 94 passed, 0 failed; Firefox 91 passed, 0 failed, 1 skipped (media emulation, Edge only);
+- `rc4_ui_check.php`: Edge 99 passed, 0 failed; Firefox 99 passed, 0 failed (new check: no withdrawn photo is served, and the T14 and M1 Pro show their reviewed photos);
+- `rc4_catalog_images.php`: 28 passed, 0 failed (preview, add with retirement, promotion, protection of the store's photos, exact undo, and a main photo chosen by the store after the update kept on undo);
+- package audit: 37 passed, 0 failed (35 photos; the photo tool run from the package finds nothing to add or retire);
+- the RC3 to RC4 update on a copy of the RC3 hosting layout: 32 passed, 0 failed (status: 4 to add, the RC3 T14 photo to retire; added 4, retired 1, only `product_images` changed; undo restored the RC3 T14 row and removed the four rows and eight files);
+- photo review screenshots: before and after, Edge and Firefox, 17 views in light and dark plus the T14 page in Somali: 38 passed, 0 failed in each run. The labelled before/after contact sheets are in the review archive.
+
+After the first full run only the manifest's text changed (the T14 alt texts and the reasons for the models without a photo). Every suite that reads the manifest was run again, with the same counts. The suites that do not read it kept their first-run results on the same code.
+
+The entry above lists three "near matches". The ThinkPad T14 and MacBook Pro M1 Pro photos are now replaced, and the MacBook Air M4 masking was checked. The remaining disclosures are listed in `docs/LIMITATIONS.md`.
+
+Unchanged: `dammaanad_db` and `dammaanad_test`, `app/` and `stitch-reference/`, Apache, XAMPP, `php.ini`, Git history and settings, the LXI hosting and the live database. Nothing was committed, pushed or deployed. The four RC4 archives were rebuilt, and the first-build archives were kept aside. The other files in Downloads were not changed (same SHA-256).
+
+### Remaining limitations
+
+- Twelve models still have no photo; the owner's own photos can be added through *Catalog › product › Photos*.
+- The M1 Pro photo shows the underside, the only view whose source names the chip. Commons' own licence review of that file was still pending (the licence was checked on the video page).
+- The update and the photo step were not run on the hosting.
+- The new Somali alt texts need a native-speaker review.

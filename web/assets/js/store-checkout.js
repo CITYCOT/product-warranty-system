@@ -382,7 +382,9 @@ export async function renderCheckout(root) {
 function drawReview(container, quote, mode, zone) {
     const list = node("ul", "store-review-lines");
     for (const line of quote.lines) {
-        list.append(node("li", "", [node("span", "", [node("strong", "", `${line.quantity} × ${line.name ?? "—"}`), node("small", "muted", [variantText(line.variantLabel), line.color ? ` · ${line.color}` : ""])]),
+        // RC4: each line shows the product's photo (or the drawing when the model has none).
+        list.append(node("li", "", [productImage(line.image, line.name ?? "—", "store-review-image", line),
+            node("span", "store-review-copy", [node("strong", "", `${line.quantity} × ${line.name ?? "—"}`), node("small", "muted", [variantText(line.variantLabel), line.color ? ` · ${line.color}` : ""])]),
             node("span", "", line.status === "ok" ? money(line.lineTotal) : issueText(({ unavailable: "UNAVAILABLE", out_of_stock: "OUT_OF_STOCK", insufficient_stock: "INSUFFICIENT_STOCK" })[line.status] ?? "UNAVAILABLE", line))]));
     }
     const issues = quote.issues.filter((issue) => issue.code !== "DELIVERY_ZONE_REQUIRED" || mode === "delivery");

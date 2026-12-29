@@ -263,8 +263,10 @@
 .store-crumbs a { color: var(--store-muted); }
 .store-product { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 36px; align-items: start; }
 .store-gallery { position: sticky; top: 130px; }
-.store-gallery-stage { position: relative; aspect-ratio: 1 / 1; border-radius: 18px; background: var(--store-soft); border: 1px solid var(--store-line); display: grid; place-items: center; overflow: hidden; }
-.store-gallery-stage img { width: 100%; height: 100%; object-fit: contain; padding: 24px; }
+/* RC4: one fixed square cell, so a portrait photo is scaled down to fit (contain) instead of
+   growing the row to its own height and being cut off at the bottom of the frame. */
+.store-gallery-stage { position: relative; aspect-ratio: 1 / 1; border-radius: 18px; background: var(--store-soft); border: 1px solid var(--store-line); display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; }
+.store-gallery-stage img { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; padding: 24px; }
 .store-gallery-stage.is-placeholder img { width: 46%; height: 46%; opacity: 0.6; padding: 0; }
 .store-zoom-button { position: absolute; right: 12px; bottom: 12px; width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--store-line); background: var(--store-surface); color: var(--store-ink); display: grid; place-items: center; cursor: zoom-in; }
 .store-thumbs { display: flex; gap: 8px; margin-top: 10px; overflow-x: auto; }
@@ -377,8 +379,13 @@
 .store-delivery-box { margin-top: 14px; display: grid; gap: 12px; }
 .store-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .store-review-lines { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
-.store-review-lines li { display: flex; justify-content: space-between; gap: 12px; }
+.store-review-lines li { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .store-review-lines small { display: block; }
+/* RC4: checkout lines show the product photo, whole (contain), in a small frame. */
+.store-review-image { width: 48px; height: 48px; flex: 0 0 48px; border-radius: 8px; background: var(--store-soft); display: grid; place-items: center; overflow: hidden; }
+.store-review-image img { width: 100%; height: 100%; object-fit: contain; padding: 4px; }
+.store-review-image.is-placeholder img { width: 70%; height: 70%; padding: 0; opacity: 0.6; }
+.store-review-copy { flex: 1 1 auto; min-width: 0; }
 .store-issue-list { color: var(--store-warn); margin: 8px 0 0; }
 .store-form-message:empty { display: none; }
 .store-panel { padding: 32px; border: 1px solid var(--store-line); border-radius: 18px; background: var(--store-surface); text-align: center; display: grid; justify-items: center; gap: 10px; }
@@ -502,6 +509,8 @@
 .device-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
 .device-card { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .device-card h3 { margin: 0; font-size: 16px; }
+.device-card-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.device-card-head h3 { min-width: 0; overflow-wrap: anywhere; }
 .device-status { display: inline-flex; gap: 6px; align-items: center; font-weight: 700; font-size: 13px; }
 .device-status .icon { width: 16px; height: 16px; }
 .long-identifier, .identifier-value { overflow-wrap: anywhere; word-break: break-all; }

@@ -41,7 +41,7 @@ On this hosting an **SSH session cannot reach the database or the internet**,
 but **scheduled tasks can** (reported by the site owner). So:
 
 - Work in SSH only for files: unpacking, `sha256sum -c`, copying, `cp`, `tar`, `chmod`, `set-permissions.sh`, reading output files.
-- Run a command that needs the database (`check_config.php --db`, `create_admin.php`, `catalog_seed.php`, `cron.php --dry-run`, `notifications.php status`) as a **one-off scheduled task** in the control panel:
+- Run a command that needs the database (`check_config.php --db`, `create_admin.php`, `catalog_seed.php`, `catalog_images.php`, `cron.php --dry-run`, `notifications.php status`) as a **one-off scheduled task** in the control panel:
   1. Create a task for a minute when the dispatcher does not run, for example `17 * * * *` (the dispatcher runs at minutes 0, 5, 10 and so on), with the command followed by `> /workspace/dammaanad/var/one-off.txt 2>&1`. If the control panel does not accept `>`, it usually shows or emails the output of a task instead.
   2. When the minute has passed, **delete the task**, so that it never runs again.
   3. Read the result over SSH: `cat /workspace/dammaanad/var/one-off.txt`, then delete it: `rm /workspace/dammaanad/var/one-off.txt`.
@@ -169,8 +169,13 @@ php /workspace/dammaanad/cli/catalog_seed.php store --apply > /workspace/dammaan
 This adds the 47 demonstration models with their verified specifications,
 **demonstration prices**, and synthetic stock units (serial and IMEI numbers
 reserved for testing). It also adds labelled demonstration delivery zones, and
-32 licensed product photos with their credits. The other 15 models show a
-labelled placeholder: see `database/catalog/images/manifest.json`.
+35 licensed product photos with their credits (RC4; 32 until RC3). The other
+12 models show a labelled placeholder: see `database/catalog/images/manifest.json`.
+An installation that already has the catalogue gets the RC4 photos with
+`cli/catalog_images.php` instead (see `UPDATE-RC3-TO-RC4.md`); it adds the
+missing photos, retires the RC3 ThinkPad T14 photo (it shows another version
+of the model), never touches a photo the store uploaded, and changes nothing
+else.
 - Running it again adds nothing twice. Existing products, units, zones and photos are recognised and kept.
 
 Then sign in at `https://dammaanad.lxi.be/web/?page=login` as the administrator, change the

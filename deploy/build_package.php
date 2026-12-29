@@ -166,7 +166,7 @@ $files = listFiles($top);
 // This computer's account name, read now and never stored: it must not appear in a packaged file.
 $identities = array_values(array_filter([(string) getenv('USERNAME'), (string) getenv('USER'), basename((string) getenv('USERPROFILE')), basename((string) getenv('HOME'))],
     static fn (string $value): bool => strlen($value) >= 4 && !in_array(strtolower($value), ['root', 'user', 'admin', 'administrator', 'runner', 'ubuntu', 'www-data', 'workspace'], true)));
-foreach (['private/api/index.php', 'private/cli/create_admin.php', 'private/cli/catalog_seed.php', 'private/vendor/autoload.php', 'private/config/settings.example.php',
+foreach (['private/api/index.php', 'private/cli/create_admin.php', 'private/cli/catalog_seed.php', 'private/cli/catalog_images.php', 'private/vendor/autoload.php', 'private/config/settings.example.php',
     'private/database/install.sql', 'private/database/install-triggers.sql', 'private/database/catalog/store_catalog.json', 'private/database/catalog/images/manifest.json',
     'public_html/index.php', 'public_html/.htaccess', 'public_html/api/index.php', 'public_html/api/.htaccess', 'public_html/web/index.php', 'public_html/web/uploads/.htaccess', 'DEPLOY-LXI.md', 'set-permissions.sh'] as $required) {
     if (!in_array($required, $files, true)) {

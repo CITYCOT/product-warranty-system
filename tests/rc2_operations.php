@@ -59,6 +59,7 @@ $guarded = [
     ['cli/cron.php'],
     ['cli/orders.php', 'expire', '--dry-run'],
     ['cli/catalog_seed.php', 'store', '--apply'],
+    ['cli/catalog_images.php', 'add', '--apply'],
     ['cli/create_admin.php', '--email=guard.check@example.test', '--name=Guard Check'],
 ];
 $guardFailures = [];

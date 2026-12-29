@@ -38,21 +38,46 @@ did not verify these reports; the table below keeps the project's own status.
 | `TRIGGER` privilege | Not verified. Without it the optional database triggers for IMEI uniqueness (migration 010) are skipped; the application check remains | [deploy/DEPLOY-LXI.md](../deploy/DEPLOY-LXI.md), [database/migrations/README.md](../database/migrations/README.md) |
 | PHP `gd` on the hosting | Not tested. Without it, photo uploads answer 503; the seeded photos do not need it | [API_TESTS.md](API_TESTS.md) (Phase 6B) |
 | PHP versions | The hosting reports PHP 8.4 for the web (8.4.28 according to the site owner) and 8.3 for the command line. The automated tests ran on the local XAMPP installation (PHP 8.2.12); PHP 8.4 was not tested locally | [deploy/DEPLOY-LXI.md](../deploy/DEPLOY-LXI.md) |
-| MariaDB 10.11 | Tested on a separate, portable MariaDB 10.11.14 server on the development computer (schema, migrations, the whole integration suite and the RC2 to RC3 update), never on the hosting's server or the live database | [DATABASE_DESIGN.md](DATABASE_DESIGN.md#mariadb-1011-compatibility-rc3-migration-015) |
+| MariaDB 10.11 | Tested on a separate, portable MariaDB 10.11.14 server on the development computer (schema, migrations, the whole integration suite and the RC2 to RC3 update; for RC4 every suite and the RC3 to RC4 update), never on the hosting's server or the live database | [DATABASE_DESIGN.md](DATABASE_DESIGN.md#mariadb-1011-compatibility-rc3-migration-015) |
 | SSH and the database | According to the site owner, SSH sessions cannot reach the database or the internet; scheduled tasks can. The guide runs database commands as one-off scheduled tasks; this procedure was not tried on the hosting | [deploy/DEPLOY-LXI.md](../deploy/DEPLOY-LXI.md) ("Commands that need the database") |
 | File permissions | `set-permissions.sh` was tested with a POSIX shell on a copy of the package, but on a Windows (NTFS) disk, where `chmod` has no visible effect. The modes it sets were therefore not observed; check them with `ls -l` on the hosting. It assumes PHP runs as the account owner | [deploy/set-permissions.sh](../deploy/set-permissions.sh) |
 | RC2 to RC3 update | Tested on a copy of the RC2 hosting layout with a MariaDB 10.11.14 test database (update, permissions dry run, rollback), never on the hosting | [deploy/UPDATE-RC2-TO-RC3.md](../deploy/UPDATE-RC2-TO-RC3.md) |
+| RC3 to RC4 update | Tested on a copy of the RC3 hosting layout with a MariaDB 10.11.14 test database (changed files, the photo step with `cli/catalog_images.php`, permissions dry run, and the rollback of the photos and the files), never on the hosting | [deploy/UPDATE-RC3-TO-RC4.md](../deploy/UPDATE-RC3-TO-RC4.md) |
 | Visitor addresses behind a proxy | Not verified. If the hosting puts a proxy in front of PHP, the audit log and sign-in throttling see the proxy's address until `TRUSTED_PROXIES` is set. The installation guide says how to check | [deploy/DEPLOY-LXI.md](../deploy/DEPLOY-LXI.md), section 9 |
 | HTTPS in production | HTTPS readiness is documented, but no production certificate or firewall change was made by the project | [DEPLOYMENT.md](DEPLOYMENT.md), [README.md](../README.md) (Phase 5D) |
 
 ## 3. Catalog content
 
-- **15 of the 47 models have no licensed photo.** They show a drawing with
-  the text "Photo not yet available. This drawing is a placeholder, not the
-  product." The other 32 photos are from Wikimedia Commons under free
-  licences, with credits shown in the shop. RC2 added two and rejected three
-  more candidates. Source: [IMAGE_CREDITS.md](IMAGE_CREDITS.md) ("Models
-  without a photo (15)").
+- **12 of the 47 models have no licensed photo** (RC4: 35 photos; RC3 had
+  32). Redmi Note 13 and Note 13 Pro, Tecno Spark 20, Camon 30 and Pova 6 Pro,
+  HP EliteBook 820 G3, 840 G7 and 1040 G8, Dell Latitude 5420, MacBook Air M3,
+  and MacBook Pro M2 Pro and M3 Pro. No photo of exactly these models with a
+  licence that allows commercial use and changes was found; a photo of a
+  similar model is never used instead. Openverse kept refusing requests
+  ("too many requests") for five of the laptops (EliteBook x360 1040 G8,
+  Latitude 5420, MacBook Air M3, MacBook Pro M2 Pro and M3 Pro), so they were
+  searched on Wikimedia Commons and through a Flickr web search, but not on
+  Openverse. They show a drawing with the text
+  "Photo not yet available. This drawing is a placeholder, not the product."
+  The 35 photos are from Wikimedia Commons under free licences (CC BY,
+  CC BY-SA, CC0), with credits shown in the shop. Source:
+  [IMAGE_CREDITS.md](IMAGE_CREDITS.md) ("Models without a photo (12)").
+- **What some photos show, disclosed:** the MacBook Pro M1 Pro photo shows
+  the underside of the laptop. It is the only free photo whose source names
+  the chip: a still from the owner's unboxing video. The chip is taken from
+  that statement, because the M1 Pro and M1 Max look the same. The ThinkPad
+  T14 photo was identified as the Gen 2 (Intel) model from its processor
+  sticker and fingerprint reader, checked against Lenovo's specifications; its
+  uploader names only "ThinkPad T14". The pictured unit has a Nordic keyboard;
+  the catalogue states no keyboard layout, and the alt text names the layout. The MacBook Air M4 photo shows the
+  demonstration desktop of a shop display; its price lines were blurred. The
+  photo review of RC4 replaced the RC3 T14 photo (Gen 2 AMD) and the first
+  M1 Pro photo (chip not shown). See IMAGE_CREDITS.md ("RC4 photo review").
+- **Demonstration records:** the sample data in `database/seed.sql` also has
+  three products that are not in the shop catalogue (Galaxy Tab A9, TCL P635
+  television, JBL Flip 6). They have no photo and show the drawing for their
+  device type in the staff screens. The deployment package does not include
+  the seed.
 - Specifications come from manufacturer sources recorded per field. Two
   values are missing (the weight of two Tecno models), because the source
   used did not publish them. Source: `database/catalog/store_catalog.json`
@@ -82,6 +107,9 @@ Firefox, printing, keyboard paths and data integrity (see
 | The WhatsApp button with the real WhatsApp app; tests check the `wa.me` link and its text, and no message was sent | `tests/storefront_visual_check.php`, `tests/frontend.html` |
 | "Reduce motion" in Firefox (its automation cannot emulate the setting; it was emulated in Edge). The pause button was tested in both | `tests/storefront_visual_check.php` |
 | Native-speaker review of the Somali wording | [SOMALI_REVIEW.md](SOMALI_REVIEW.md) ("No native speaker has reviewed the wording yet") |
+| MariaDB 10.4 for RC4: the RC4 suites ran on the separate MariaDB 10.11.14 test server only (RC3 ran on both). RC4 changes no table, column or key | [API_TESTS.md](API_TESTS.md) ("RC4 verification") |
+| An intermittent Firefox timeout: in the first full Firefox end-to-end run of RC4 the `responsive` group gave no result (a browser call did not answer within 60 seconds). It passed alone and in a full rerun; the cause was not found | [API_TESTS.md](API_TESTS.md) ("RC4 verification", failure 4) |
+| Reloading a later shop page: the address of page 2 or later (`?page=shop&…&page=2`) opens page 1 when it is reloaded or shared, because the page number has the same name as the shop's own `page=shop`. The pager itself works. Known since before RC4, not changed | `web/assets/js/store.js` (`load`) |
 
 One intermittent failure in a Firefox test group was traced to a likely
 cause, but the cause is not proven ([API_TESTS.md](API_TESTS.md),

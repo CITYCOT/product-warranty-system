@@ -295,10 +295,40 @@ function productThumbnails(PDO $pdo, array $productIds): array
     foreach ($statement->fetchAll() as $row) {
         $id = (int) $row['product_id'];
         if (!isset($thumbs[$id])) {
-            $thumbs[$id] = PRODUCT_IMAGE_URL . '/' . $row['thumb_file_name'];
+            $thumbs[$id] = PRODUCT_IMAGE_URL . '/' . rawurlencode((string) $row['thumb_file_name']);
         }
     }
     return $thumbs;
+}
+
+/**
+ * RC4: adds "image" (the product's primary thumbnail URL, or null when the
+ * product has no photo) to each record, so warranty, claim, repair,
+ * replacement, product and dashboard screens can show the real product photo
+ * instead of the generic drawing. $path names the product id in each record:
+ * "productId", "id", or "product.id" for records with a nested product (the
+ * image is then added to that nested product). One query per call.
+ *
+ * @param list<array> $records
+ * @return list<array>
+ */
+function withProductImages(PDO $pdo, array $records, string $path = 'productId'): array
+{
+    $nested = str_starts_with($path, 'product.');
+    $key = $nested ? substr($path, 8) : $path;
+    $idOf = static fn (array $record): int => (int) ($nested ? ($record['product'][$key] ?? 0) : ($record[$key] ?? 0));
+    $thumbs = productThumbnails($pdo, array_filter(array_map($idOf, $records)));
+    foreach ($records as $index => $record) {
+        $image = $thumbs[$idOf($record)] ?? null;
+        if ($nested) {
+            if (is_array($record['product'] ?? null)) {
+                $records[$index]['product']['image'] = $image;
+            }
+        } else {
+            $records[$index]['image'] = $image;
+        }
+    }
+    return $records;
 }
 
 /**

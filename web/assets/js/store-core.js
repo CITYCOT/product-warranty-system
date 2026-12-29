@@ -286,6 +286,8 @@ export function skeletonGrid(count = 4) {
 /**
  * Product image or the neutral placeholder (an original drawing of a phone or
  * laptop, chosen from the record's category or SKU; clearly not a photo).
+ * RC4: "image" may be an image object ({thumbUrl, url, altEn, altSo}) or the
+ * thumbnail URL string that cart, order, wishlist and device lines carry.
  */
 export function productImage(image, name, className = "store-card-image", record = null) {
     const placeholder = record ? productImageSrc(record) : "assets/images/product-default.svg";
@@ -293,9 +295,10 @@ export function productImage(image, name, className = "store-card-image", record
     const img = document.createElement("img");
     img.loading = "lazy";
     img.decoding = "async";
-    if (image?.thumbUrl || image?.url) {
-        img.src = image.thumbUrl ?? image.url;
-        img.alt = (getLanguage() === "so" ? image.altSo : image.altEn) || name;
+    const photo = typeof image === "string" && image.trim() !== "" ? { thumbUrl: image } : image;
+    if (photo?.thumbUrl || photo?.url) {
+        img.src = photo.thumbUrl || photo.url;
+        img.alt = (getLanguage() === "so" ? photo.altSo : photo.altEn) || name;
         img.width = 400;
         img.height = 400;
     } else {

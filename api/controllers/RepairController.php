@@ -141,14 +141,14 @@ final class RepairController
             $params,
             $pagination
         );
-        sendSuccess(200, array_map([$this, 'present'], $rows), paginationMeta($pagination, $total));
+        sendSuccess(200, withProductImages($this->pdo, array_map([$this, 'present'], $rows), 'product.id'), paginationMeta($pagination, $total));
     }
 
     /** GET /repairs/{id} */
     public function show(int $repairId): never
     {
         requireRole('customer', 'staff', 'manager', 'administrator');
-        $repair = $this->findScoped($repairId);
+        $repair = withProductImages($this->pdo, [$this->findScoped($repairId)], 'product.id')[0];
         $history = $this->pdo->prepare(
             "SELECT action, occurred_at FROM audit_logs
              WHERE entity_type = 'repair' AND entity_id = :id ORDER BY occurred_at, id"

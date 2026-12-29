@@ -254,10 +254,12 @@ function renderNavigation(user) {
     document.getElementById("sidebarName")?.replaceChildren(document.createTextNode(user.fullName));
     document.getElementById("headerName")?.replaceChildren(document.createTextNode(user.fullName));
     document.getElementById("accountMenuName")?.replaceChildren(document.createTextNode(user.fullName));
-    document.getElementById("accountMenuEmail")?.replaceChildren(document.createTextNode(user.email ?? ""));
-    document.getElementById("headerRole")?.replaceChildren(document.createTextNode(t(`role.${user.role}`)));
-    document.getElementById("sidebarRole")?.replaceChildren(document.createTextNode(t(`role.${user.role}`)));
-    for (const id of ["sidebarAvatar", "headerAvatar"]) {
+    for (const id of ["headerRole", "sidebarRole", "accountMenuRole"]) {
+        document.getElementById(id)?.replaceChildren(document.createTextNode(t(`role.${user.role}`)));
+    }
+    const menuName = document.getElementById("accountMenuName");
+    if (menuName) menuName.title = user.email ?? "";
+    for (const id of ["sidebarAvatar", "headerAvatar", "accountMenuAvatar"]) {
         const avatar = document.getElementById(id);
         if (avatar) avatar.textContent = initials(user.fullName);
     }

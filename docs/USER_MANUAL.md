@@ -31,10 +31,13 @@ parentheses where the screen has one. Page addresses are shown as
 - The shop opens in **Somali** for a new visitor. The language button in the
   header shows **EN** while Somali is on (press it for English) and **SO**
   while English is on (press it for Somali).
-- The moon or sun button switches between the light and the dark theme. Until
-  you choose, the theme follows your device setting.
-- Both choices are remembered in this browser. They also apply in your
-  account area.
+- The shop opens in the **light** theme for every new visitor, whatever your
+  device's own setting is. The moon or sun button in the header switches
+  between light and dark at once; after signing in you can also choose
+  **Light** (Iftiin) or **Dark** (Madow) under **Settings** > **Appearance**.
+  The button and the setting always show the same choice.
+- Both choices are remembered in this browser: after a refresh, and after
+  signing out and in again. They also apply in your account area.
 
 ### A2. Browsing the shop
 
@@ -359,11 +362,24 @@ After 5 wrong codes in one hour, wait an hour or ask the store.
   with an optional delivery zone; one can be the default for checkout.
 - The bell in the top bar shows unread notifications; **Notifications** lists
   them all.
-- **Settings** (Dejinta): appearance, language, account, and which notices
-  you receive in the app and by email, plus the email language. Security
-  alerts cannot be turned off.
-- **My profile** (Xogtayda): your name and contact details, and your
-  password.
+- The account menu (your initials, name and role in the top bar) has three
+  entries: **My profile** (Xogtayda), **Settings** (Dejinta) and **Sign out**
+  (Ka bax).
+- **Settings** (Dejinta):
+  - **Appearance** (Muuqaalka): **Light** (Iftiin) or **Dark** (Madow);
+  - **Language** (Luqadda): English or Soomaali;
+  - **Security** (Ammaanka) > **Change password** (Beddel furaha sirta): enter
+    your **Current password** (Furaha sirta hadda), the **New password**
+    (Furaha sirta cusub) and **Confirm new password** (Xaqiiji furaha sirta
+    cusub), then press **Update password** (Cusboonaysii furaha sirta). Your
+    other devices are signed out; this one stays signed in;
+  - **Account** (Akoonka), and which notices you receive in the app and by
+    email, plus the email language. Security alerts cannot be turned off.
+- **My profile** (Xogtayda): your name and contact details. It links to
+  **Settings** > **Security** for the password.
+- If an administrator reset your password, you must choose a new one first:
+  after signing in with the temporary password you see only the
+  **Change password** form until you have changed it.
 
 ---
 
