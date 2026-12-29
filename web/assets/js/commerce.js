@@ -21,6 +21,7 @@ import { customerPicker } from "./pickers.js";
 import { printElement } from "./qr-code.js";
 import { orderView } from "./store-checkout.js";
 import { newIdempotencyKey, orderStatusLabel, paymentMethodLabel, paymentStatusLabel, variantText } from "./store-core.js";
+import { productImage } from "./product-media.js";
 
 const ORDER_STATUSES = ["pending", "confirmed", "preparing", "ready_for_pickup", "out_for_delivery", "delivered", "completed", "cancelled", "returned", "refunded"];
 const RETURN_STATUS = {
@@ -31,6 +32,8 @@ const RETURN_STATUS = {
 const params = () => new URLSearchParams(window.location.search);
 const money = (value) => formatMoney(value);
 const icon = (name) => buildIcon(name);
+/** RC4: the product photo (or the drawing for its type) beside a product name. */
+const withThumb = (image, name, content, size = "sm") => node("span", "product-table-cell", [productImage({ image, model: name }, size), content]);
 
 function orderStatus(status) {
     return node("span", `store-status store-status-${status}`, orderStatusLabel(status));
@@ -97,7 +100,7 @@ async function renderOrders(root, id, user) {
                 response.data.map((order) => [
                     link(route("orders", order.id), order.orderNumber),
                     order.customerName,
-                    `${order.firstItem ?? "—"}${order.units > 1 ? L(` + ${order.units - 1} more`, ` + ${order.units - 1} kale`) : ""}`,
+                    withThumb(order.image, order.firstItem, node("span", "", `${order.firstItem ?? "—"}${order.units > 1 ? L(` + ${order.units - 1} more`, ` + ${order.units - 1} kale`) : ""}`)),
                     money(order.total),
                     node("span", "", [orderStatus(order.status), order.discountApproval === "pending" ? node("span", "store-badge store-badge-offer", L("Discount approval", "Oggolaansho qiimo-dhimis")) : ""]),
                     `${paymentStatusLabel(order.paymentStatus)} · ${paymentMethodLabel(order.paymentMethod)}`,
@@ -169,7 +172,7 @@ async function renderOrderDetail(root, id, user) {
 
     const items = createCard(L("Items and devices", "Alaabta iyo qalabka"));
     for (const item of order.items) {
-        items.append(node("h3", "", `${item.quantity} × ${item.name}`), node("p", "muted", `${variantText(item.variantLabel)}${item.color ? ` · ${item.color}` : ""} · ${money(item.unitPrice)}${Number(item.discountPerUnit) > 0 ? L(` (−${money(item.discountPerUnit)} each)`, ` (−${money(item.discountPerUnit)} midkiiba)`) : ""} · ${L(`${item.warrantyDays}-day warranty`, `dammaanad ${item.warrantyDays} maalmood`)}`),
+        items.append(withThumb(item.image, item.name, node("h3", "", `${item.quantity} × ${item.name}`), "md"), node("p", "muted", `${variantText(item.variantLabel)}${item.color ? ` · ${item.color}` : ""} · ${money(item.unitPrice)}${Number(item.discountPerUnit) > 0 ? L(` (−${money(item.discountPerUnit)} each)`, ` (−${money(item.discountPerUnit)} midkiiba)`) : ""} · ${L(`${item.warrantyDays}-day warranty`, `dammaanad ${item.warrantyDays} maalmood`)}`),
         table([L("Device", "Qalab"), L("Status", "Xaalad"), L("Warranty", "Dammaanad"), L("Return", "Celin")], item.units.map((unit) => [
             node("span", "long-identifier", unit.imei ? `IMEI ${unit.imei}${unit.secondaryImei ? ` / ${unit.secondaryImei}` : ""}` : unit.serialNumber ? `S/N ${unit.serialNumber}` : L("Assigned at hand-over", "Waxaa la qoondeeyaa marka la dhiibo")),
             unitStatusText(unit.status),
@@ -387,7 +390,7 @@ async function renderPos(root, user) {
                 discount.addEventListener("change", () => { unit.discount = discount.value.trim(); drawTotals(); });
                 const remove = button(L("Remove", "Ka saar"), "button button-ghost button-small");
                 remove.addEventListener("click", () => { sale.units.splice(index, 1); drawBasket(); });
-                return [node("span", "", [node("strong", "", unit.name), node("small", "muted long-identifier", ` ${variantText(unit.variantLabel)} · ${unit.imei ? `IMEI ${unit.imei}` : `S/N ${unit.serialNumber}`}`)]),
+                return [withThumb(unit.image, unit.name, node("span", "", [node("strong", "", unit.name), node("small", "muted long-identifier", ` ${variantText(unit.variantLabel)} · ${unit.imei ? `IMEI ${unit.imei}` : `S/N ${unit.serialNumber}`}`)])),
                     money(unit.price), node("span", "", [discount, node("small", "muted", L(` up to ${money(unit.staffDiscountLimit)} without approval`, ` ilaa ${money(unit.staffDiscountLimit)} oggolaansho la'aan`))]), remove];
             }), ""));
         }
@@ -428,7 +431,7 @@ async function renderPos(root, user) {
                     add.textContent = L("Added", "La daray");
                     drawBasket();
                 });
-                return [node("span", "", [node("strong", "", unit.name), node("small", "muted long-identifier", ` ${variantText(unit.variantLabel)}${unit.color ? ` · ${unit.color}` : ""} · ${unit.imei ? `IMEI ${unit.imei}` : `S/N ${unit.serialNumber}`}`)]),
+                return [withThumb(unit.image, unit.name, node("span", "", [node("strong", "", unit.name), node("small", "muted long-identifier", ` ${variantText(unit.variantLabel)}${unit.color ? ` · ${unit.color}` : ""} · ${unit.imei ? `IMEI ${unit.imei}` : `S/N ${unit.serialNumber}`}`)])),
                     unit.sellable ? L("In stock", "Kaydka ku jira") : L(`Not for sale (${unit.stockStatus})`, `Lama iibin karo (${unit.stockStatus})`), money(unit.price), add];
             }), L("No unit matches.", "Qalab u dhigma lama helin.")));
         } catch (error) {
@@ -872,7 +875,7 @@ async function renderMyOrders(root, id) {
         try {
             const response = await apiRequest(`/orders?${queryString({ page, limit: 10 })}`);
             results.replaceChildren(table([L("Order", "Dalab"), L("Items", "Alaab"), L("Total", "Wadar"), L("Status", "Xaalad"), L("Placed", "La sameeyey")],
-                response.data.map((order) => [link(route("my-orders", order.id), order.orderNumber), `${order.firstItem ?? "—"}${order.units > 1 ? L(` + ${order.units - 1} more`, ` + ${order.units - 1} kale`) : ""}`, money(order.total), orderStatus(order.status), formatDate(order.createdAt)]),
+                response.data.map((order) => [link(route("my-orders", order.id), order.orderNumber), withThumb(order.image, order.firstItem, node("span", "", `${order.firstItem ?? "—"}${order.units > 1 ? L(` + ${order.units - 1} more`, ` + ${order.units - 1} kale`) : ""}`)), money(order.total), orderStatus(order.status), formatDate(order.createdAt)]),
                 L("You have no orders yet.", "Weli dalab ma lihid.")), pagination(response.meta, (next) => { page = next; void load(); }));
         } catch (error) {
             results.replaceChildren();
@@ -925,7 +928,7 @@ async function renderMyDevices(root) {
         const actions = node("div", "commerce-actions", [link(route("my-warranties", device.warrantyId), L("Warranty and QR code", "Dammaanadda iyo koodhka QR"), "button button-secondary button-small")]);
         if (device.canClaim) actions.append(link(`${route("submit-claim")}&new=1&warranty=${device.warrantyId}`, L("Report a problem", "Soo sheeg dhibaato"), "button button-ghost button-small"));
         else if (device.openClaims) actions.append(link(`${route("claim-tracking")}&warranty=${device.warrantyId}`, L("Follow my claim", "La soco codsigayga"), "button button-ghost button-small"));
-        card.append(node("h3", "", device.name), node("p", "muted", [device.color ?? "", device.receiptReference ? ` · ${L("Receipt", "Rasiid")} ${device.receiptReference}` : ""]), statusLine,
+        card.append(node("div", "device-card-head", [productImage({ image: device.image, model: device.name }, "md"), node("h3", "", device.name)]), node("p", "muted", [device.color ?? "", device.receiptReference ? ` · ${L("Receipt", "Rasiid")} ${device.receiptReference}` : ""]), statusLine,
             node("div", "warranty-progress", [track, node("small", "", remaining)]),
             detailGrid([
                 [L("Bought", "La iibsaday"), device.purchaseDate ? formatDate(device.purchaseDate) : "—"],

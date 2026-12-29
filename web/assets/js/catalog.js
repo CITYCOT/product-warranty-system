@@ -75,17 +75,13 @@ function demoPriceNotice() {
     return notice;
 }
 
-/** Product thumbnail: the primary photo, or the category illustration when there is none. */
+/**
+ * Product thumbnail: the primary photo, or the category illustration when there
+ * is none or the photo cannot be loaded (RC4: the shared product-media helper).
+ */
 function productThumb(product, size = "sm") {
-    const image = product?.primaryImage;
-    if (!image) return productImage({ category: product?.categorySlug ?? product?.category, sku: product?.sku, model: product?.model }, size);
-    const element = node("img", `product-media product-media-${size} product-photo`);
-    element.src = image.thumbUrl;
-    element.alt = "";
-    element.loading = "lazy";
-    element.decoding = "async";
-    element.width = size === "lg" ? 96 : size === "md" ? 56 : 40;
-    element.height = element.width;
+    const element = productImage({ primaryImage: product?.primaryImage ?? null, category: product?.categorySlug ?? product?.category, sku: product?.sku, model: product?.model }, size);
+    if (element.classList.contains("product-media-photo")) element.classList.add("product-photo");
     return element;
 }
 

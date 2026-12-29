@@ -175,3 +175,28 @@ The pickup wording "Dukaanka kasoo qaado — Free" is unchanged.
 The English greeting is the owner's: "Hello Dammaanad Electronics, I would
 like more information." Visitors can edit either greeting in WhatsApp before
 sending it.
+
+## RC4: account menu, Settings > Security and photo descriptions
+
+The account menu keeps the existing labels: **Xogtayda** (My profile),
+**Dejinta** (Settings), **Ka bax** (Sign out). "Beddel furaha sirta" is no
+longer in the menu; it is now the title of the password section in
+**Dejinta** > **Ammaanka**. The theme choices keep **Iftiin** (Light) and
+**Madow** (Dark), now always in that order.
+
+**New texts in RC4, for native-speaker review:**
+
+| English | Somali (current) |
+|---|---|
+| Update password (button) | Cusboonaysii furaha sirta |
+| Password and security (profile card) | Furaha sirta iyo ammaanka |
+| Change your password in Settings, under Security. | Furaha sirta ka beddel Dejinta, qaybta Ammaanka. |
+| Open security settings (button) | Fur dejinta ammaanka |
+| Changing your password signs out your other devices. This device stays signed in. | Beddelka furaha sirta wuxuu kaa saarayaa qalabkaaga kale. Qalabkan wuu sii jirayaa. (unchanged from the earlier profile form) |
+| Photo description, Galaxy S23 | Sawirka Samsung Galaxy S23 midabka Cream: dhinaca dambe, oo leh saddexdiisa kamarad |
+| Photo description, MacBook Air M4 | Sawirka Apple MacBook Air 13-inch M4 midabka Silver: oo furan, laga eegayo dhinaca hore ee bidixda |
+| Photo description, MacBook Pro 14-inch (2021) with M1 Pro (underside, photo review) | Sawirka Apple MacBook Pro 14-inch (2021) M1 Pro: dhinaca hoose, oo saaran gogol cawl ah ("dhinaca hoose" = underside, "gogol cawl ah" = grey mat) |
+| Photo description, ThinkPad T14 Gen 2 (Intel) (photo review) | Sawirka Lenovo ThinkPad T14 Gen 2 (Intel) midabka Black: oo furan, miis saaran, laga eegayo xagga hore; qalabka sawirka ku jira wuxuu leeyahay kiiboodh Nordic ah ("the pictured unit has a Nordic keyboard"; "kiiboodh" = keyboard) |
+
+Model names, colour names (Cream, Silver, Black) and the layout name "Nordic"
+are not translated, as for the other photos.

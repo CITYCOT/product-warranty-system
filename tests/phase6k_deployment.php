@@ -124,7 +124,9 @@ $zipOption = extension_loaded('zip') ? [] : ['-d', 'extension=zip'];
 $packageZip = $packageDir . DIRECTORY_SEPARATOR . 'package.zip';
 [$code, $out, $err] = runCliTool($php, $root, $db, array_merge($zipOption, ['deploy/build_package.php', $packageZip, '--json']));
 $packageSummary = json_decode($out, true) ?? [];
-check('The deployment package builds and passes its own checks', $code === 0 && is_file($packageZip) && ($packageSummary['photos'] ?? 0) === 32
+// RC4: 35 licensed photos (32 until RC3); the number comes from the manifest.
+$manifestPhotoCount = count(json_decode((string) file_get_contents($root . '/database/catalog/images/manifest.json'), true)['images'] ?? []);
+check('The deployment package builds and passes its own checks', $code === 0 && is_file($packageZip) && $manifestPhotoCount >= 35 && ($packageSummary['photos'] ?? 0) === $manifestPhotoCount
     && ($packageSummary['optionalTriggers'] ?? 0) === 3 && ($packageSummary['zipSha256'] ?? '') === hash_file('sha256', $packageZip), $code . ' ' . trim($err) . ' ' . substr($out, 0, 200));
 [$code, , $err] = runCliTool($php, $root, $db, array_merge($zipOption, ['deploy/build_package.php', $root . DIRECTORY_SEPARATOR . 'package-inside.zip']));
 check('The package is never written inside the project folder', $code === 2 && !file_exists($root . DIRECTORY_SEPARATOR . 'package-inside.zip') && str_contains($err, 'outside the project'), $code . ' ' . trim($err));

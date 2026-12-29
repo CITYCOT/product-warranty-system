@@ -1684,3 +1684,36 @@ Detail codes inside `422 VALIDATION_FAILED`:
 - **Settings:** `UNKNOWN_SETTING`.
 - **Money:** `INVALID_PRICE`, `PRICE_TOO_HIGH`, `PRICE_NOT_POSITIVE`.
 - **Report dates:** `INVALID_DATE`, `INVALID_RANGE`.
+
+## RC4 contract changes (28 December 2026)
+
+Additive only: no field was removed or renamed, no status code or error code
+changed, and no endpoint was added.
+
+**Product photo on record responses.** These responses now carry the
+product's primary thumbnail URL as `image` (a string, the same form the cart,
+order, device and point-of-sale lines already used), or `null` when the
+product has no photo. The value is never a generic picture: `null` tells the
+screen to show the drawing for the product's type.
+
+| Endpoint (list and detail) | Field |
+|---|---|
+| `GET /warranties`, `GET /warranties/{id}` | `image`; new `productId` |
+| `GET /claims`, `GET /claims/{id}` | `image` |
+| `GET /repairs`, `GET /repairs/{id}` | `product.image` |
+| `GET /replacements`, `GET /replacements/{id}` | `product.image` |
+| `GET /products`, `GET /products/{id}` | `image` |
+| `GET /product-items`, `GET /product-items/{id}` | `image` |
+| `GET /orders` (list) | `image` of the order's first product; new `firstProductId` |
+| `GET /dashboard` (customer) | `expiringSoon.items[].image` and `productId` |
+
+The URL is `PRODUCT_IMAGE_URL/<file>` with the file name URL-encoded, for
+example `/web/uploads/products/0a1b…-thumb.webp` on the hosting. One query per
+response fetches the thumbnails (`withProductImages()` in
+`api/helpers/commerce.php`).
+
+**Account and password.** Unchanged. The web pages moved the password form
+from *My profile* to *Settings* > *Security*; it still calls
+`POST /me/password` with `currentPassword` and `newPassword`, and the
+mandatory change after a reset (`passwordChangeRequired`,
+`403 PASSWORD_CHANGE_REQUIRED`) works as before.

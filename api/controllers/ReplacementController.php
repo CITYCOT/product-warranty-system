@@ -321,7 +321,7 @@ final class ReplacementController
             $params,
             $pagination
         );
-        sendSuccess(200, array_map([$this, 'present'], $rows), paginationMeta($pagination, $total));
+        sendSuccess(200, withProductImages($this->pdo, array_map([$this, 'present'], $rows), 'product.id'), paginationMeta($pagination, $total));
     }
 
     /** GET /replacements/{id} */
@@ -338,7 +338,7 @@ final class ReplacementController
         if (!$visible || !$row) {
             apiError(404, 'NOT_FOUND', 'The requested replacement was not found.');
         }
-        sendSuccess(200, $this->present($row));
+        sendSuccess(200, withProductImages($this->pdo, [$this->present($row)], 'product.id')[0]);
     }
 
     private function from(): string

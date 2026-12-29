@@ -110,6 +110,23 @@ checks ran in headless Edge and Firefox on the development computer.
 - [ ] The administrator dashboard lists all fifteen database updates as installed, *Database compatibility (MariaDB 10.11)* included.
 - [ ] The scheduled task still runs: `ls -l /workspace/dammaanad/var/dammaanad-cron-state.json` shows a time within the last five minutes.
 
+## After the RC3 to RC4 update (LXI hosting)
+
+Not performed by the developers (no access to the hosting). The automated
+checks ran in headless Edge and Firefox on the development computer, against
+a disposable database.
+
+- [ ] Before the update: back up the database and `public_html/web/uploads/products/` as [deploy/UPDATE-RC3-TO-RC4.md](../deploy/UPDATE-RC3-TO-RC4.md) describes.
+- [ ] The photo step: `cli/catalog_images.php status` lists 4 photos to add (Galaxy S23, MacBook Air M4, MacBook Pro M1 Pro and the new ThinkPad T14 photo) and `toRetire ["LT-LEN-T14"]` (the RC3 T14 photo); after `add --apply`, `status` lists `toAdd 0` and `toRetire []`, and the journal file is kept with the backup.
+- [ ] The ThinkPad T14 page shows the T14 with the Intel Core sticker and a blurred screen, not the RC3 photo ("Back To School" web page on the screen, books beside it). The MacBook Pro M1 Pro page shows the underside photo with its credit (Gyasi Linje, CC BY 3.0).
+- [ ] Ctrl+F5: in a private window with no saved choice, the shop opens **light**, also on a phone whose system setting is dark. The moon button turns it dark at once; the choice survives a refresh and signing out and in again.
+- [ ] Shop, product page, comparison, cart and checkout: each product shows its own photo, whole (not cut off or stretched), in light and dark mode; the 12 models without a photo show the drawing with the "placeholder" text.
+- [ ] On a phone and on a computer, open the product page of a phone with a tall photo (for example the Galaxy S23 or an iPhone): the whole phone is visible in the square frame, from the top edge to the bottom edge.
+- [ ] Signed in (one account of each role): the account menu shows the initials, the full name and the role, then only *My profile*, *Settings* and *Sign out* (Somali: *Xogtayda*, *Dejinta*, *Ka bax*).
+- [ ] *Settings* > *Security* > *Change password*: a wrong current password, two different new passwords and a weak password are refused; a valid change works and the new password signs in. *My profile* has no password form.
+- [ ] My warranties, My devices, My orders, claims and repairs, and the staff warranty lookup, claims, repairs, orders, products, catalogue and point of sale show the product photos.
+- [ ] An account whose password the administrator reset still has to choose a new password before anything else.
+
 ## Printing (RC2)
 
 - [ ] Print an order summary from the staff order page on a real A4 printer. It lists each device with its IMEI or serial number, the warranty reference and end date, and the return limit.

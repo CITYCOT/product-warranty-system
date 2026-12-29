@@ -1,5 +1,5 @@
 {
-  "about": "Licensed product photos for the store catalog (Phase 6C). Every file is a model-specific photo from Wikimedia Commons, used under the licence named in its entry, stored locally (never hot-linked). Models without an entry show the neutral placeholder drawing; see docs/IMAGE_CREDITS.md for the reasons.",
+  "about": "Licensed product photos for the store catalog (Phase 6C). Every file is a model-specific photo from Wikimedia Commons, used under the licence named in its entry, stored locally (never hot-linked). Models without an entry show the neutral placeholder drawing; see docs/IMAGE_CREDITS.md for the reasons. RC4 added the Galaxy S23 and MacBook Air 13-inch (M4) photos and reviewed the remaining models again. The RC4 photo review replaced the ThinkPad T14 photo (the earlier one shows the Gen 2 AMD model) and the MacBook Pro M1 Pro photo (the earlier one does not show whether its chip is the M1 Pro or the M1 Max; the new one comes from an unboxing video whose owner names the M1 Pro). \"withdrawn\" lists photos shipped earlier, by the exact names they are stored under; cli/catalog_images.php retires them from existing databases and never touches other photos.",
   "images": [
     {
       "sku": "PH-SAM-A06",
@@ -470,16 +470,16 @@
       "file": "lt-len-t14.webp",
       "thumb": "lt-len-t14-thumb.webp",
       "width": 1200,
-      "height": 800,
-      "altEn": "Photo of the Lenovo ThinkPad T14: open on a desk (Gen 2 AMD model; the same chassis as the Intel model sold here)",
-      "altSo": "Sawirka Lenovo ThinkPad T14: oo furan, miis saaran (nooca Gen 2 AMD; isla jirka nooca Intel ee halkan lagu iibiyo)",
-      "credit": "ThinhproVN, CC BY-SA 4.0, via Wikimedia Commons (resized)",
-      "author": "ThinhproVN",
-      "licence": "CC BY-SA 4.0",
-      "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
-      "source": "https://commons.wikimedia.org/wiki/File:Lenovo_ThinkPad_T14_Gen_2_AMD.jpg",
-      "sourceTitle": "Lenovo ThinkPad T14 Gen 2 AMD.jpg",
-      "changes": "Resized to WebP (1200 px and 400 px) for the store; colours and content otherwise unchanged."
+      "height": 1059,
+      "altEn": "Photo of the Lenovo ThinkPad T14 Gen 2 (Intel) in Black: open on a desk, seen from the front; the pictured unit has a Nordic keyboard",
+      "altSo": "Sawirka Lenovo ThinkPad T14 Gen 2 (Intel) midabka Black: oo furan, miis saaran, laga eegayo xagga hore; qalabka sawirka ku jira wuxuu leeyahay kiiboodh Nordic ah",
+      "credit": "Edvard10, CC0, via Wikimedia Commons (cropped, screen content blurred, resized)",
+      "author": "Edvard10",
+      "licence": "CC0 1.0",
+      "licenceUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "https://commons.wikimedia.org/wiki/File:ThinkPad_T14.jpg",
+      "sourceTitle": "ThinkPad T14.jpg",
+      "changes": "RC4 photo review: replaces the earlier photo, which shows the T14 Gen 2 AMD. The uploader names only \"Lenovo ThinkPad T14\"; the generation was identified from what the photo shows, checked against Lenovo PSREF: an Intel Core i5 badge in the design used from the 11th generation (the T14 Gen 1 Intel has 10th generation processors), a touch fingerprint reader on the palm rest (PSREF: \"on palm rest\" for the Gen 2 Intel, \"integrated in power button\" for the Gen 3 and Gen 4 Intel; the Gen 5 Intel has Core Ultra processors) and the T14 label (not T14s). Cropped; the screen content (a Wikipedia article in a private browser window, with other people's photos, and the Windows taskbar) blurred; resized to WebP (1200 px and 400 px). The hardware is shown as photographed. The pictured unit has a Nordic keyboard layout (with the Å, Ä and Ö keys); the catalogue states no keyboard layout, and the alt text says so."
     },
     {
       "sku": "LT-APL-MBA-M1",
@@ -512,68 +512,124 @@
       "source": "https://commons.wikimedia.org/wiki/File:M2_Macbook_Air_Midnight_model_-_1.jpg",
       "sourceTitle": "M2 Macbook Air Midnight model - 1.jpg",
       "changes": "Resized to WebP (1200 px and 400 px) for the store; colours and content otherwise unchanged."
+    },
+    {
+      "sku": "PH-SAM-S23",
+      "file": "ph-sam-s23.webp",
+      "thumb": "ph-sam-s23-thumb.webp",
+      "width": 611,
+      "height": 1200,
+      "altEn": "Photo of the Samsung Galaxy S23 in Cream: back, with its three cameras",
+      "altSo": "Sawirka Samsung Galaxy S23 midabka Cream: dhinaca dambe, oo leh saddexdiisa kamarad",
+      "credit": "Hajoon0102, CC BY-SA 4.0, via Wikimedia Commons (straightened, cropped and resized)",
+      "author": "Hajoon0102",
+      "licence": "CC BY-SA 4.0",
+      "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Back_of_the_Samsung_Galaxy_S23.jpg",
+      "sourceTitle": "Back of the Samsung Galaxy S23.jpg",
+      "changes": "RC4: straightened by 5.7 degrees and cropped to the Galaxy S23 (the smallest of the three phones in the original, whose description names the S23 Ultra, S23+ and S23); a narrow strip of the neighbouring S23+ at the left edge painted in the background colour; resized to WebP (1200 px and 400 px). The phone itself is unchanged."
+    },
+    {
+      "sku": "LT-APL-MBA-M4",
+      "file": "lt-apl-mba-m4.webp",
+      "thumb": "lt-apl-mba-m4-thumb.webp",
+      "width": 1200,
+      "height": 1200,
+      "altEn": "Photo of the Apple MacBook Air 13-inch with M4 in Silver: open, seen from the front left",
+      "altSo": "Sawirka Apple MacBook Air 13-inch M4 midabka Silver: oo furan, laga eegayo dhinaca hore ee bidixda",
+      "credit": "AzureSaturn, CC0, via Wikimedia Commons (cropped, on-screen price blurred, resized)",
+      "author": "AzureSaturn",
+      "licence": "CC0 1.0",
+      "licenceUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "https://commons.wikimedia.org/wiki/File:MacBook_Air_(13-inch,_M4,_Silver).jpg",
+      "sourceTitle": "MacBook Air (13-inch, M4, Silver).jpg",
+      "changes": "RC4: cropped; the price lines of the shop's on-screen promotion blurred (the model name \"MacBook Air 13-inch, M4 chip\" stays readable); resized to WebP (1200 px and 400 px). The screen shows the demo unit's macOS desktop as photographed."
+    },
+    {
+      "sku": "LT-APL-MBP-M1PRO",
+      "file": "lt-apl-mbp-m1pro.webp",
+      "thumb": "lt-apl-mbp-m1pro-thumb.webp",
+      "width": 1200,
+      "height": 838,
+      "altEn": "Photo of the Apple MacBook Pro 14-inch (2021) with M1 Pro: underside, lying on a grey felt mat",
+      "altSo": "Sawirka Apple MacBook Pro 14-inch (2021) M1 Pro: dhinaca hoose, oo saaran gogol cawl ah",
+      "credit": "Gyasi Linje, CC BY 3.0, via Wikimedia Commons (still from a YouTube video; cropped, serial number blurred, resized)",
+      "author": "Gyasi Linje",
+      "licence": "CC BY 3.0",
+      "licenceUrl": "https://creativecommons.org/licenses/by/3.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Apple_Macbook_Pro_14%22_2021_-_Back_cover.png",
+      "sourceTitle": "Apple Macbook Pro 14\" 2021 - Back cover.png",
+      "changes": "RC4 photo review: a still from Gyasi Linje's video \"M1 Pro 14 inch MacBook Pro Unboxing & First Impressions (2021)\" (YouTube, video jpBRB8Gcbxc, 27 October 2021), in which the owner unboxes this laptop and names its chip as the M1 Pro; the Commons description gives the identifiers \"M1 Pro, 2021 - MKGR3LL/A*\", and the case shows Model A2442 (the 14-inch model of 2021). The chip is taken from these statements, not from the case, which looks the same with the M1 Max. The video page states \"Creative Commons Attribution license (reuse allowed)\" (checked on 28 December 2026; the Commons licence review of the file was still pending). Cropped; the serial number printed on the underside blurred; resized to WebP (1200 px and 400 px). The case is shown as photographed; its colour is not stated because the source does not state it with certainty."
     }
   ],
   "missing": [
     {
-      "sku": "PH-SAM-S23",
-      "reason": "Reviewed again in RC2. The files found show the whole S23 series together, are marketing material whose author and licence could not be confirmed, or are a blurred photo whose description does not identify the model."
-    },
-    {
       "sku": "PH-RED-NOTE13",
-      "reason": "The only photo found was taken in a shop: a promotion sign and a price card dominate it, and the phone's screen shows a price, which cropping cannot remove."
+      "reason": "Reviewed again in RC4. The store sells the global Redmi Note 13 (4G, Snapdragon 685). The freely licensed photos found show the Chinese Redmi Note 13 5G series on shop tables with price cards: a different device, so none is used. Photo review (28 December 2026): the Commons lookups by name and category list only the Chinese 5G series and the Note 13 Pro+ in shops, and photos taken with the phone; on Flickr only a shop listing and camera samples, all rights reserved; Openverse finds only photos of the older Redmi Note 5 and Note 6 Pro."
     },
     {
       "sku": "PH-RED-NOTE13P",
-      "reason": "The only photos found show just the camera corner next to a specification card with a burned-in date, or the Pro and Pro+ models in a row with price cards."
+      "reason": "Reviewed again in RC4. The store sells the Redmi Note 13 Pro 4G (Helio G99-Ultra), whose camera layout differs from the 5G model. The freely licensed photos found show the Chinese 5G model or only a camera corner beside a dated specification card. Photo review (28 December 2026): nothing new on Commons; on Flickr a camera sample taken with the phone under a non-commercial, no-derivatives licence, and 5G or Pro+ albums; Openverse finds only photos of the older Redmi Note 6 Pro."
     },
     {
       "sku": "PH-TEC-SPARK20",
-      "reason": "The only photo found shows the phone partly out of frame with its screen off, next to another shop's price card and a burned-in location stamp: not usable as a product photo."
+      "reason": "Reviewed again in RC4. The only freely licensed photo shows the phone's front with the screen off on a shop stand, with another shop's specification card and a burned-in location and date stamp: it does not show the product clearly. Photo review (28 December 2026): the CC BY 3.0 picture \"Tecno Spark 20.png\" (a still from a video) shows a blue phone, a colour this store does not sell (Gravity Black, Cyber White, Neon Gold); it is kept as a reference only: not shown, not recoloured, and no blue variant or stock is added; Openverse finds nothing."
     },
     {
       "sku": "PH-TEC-CAMON30",
-      "reason": "No freely licensed photo whose title and description identify this exact model was found."
+      "reason": "Reviewed again in RC4 (Wikimedia Commons and Openverse): no freely licensed photo of this model was found; Commons only has photos taken with a Camon 30, not of it. Photo review (28 December 2026): Commons lists only photos taken with a Camon 30 and the Camon 12 / 12 Air; Flickr has none of the phone; Openverse finds only photos of a Spanish venue called CAMON."
     },
     {
       "sku": "PH-TEC-POVA6P",
-      "reason": "No freely licensed photo whose title and description identify this exact model was found."
+      "reason": "Reviewed again in RC4 (Wikimedia Commons and Openverse): no freely licensed photo of this model was found. Photo review (28 December 2026): nothing on Commons; a Flickr album of the phone is all rights reserved; Openverse finds nothing."
     },
     {
       "sku": "LT-HP-EB820G3",
-      "reason": "No freely licensed photo whose title and description identify this exact model was found."
+      "reason": "Reviewed again in RC4. The only photos found (Flickr) are CC BY-NC-SA, a non-commercial licence that a shop cannot use; Commons has none. Photo review (28 December 2026): Commons still has none; Openverse finds only the same three CC BY-NC-SA photos."
     },
     {
       "sku": "LT-HP-EB840G7",
-      "reason": "No freely licensed photo whose title and description identify this exact model was found."
+      "reason": "Reviewed again in RC4. Commons has the EliteBook 840 G1, G3, G4 and G8 but not the G7; another generation is not used. Photo review (28 December 2026): Commons lists the 840 G1, G3, G4 and G8 only; Flickr has nothing for the G7; Openverse finds nothing."
     },
     {
       "sku": "LT-HP-EB1040G8",
-      "reason": "No freely licensed photo whose title and description identify this exact model was found."
+      "reason": "Reviewed again in RC4 (Wikimedia Commons): no freely licensed photo of the EliteBook x360 1040 G8 was found; Commons only has the x360 1020 G2. Photo review (28 December 2026): nothing on Commons; Flickr shows only the EliteBook 1040 G3; Openverse, which refused every search for it in the RC4 build, was still refusing requests (\"too many requests\") during the photo review, so it was not searched there."
     },
     {
       "sku": "LT-DEL-LAT5420",
-      "reason": "No freely licensed photo whose title and description identify this exact model was found."
+      "reason": "Reviewed again in RC4. Commons has a 360-degree video of the Latitude 5410 (the previous model) but no photo of the 5420; another model is not used. Photo review (28 December 2026): nothing on Commons or Flickr; Openverse, which refused every search for it in the RC4 build, was still refusing requests (\"too many requests\") during the photo review, so it was not searched there."
     },
     {
       "sku": "LT-APL-MBA-M3",
-      "reason": "The only freely licensed file shows a corner of this model beside another laptop: not usable as a product photo."
-    },
-    {
-      "sku": "LT-APL-MBA-M4",
-      "reason": "The only freely licensed photo of this model shows Apple's on-screen promotion with US retail prices, which would contradict the demonstration prices and cannot be cropped out."
-    },
-    {
-      "sku": "LT-APL-MBP-M1PRO",
-      "reason": "The only photo found is of the 16-inch model. The catalog includes the 8-core M1 Pro configuration, which was made only as the 14-inch model."
+      "reason": "Reviewed again in RC4. The only freely licensed file named for the M3 Air is a close-up of its keyboard next to another computer. The M2 Air looks the same but is a different model, so its photo is not reused. Photo review (28 December 2026): Commons lists only the same keyboard close-up and photos of the M1, M2 (including A2681), M4 and M5 models; Flickr has none; Openverse, which refused every search for it in the RC4 build, was still refusing requests (\"too many requests\") during the photo review, so it was not searched there."
     },
     {
       "sku": "LT-APL-MBP-M2PRO",
-      "reason": "The freely licensed files found show the M2 Max (16-inch) or the base M2 (13-inch), not the M2 Pro."
+      "reason": "Reviewed again in RC4. The freely licensed photos found show the 16-inch M2 Max or the 13-inch M2, not the 14-inch M2 Pro (2023); the 2021 14-inch photo is not reused for a different generation. Photo review (28 December 2026): nothing new on Commons (the only file in its M2 Pro category is a benchmark chart from a review video); a Flickr album of a 14-inch M2 model is all rights reserved and does not name the chip (M2 Pro or M2 Max); Openverse, which refused every search for it in the RC4 build, was still refusing requests (\"too many requests\") during the photo review, so it was not searched there."
     },
     {
       "sku": "LT-APL-MBP-M3PRO",
-      "reason": "The one file that mentions this model shows a closed lid, cut off, and its title names only \"M3\"."
+      "reason": "Reviewed again in RC4. The CC0 photo \"MacBook Pro with M3 Pro\" shows a closed laptop from a distance and does not say whether it is the 14-inch or 16-inch model; the other photo shows the base M3 model in Space Grey, a colour the M3 Pro was not sold in. Photo review (28 December 2026): nothing new on Commons or Flickr; a CC BY still from a review of the M3 and M3 Max shows a MacBook Pro lid from behind, without its chip or size, and no free photo shows a 14-inch model with the M3 Pro; Openverse, which refused every search for it in the RC4 build, was still refusing requests (\"too many requests\") during the photo review, so it was not searched there."
+    }
+  ],
+  "withdrawn": [
+    {
+      "sku": "LT-LEN-T14",
+      "fileName": "f5db5c01bc817449fc5447c0f306a64d.webp",
+      "thumbFileName": "f5db5c01bc817449fc5447c0f306a64d-thumb.webp",
+      "sha256": "f5db5c01bc817449fc5447c0f306a64d2b262c3d154aa5daf6b3fe0b1cad7d53",
+      "source": "https://commons.wikimedia.org/wiki/File:Lenovo_ThinkPad_T14_Gen_2_AMD.jpg",
+      "shipped": "Phase 6C photo set (RC2 and RC3 packages)",
+      "reason": "Shows the ThinkPad T14 Gen 2 AMD; the store sells the T14 Gen 2 (Intel). Replaced by lt-len-t14.webp in the RC4 photo review."
+    },
+    {
+      "sku": "LT-APL-MBP-M1PRO",
+      "fileName": "c58861ece202f1b83085097d3acced6e.webp",
+      "thumbFileName": "c58861ece202f1b83085097d3acced6e-thumb.webp",
+      "sha256": "c58861ece202f1b83085097d3acced6ebe95f2020cdbcd4bee9feb175f7d4474",
+      "source": "https://commons.wikimedia.org/wiki/File:A_2021_14-inch_Silver_MacBook_Pro.jpg",
+      "shipped": "RC4 build of 28 December 2026, before the photo review (never on the live site)",
+      "reason": "The photo does not show whether the laptop has the M1 Pro or the M1 Max chip; the store sells the M1 Pro. Replaced by lt-apl-mbp-m1pro.webp (a different photo, whose source names the M1 Pro) in the RC4 photo review."
     }
   ]
 }

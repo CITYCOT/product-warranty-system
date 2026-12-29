@@ -1,7 +1,11 @@
 /*
- * Chooses a local product illustration from the stored product details.
- * Category names are free text, so matching is normalised and tolerant of
- * plural forms, spacing and common Somali terms. Stored data is never changed.
+ * Product pictures for the workspace screens. RC4: when the record carries the
+ * product's photo (API field "image": a thumbnail URL, or an image object with
+ * thumbUrl/url; catalogue records use "primaryImage"), the photo is shown.
+ * Otherwise, or if the photo cannot be loaded, a local drawing is chosen from
+ * the stored product details. Category names are free text, so matching is
+ * normalised and tolerant of plural forms, spacing and common Somali terms.
+ * Stored data is never changed.
  */
 
 const imageBase = "assets/images/products/";
@@ -66,20 +70,47 @@ export function productImageSrc(record) {
 }
 
 /**
+ * URL of the product photo carried by a record, or null. Accepts the API's
+ * thumbnail URL string ("image") and image objects ({thumbUrl, url}); the
+ * smaller thumbnail is preferred.
+ */
+export function productPhotoUrl(record) {
+    for (const candidate of [record?.image, record?.primaryImage, record?.product?.image]) {
+        if (typeof candidate === "string" && candidate.trim() !== "") return candidate;
+        if (candidate && typeof candidate === "object") {
+            const url = candidate.thumbUrl || candidate.url;
+            if (typeof url === "string" && url.trim() !== "") return url;
+        }
+    }
+    return null;
+}
+
+/**
  * Decorative product image; the product name is always shown as text beside it.
- * size: "sm" (table rows), "md" (cards) or "lg" (detail and warranty card).
+ * size: "xs" (chips), "sm" (table rows), "md" (cards) or "lg" (detail and warranty card).
+ * The photo is shown whole (object-fit: contain); the drawing replaces it if it fails to load.
  */
 export function productImage(record, size = "sm") {
     const image = document.createElement("img");
     image.className = `product-media product-media-${size}`;
-    image.src = productImageSrc(record);
+    const photo = productPhotoUrl(record);
+    const drawing = productImageSrc(record);
+    image.src = photo ?? drawing;
+    if (photo) image.classList.add("product-media-photo");
     image.alt = "";
     image.loading = "lazy";
     image.decoding = "async";
     image.width = size === "lg" ? 96 : size === "md" ? 56 : 40;
     image.height = image.width;
-    image.addEventListener("error", () => {
+    image.addEventListener("error", function fallback() {
+        if (image.classList.contains("product-media-photo")) {
+            // Missing or broken photo: show the drawing for the product's type instead.
+            image.classList.remove("product-media-photo");
+            image.src = drawing;
+            return;
+        }
+        image.removeEventListener("error", fallback);
         if (!image.src.endsWith("device.svg")) image.src = `${imageBase}device.svg`;
-    }, { once: true });
+    });
     return image;
 }

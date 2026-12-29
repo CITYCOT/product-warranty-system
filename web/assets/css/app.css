@@ -703,10 +703,14 @@ img { display: block; max-width: 100%; }
 }
 
 /* ---- Shared record components ---- */
-.product-media { display: block; flex: 0 0 auto; border-radius: 10px; background: var(--surface-soft); object-fit: cover; }
+.product-media { display: block; flex: 0 0 auto; border-radius: 10px; background: var(--surface-soft); object-fit: contain; }
 .product-media-sm { width: 40px; height: 40px; border-radius: 9px; }
 .product-media-md { width: 64px; height: 64px; }
 .product-media-lg { width: 112px; height: 112px; border-radius: 16px; }
+/* RC4: real product photos are shown whole (never cropped or stretched) on the
+   same soft surface as the drawings, in both themes. */
+.product-media.product-media-photo { box-sizing: border-box; border: 1px solid var(--line); padding: 2px; object-fit: contain; object-position: center; }
+.product-media-xs.product-media-photo { padding: 1px; }
 .product-table-copy { display: grid; min-width: 0; gap: 2px; }
 .product-table-copy small { color: var(--muted); font-size: 11px; font-weight: 500; }
 .record-thumb { display: grid; flex: 0 0 auto; place-items: center; }
@@ -1145,7 +1149,9 @@ a.person-cell-name:hover { color: var(--emerald); text-decoration: underline; }
     box-shadow: 0 14px 34px rgb(15 23 42 / 16%);
     animation: dropdown-enter 140ms ease-out;
 }
-.account-dropdown-header { display: grid; gap: 2px; border-bottom: 1px solid var(--line); padding: 9px 10px 11px; margin-bottom: 5px; }
+.account-dropdown-header { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); padding: 9px 10px 11px; margin-bottom: 5px; }
+.account-dropdown-header .avatar { flex: none; }
+.account-dropdown-identity { display: grid; min-width: 0; gap: 2px; }
 .account-dropdown-header strong { overflow: hidden; color: var(--ink); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .account-dropdown-header small { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .account-dropdown-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
@@ -1412,6 +1418,11 @@ a.person-cell-name:hover { color: var(--emerald); text-decoration: underline; }
 .choice-copy strong { color: var(--ink); font-size: 13px; }
 .choice-copy small { color: var(--muted); font-size: 12px; }
 .settings-grid .module-card .module-card { margin-top: 14px; border-style: dashed; box-shadow: none; }
+/* RC4: Settings > Security > Change password. */
+.settings-subsection { margin-top: 12px; scroll-margin-top: 90px; }
+.settings-subsection-title { margin: 0 0 4px; color: var(--ink); font-size: 14px; font-weight: 700; }
+.settings-subsection > .muted { margin: 0 0 4px; font-size: 13px; }
+.settings-security .notice-banner { margin-top: 16px; }
 @media (max-width: 900px) { .settings-grid { grid-template-columns: 1fr; } .settings-grid > .settings-form { grid-row: auto; } }
 
 /* QR scanner viewfinder */
@@ -1847,7 +1858,7 @@ a.notification-link:focus-visible { outline-offset: -3px; }
 .variant-label strong { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 .variant-label small { font-size: 11px; overflow-wrap: anywhere; }
 .variant-discount-preview { margin: -4px 0 0; font-size: 12px; }
-.product-photo { object-fit: cover; background: var(--surface-soft); }
+.product-photo { object-fit: contain; background: var(--surface-soft); }
 .inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
 .inline-form > .form-field { flex: 1 1 220px; margin: 0; }
 .inline-form > .form-feedback { flex: 1 1 100%; }
@@ -1878,7 +1889,7 @@ a.notification-link:focus-visible { outline-offset: -3px; }
 .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin: 0 0 12px; padding: 0; list-style: none; }
 .gallery-item { display: grid; align-content: start; gap: 8px; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: var(--surface); }
 .gallery-item.is-primary { border-color: color-mix(in srgb, var(--emerald) 55%, var(--line)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--emerald) 35%, transparent); }
-.gallery-image { display: block; width: 100%; height: auto; aspect-ratio: 1 / 1; border-radius: 7px; object-fit: cover; background: var(--surface-soft); }
+.gallery-image { display: block; width: 100%; height: auto; aspect-ratio: 1 / 1; border-radius: 7px; object-fit: contain; background: var(--surface-soft); }
 .gallery-caption { display: grid; gap: 6px; min-width: 0; }
 .gallery-alt { color: var(--ink); font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
 .gallery-tools { display: flex; flex-wrap: wrap; gap: 4px; }

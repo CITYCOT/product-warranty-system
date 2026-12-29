@@ -1069,7 +1069,9 @@ try {
         [$code, $out, $err] = runCliTool($php, $root, $db, ['cli/catalog_seed.php', 'store', '--apply', '--json'], ['PRODUCT_IMAGE_DIR' => $p6ImageDir]);
         $installProducts = (int) $pdo->query('SELECT COUNT(*) FROM products')->fetchColumn();
         $installPhotos = (int) $pdo->query('SELECT COUNT(*) FROM product_images')->fetchColumn();
-        check('The store catalog loads into the new installation (47 models, 32 photos, labelled demo zones)', $code === 0 && $installProducts === 47 && $installPhotos === 32
+        // RC4: 35 licensed photos (32 until RC3); the number comes from the manifest.
+        $manifestPhotos = count(json_decode((string) file_get_contents($root . '/database/catalog/images/manifest.json'), true)['images'] ?? []);
+        check('The store catalog loads into the new installation (47 models, ' . $manifestPhotos . ' photos, labelled demo zones)', $code === 0 && $installProducts === 47 && $manifestPhotos >= 35 && $installPhotos === $manifestPhotos
             && (int) $pdo->query('SELECT COUNT(*) FROM delivery_zones WHERE is_demo = 1')->fetchColumn() > 0, $code . ' ' . $installProducts . '/' . $installPhotos . ' ' . trim($err));
         $installConflicts = foreignKeyActionConflicts($pdo);
         check('The package install.sql has no foreign key that MariaDB 10.11 refuses (error 1901: ON UPDATE CASCADE on a column used by a CHECK constraint or a generated column)', $installConflicts === [], json_encode($installConflicts));

@@ -24,6 +24,10 @@ import { notificationPreferencesCard } from "./notifications.js";
  * sign-in email or the password needs the current password. After an
  * administrator reset (passwordChangeRequired) the person must choose a new
  * password before using any other screen.
+ *
+ * RC4: My profile holds personal information only. The everyday password
+ * change lives in Settings > Security (#change-password); the profile keeps
+ * the mandatory change after a reset, which must work before Settings opens.
  */
 
 function roleLabel(role) {
@@ -170,11 +174,8 @@ function profileForm(profile, onSaved) {
     return card;
 }
 
-function passwordForm(profile, required) {
-    const card = createCard(localText("Change password", "Beddel furaha sirta"), required
-        ? localText("Your administrator reset your password. Choose a new password to continue.", "Maamulahaagu wuxuu dib u dejiyey furahaaga sirta. Dooro fure cusub si aad u sii wadato.")
-        : localText("Changing your password signs out your other devices. This device stays signed in.", "Beddelka furaha sirta wuxuu kaa saarayaa qalabkaaga kale. Qalabkan wuu sii jirayaa."));
-    card.id = "change-password";
+/** The password form: Current password, New password, Confirm new password, Update password. */
+function passwordFormElement(profile, required) {
     const current = passwordField(required ? localText("Temporary password", "Furaha sirta ku meel gaarka ah") : localText("Current password", "Furaha sirta hadda"), "currentPassword", "current-password");
     const next = passwordField(localText("New password", "Furaha sirta cusub"), "newPassword", "new-password");
     const confirm = passwordField(localText("Confirm new password", "Xaqiiji furaha sirta cusub"), "confirmPassword", "new-password");
@@ -201,7 +202,7 @@ function passwordForm(profile, required) {
     const form = node("form", "module-form");
     form.id = "passwordForm";
     const error = node("div", "form-error-slot");
-    const save = button(localText("Change password", "Beddel furaha sirta"), "button button-primary", "submit");
+    const save = button(localText("Update password", "Cusboonaysii furaha sirta"), "button button-primary", "submit");
     form.append(current.wrapper, next.wrapper, confirm.wrapper, error, save);
     form.addEventListener("submit", async (event) => {
         event.preventDefault();
@@ -239,8 +240,35 @@ function passwordForm(profile, required) {
             setBusy(save, false);
         }
     });
-    card.append(form);
+    return form;
+}
+
+/** Mandatory change after an administrator reset (shown on the profile screen). */
+function passwordForm(profile, required) {
+    const card = createCard(localText("Change password", "Beddel furaha sirta"), required
+        ? localText("Your administrator reset your password. Choose a new password to continue.", "Maamulahaagu wuxuu dib u dejiyey furahaaga sirta. Dooro fure cusub si aad u sii wadato.")
+        : localText("Changing your password signs out your other devices. This device stays signed in.", "Beddelka furaha sirta wuxuu kaa saarayaa qalabkaaga kale. Qalabkan wuu sii jirayaa."));
+    card.id = "change-password";
+    card.append(passwordFormElement(profile, required));
     return card;
+}
+
+/** Settings > Security > Change password (RC4). */
+function passwordSection(profile) {
+    const section = node("section", "settings-subsection");
+    section.id = "change-password";
+    section.setAttribute("aria-labelledby", "changePasswordTitle");
+    const title = node("h3", "settings-subsection-title", localText("Change password", "Beddel furaha sirta"));
+    title.id = "changePasswordTitle";
+    section.append(
+        title,
+        node("p", "muted", localText(
+            "Changing your password signs out your other devices. This device stays signed in.",
+            "Beddelka furaha sirta wuxuu kaa saarayaa qalabkaaga kale. Qalabkan wuu sii jirayaa."
+        )),
+        passwordFormElement(profile, false)
+    );
+    return section;
 }
 
 function sessionCard() {
@@ -289,13 +317,27 @@ export async function renderProfile(content, user) {
         content.querySelector("#passwordForm input")?.focus();
         return;
     }
+    if (window.location.hash === "#change-password") {
+        // Older links and bookmarks: the password form now lives in Settings.
+        window.location.replace("?page=module&module=settings#change-password");
+        return;
+    }
     const reload = () => {
         content.replaceChildren();
         void renderProfile(content, user);
     };
+    const security = createCard(localText("Password and security", "Furaha sirta iyo ammaanka"), localText(
+        "Change your password in Settings, under Security.",
+        "Furaha sirta ka beddel Dejinta, qaybta Ammaanka."
+    ));
+    const openSecurity = node("a", "button button-secondary", localText("Open security settings", "Fur dejinta ammaanka"));
+    openSecurity.href = "?page=module&module=settings#change-password";
+    const securityActions = node("div", "module-actions");
+    securityActions.append(openSecurity);
+    security.append(securityActions);
     const grid = node("div", "role-management-grid");
-    grid.append(profileForm(profile, reload), passwordForm(profile, false));
-    content.append(profileHeader(profile), grid, sessionCard());
+    grid.append(profileForm(profile, reload), security);
+    content.append(profileHeader(profile), grid);
 }
 
 /** Choice cards (radio buttons) used for theme and language. */
@@ -322,9 +364,9 @@ function choiceGroup({ name, legend, help, options, value, onChange }) {
 }
 
 /**
- * Settings: appearance, language, account and security. Only real options are
- * shown: theme, language and sidebar width are stored on this device; account
- * and security link to the profile, where the server-backed actions live.
+ * Settings: appearance, language, security and account. Only real options are
+ * shown: theme, language and sidebar width are stored on this device. RC4:
+ * Security holds the password change form; account links to the profile.
  */
 export function renderSettings(content, user = null) {
     const form = node("form", "module-form settings-form");
@@ -342,6 +384,16 @@ export function renderSettings(content, user = null) {
         ],
         onChange: (value) => applyTheme(value)
     }));
+    // The header toggle and this choice stay in step (RC4).
+    const syncTheme = (event) => {
+        if (!form.isConnected) {
+            document.removeEventListener("dammaanad:theme-changed", syncTheme);
+            return;
+        }
+        const radio = form.querySelector(`[name="theme"][value="${event.detail?.theme === "dark" ? "dark" : "light"}"]`);
+        if (radio && !radio.checked) radio.checked = true;
+    };
+    document.addEventListener("dammaanad:theme-changed", syncTheme);
     if (!window.matchMedia("(max-width: 820px)").matches && document.getElementById("sidebarCollapse")) {
         const collapsed = document.body.classList.contains("sidebar-collapsed");
         appearance.append(choiceGroup({
@@ -389,24 +441,17 @@ export function renderSettings(content, user = null) {
     account.append(accountActions);
 
     const security = createCard(localText("Security", "Ammaanka"));
-    const changePassword = node("a", "button button-secondary", localText("Change password", "Beddel furaha sirta"));
-    changePassword.href = "?page=module&module=profile#change-password";
-    const securityActions = node("div", "module-actions");
-    securityActions.append(changePassword);
+    security.classList.add("settings-security");
+    if (user) security.append(passwordSection(user));
     security.append(
-        node("p", "muted", localText(
-            "Changing your password signs out your other devices.",
-            "Beddelka furaha sirta wuxuu kaa saarayaa qalabkaaga kale."
-        )),
         node("p", "notice-banner notice-neutral", localText(
             "Forgot your password? Use \"Forgot password?\" on the sign-in page: we email a link that works once and expires after a short time. Using it signs out every device. Your administrator can also reset it.",
             "Ma ilowday furaha sirta? Isticmaal \"Ma ilowday furaha sirta?\" ee bogga gelitaanka: waxaan iimayl kuugu soo dirnaa xiriiriye hal mar shaqeeya oo waqti yar kadib dhaca. Isticmaalkiisu qalab kasta wuu ka saarayaa. Maamulahaaguna dib ayuu u dejin karaa."
         )),
-        securityActions,
         sessionCard()
     );
     const grid = node("div", "settings-grid");
-    grid.append(form, account, security);
+    grid.append(form, security, account);
     // Phase 5C: notification preferences (security alerts are always on).
     if (user?.role && !user.passwordChangeRequired) grid.append(notificationPreferencesCard(user));
     content.append(grid);

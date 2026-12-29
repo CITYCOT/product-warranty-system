@@ -1211,9 +1211,10 @@ const groups = {
         check("customer repairs page loads", Boolean($("#repairFilterForm")) && !$('#repairFilterForm [name="q"]'));
         await openModule("replacements");
         check("customer replacements page loads", Boolean($("#replacementFilterForm")));
-        // Profile.
+        // Profile: personal information only (RC4); the password is changed in Settings > Security.
         await openModule("profile");
         check("profile no longer says contact your administrator", !/contact your administrator|read-only/i.test($("#moduleView").innerText));
+        check("RC4: the profile has no password form and links to Settings > Security", !$("#passwordForm") && Boolean($('#moduleView a[href*="module=settings#change-password"]')));
         setValue($('#profileForm [name="phone"]'), "+252610000222");
         click($('#profileForm button[type="submit"]'));
         await waitForToast("profile has been saved");
@@ -1222,6 +1223,12 @@ const groups = {
         setValue($('#profileForm [name="email"]'), "e2e.customer.new@example.test");
         check("changing the email asks for the current password", !$('#profileForm [name="emailCurrentPassword"]').closest(".form-field").hidden);
         setValue($('#profileForm [name="email"]'), accounts.customer.email);
+        // RC4: the everyday password change lives in Settings > Security.
+        await openModule("settings");
+        await waitFor(() => $("#passwordForm"), 20000);
+        check("RC4: Settings > Security holds the password form (current, new, confirm, Update password)", Boolean($("#change-password #passwordForm"))
+            && ["currentPassword", "newPassword", "confirmPassword"].every((name) => Boolean($(`#passwordForm [name="${name}"]`)))
+            && /Update password/.test(text('#passwordForm button[type="submit"]')), text('#passwordForm button[type="submit"]'));
         const fresh = `Sahra-${Math.random().toString(36).slice(2, 10)}-Pw!`;
         setValue($('#passwordForm [name="currentPassword"]'), "wrong-password-123");
         setValue($('#passwordForm [name="newPassword"]'), fresh);
@@ -1271,8 +1278,8 @@ const groups = {
         doc().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
         await sleep(100);
         check("Escape closes the More menu", $("#mobileMoreMenu").hidden);
-        // Sign out from the profile.
-        await openModule("profile");
+        // Sign out from Settings (RC4: the profile holds personal information only).
+        await openModule("settings");
         await clickButton("Sign out of this device");
         const out = await waitForSignInPage();
         check("sign out returns to the sign-in page", Boolean(out), frameState());
@@ -1327,8 +1334,10 @@ const groups = {
         await sleep(150);
         check("account menu opens", trigger.getAttribute("aria-expanded") === "true" && !menu.hidden);
         const items = $$("#accountDropdown a, #accountDropdown button").map((element) => element.textContent.trim());
-        check("account menu offers profile, settings, password and sign out", ["My profile", "Settings", "Change password", "Sign out"].every((label) => items.some((item) => item.includes(label))), items.join(" | "));
+        check("account menu offers profile, settings and sign out", ["My profile", "Settings", "Sign out"].every((label) => items.some((item) => item.includes(label))), items.join(" | "));
+        check("RC4: account menu has no Change password item", items.length === 3 && !items.some((item) => /change password/i.test(item)), items.join(" | "));
         check("account menu shows the signed-in name", text("#accountMenuName").includes(accounts.staff.name.split(" ")[0]));
+        check("RC4: account menu shows the avatar initials and the role", /^[A-Z]{1,2}$/.test(text("#accountMenuAvatar")) && text("#accountMenuRole") === "Staff", `${text("#accountMenuAvatar")} ${text("#accountMenuRole")}`);
         menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
         await sleep(100);
         check("Escape closes the account menu and returns focus", menu.hidden && doc().activeElement === trigger);
@@ -1340,11 +1349,16 @@ const groups = {
         check("clicking outside closes the account menu", menu.hidden);
         click(trigger);
         await sleep(100);
-        click($$("#accountDropdown a").find((anchor) => anchor.textContent.includes("Change password")));
-        const toPassword = await waitForNavigation((href) => href.includes("module=profile"));
-        await waitFor(() => $("#change-password"), 20000);
+        click($$("#accountDropdown a").find((anchor) => anchor.textContent.includes("Settings")));
+        const toSettings = await waitForNavigation((href) => href.includes("module=settings"));
+        await waitFor(() => $("#change-password #passwordForm"), 20000);
+        check("RC4: Settings (from the account menu) holds the password change", Boolean(toSettings) && Boolean($("#change-password #passwordForm")));
+        // Older links to the profile's password section now open Settings > Security.
+        await open(`${web}?page=module&module=profile#change-password`, 1366, 800);
+        const redirected = await waitForNavigation((href) => href.includes("module=settings"));
+        await waitFor(() => $("#change-password #passwordForm"), 20000);
         await sleep(600);
-        check("Change password opens the profile password section", Boolean(toPassword) && Boolean($("#change-password")));
+        check("RC4: an old #change-password link opens Settings > Security", Boolean(redirected) && Boolean($("#change-password #passwordForm")));
         noErrors("account menu");
 
         // Small screens: drawer and dashboard shortcut.

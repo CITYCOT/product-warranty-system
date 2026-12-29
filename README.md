@@ -946,6 +946,50 @@ real file modes; and real email clients.
 The site owner's reports about the live site were not checked by the
 developers. See [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 
+## RC4 — product photos, account menu and light theme (28 December 2026)
+
+Branch `feature/rc4-ui-product-fixes` from `main` (`47fd824`). Nothing was
+committed, pushed, merged or deployed, no real email was sent, and no real
+payment was processed.
+
+- **Product photos:**
+  - every catalogue photo was checked again against its product (brand, model, generation, variant) on a contact sheet of all 47 products; 31 of the 32 RC3 photos stay, byte for byte;
+  - a photo review replaced the RC3 ThinkPad T14 photo, which shows the Gen 2 AMD model, with a photo of the Gen 2 (Intel) model that the shop sells (identified from its processor sticker and fingerprint reader against Lenovo's specifications; screen content blurred; the pictured unit has a Nordic keyboard, which the English and Somali alt texts state, and no specification was changed);
+  - three licensed photos were added: Galaxy S23, MacBook Air 13-inch M4 and MacBook Pro 14-inch (2021) with M1 Pro. The first M1 Pro photo was withdrawn in the review because it does not show the chip; the photo used instead is a still from the owner's unboxing video, which names the M1 Pro. 35 of 47 models have a photo; for the other 12 no photo of exactly that model with suitable rights was found, and they keep the labelled drawing (never a similar model's photo). A blue Tecno Spark 20 picture was found but not used, because the shop does not sell that colour. Openverse kept refusing requests for five of the laptops, so they were searched only on Commons and Flickr. The MacBook Air M4's on-screen prices are blurred, and the review confirmed that none can be read. See [docs/IMAGE_AUDIT_RC4.md](docs/IMAGE_AUDIT_RC4.md) and [docs/IMAGE_CREDITS.md](docs/IMAGE_CREDITS.md);
+  - root causes fixed: the product page cut off portrait photos (23 of 35, since RC3) at the bottom of its square frame; the workspace screens always drew the type drawing; the warranty, claim, repair, replacement, product, unit, dashboard and order-list APIs returned no photo; the order, device and point-of-sale screens showed no picture; some styles cropped photos (`object-fit: cover`); checkout listed no pictures;
+  - photos now appear in the shop, product page, comparison, cart, checkout, my orders, my devices, my warranties, claims, repairs, replacements, dashboards, point of sale and the staff product and catalogue screens, always whole (`object-fit: contain`) in light and dark mode, with the drawing as the fallback;
+  - `cli/catalog_images.php` (`status`, `add`, `rollback`) adds the photos to an existing database and retires the withdrawn ones: only missing photos are added, only photos the project shipped itself are retired (by their exact stored names; never a store photo), nothing else changes, and a journal allows an exact rollback.
+- **Account menu:** initials, full name and role, then *My profile*, *Settings* and *Sign out* for every role; *Change password* is no longer in the menu.
+- **Settings:** *Appearance* (Light, Dark), *Language* (English, Somali), *Security* > *Change password* (current, new, confirm, *Update password*), account and notifications. *My profile* keeps the personal details. Password rules, sessions, roles and the mandatory change after a reset are unchanged.
+- **Theme:** light for every first visit and new account, whatever the device's setting; dark applies at once from the header toggle or Settings, is applied before the first paint (no flash) and survives refreshes and signing out and in. Light is listed before Dark everywhere.
+- **Hosting update:** [deploy/UPDATE-RC3-TO-RC4.md](deploy/UPDATE-RC3-TO-RC4.md) (changed files only, no SQL, photo step as a one-off scheduled task, rollback).
+
+| Check (disposable databases, synthetic data, MariaDB 10.11.14 test server) | Result |
+|---|---|
+| `php -l` | 92 files, 0 errors |
+| `tests/run.php` | 184 passed, 0 failed, 0 skipped |
+| `tests/api_integration.php` | 1206 passed, 0 failed; 1 section skipped by design, as in RC3 (10.11 cannot hold the RC2 keys that 015 converts) |
+| `tests/frontend.html` | Edge 337 passed, 0 failed; Firefox 337 passed, 0 failed |
+| `tests/postman_replay.php` | 163 requests, 170 tests: 169 passed, 1 skipped, 0 failed |
+| `tests/keyboard_check.php` | 92 passed, 0 failed |
+| `tests/print_check.php` | Edge 51 passed, 0 failed; Firefox 37 passed, 0 failed |
+| `tests/data_audit.php` | 11 passed, 0 failed |
+| `tests/e2e_replay.php`, headless Edge | 2685 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; data audit after the run: 0 findings) |
+| `tests/e2e_replay.php`, headless Firefox | 2685 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; data audit after the run: 0 findings). In the first full run of the first RC4 build, one group timed out with no result; it then passed alone and in every later full run, cause unknown ([docs/API_TESTS.md](docs/API_TESTS.md#rc4-verification-product-photos-account-menu-and-light-theme-28-december-2026)) |
+| `tests/storefront_visual_check.php` | Edge 94 passed, 0 failed; Firefox 91 passed, 0 failed, 1 skipped (media emulation, Edge only) |
+| `tests/rc4_ui_check.php` (new): photos on every screen (right product, whole, not cut off by their frame), theme, account menu, Settings › Security, mandatory change | Edge 99 passed, 0 failed; Firefox 99 passed, 0 failed |
+| `tests/rc4_catalog_images.php` (new): photo update, retirement of withdrawn photos and exact rollback | 28 passed, 0 failed |
+| Deployment package audit (isolated hosting layout) | 37 passed, 0 failed (the RC3 checks with 35 photos, plus the photo tool run from the package) |
+| RC3 to RC4 update, tested on a copy of the RC3 hosting layout | 32 passed, 0 failed (no SQL; the photo step: 4 photos added, the RC3 T14 photo retired; permissions dry run; rollback of the photos, then the files) |
+| Before and after screenshots, 15 views, Edge and Firefox | before: Edge 25 passed, Firefox 25 passed (23 pictures each); after: Edge 26 passed, 0 failed, Firefox 26 passed, 0 failed (24 pictures each) |
+| Photo review screenshots: the reviewed products on every screen, light and dark, Edge and Firefox | before and after: 38 passed, 0 failed in each of the four runs (35 pictures each) |
+
+Still not verified: anything on the LXI hosting, including the update itself;
+PHP 8.4 (every local run used PHP 8.2.12); MariaDB 10.4 for this release
+(the runs used the separate MariaDB 10.11.14 server, the hosting's version);
+real phones, Safari and screen readers. See
+[docs/LIMITATIONS.md](docs/LIMITATIONS.md).
+
 ## Lab 05 testing report — human-reported, 2026-12-22
 
 - All **56 Postman requests** reportedly returned their expected HTTP status

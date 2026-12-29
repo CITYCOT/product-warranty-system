@@ -649,6 +649,66 @@
                 ["Hello Dammaanad Electronics, I would like more information.\nProduct: ThinkPad E14\nhttps://shop.example/web/?page=product&slug=thinkpad-e14", "Hello Dammaanad Electronics, I would like more information."]);
         }
 
+        // RC4: the product photo everywhere a product appears; the drawing as the fallback.
+        const productMedia = await import("../web/assets/js/product-media.js");
+        check("RC4 photo URL from the thumbnail string of cart, order and record lines", productMedia.productPhotoUrl({ image: "/u/a-thumb.webp" }), "/u/a-thumb.webp");
+        check("RC4 photo URL from an image object prefers the thumbnail", productMedia.productPhotoUrl({ image: { url: "/u/a.webp", thumbUrl: "/u/a-thumb.webp" } }), "/u/a-thumb.webp");
+        check("RC4 photo URL from a catalogue primaryImage", productMedia.productPhotoUrl({ primaryImage: { url: "/u/b.webp", thumbUrl: "/u/b-thumb.webp" } }), "/u/b-thumb.webp");
+        check("RC4 photo URL from a nested product (repairs, replacements)", productMedia.productPhotoUrl({ product: { image: "/u/c-thumb.webp" } }), "/u/c-thumb.webp");
+        check("RC4 no photo: null", [productMedia.productPhotoUrl({ image: null }), productMedia.productPhotoUrl({ image: " " }), productMedia.productPhotoUrl({})], [null, null, null]);
+        const photoImage = productMedia.productImage({ image: "/u/a-thumb.webp", category: "Smartphones" }, "sm");
+        check("RC4 productImage shows the photo, whole (photo class)", [new URL(photoImage.src).pathname, photoImage.classList.contains("product-media-photo")], ["/u/a-thumb.webp", true]);
+        const drawingImage = productMedia.productImage({ category: "Laptops" }, "md");
+        check("RC4 productImage without a photo shows the drawing for the type", [drawingImage.src.endsWith("assets/images/products/laptop.svg"), drawingImage.classList.contains("product-media-photo")], [true, false]);
+        const brokenImage = productMedia.productImage({ image: `../web/uploads/products/rc4-missing-${Date.now()}-thumb.webp`, category: "Smartphones" }, "sm");
+        brokenImage.loading = "eager";
+        const brokenDone = new Promise((resolve) => { brokenImage.addEventListener("error", () => resolve(), { once: true }); setTimeout(resolve, 5000); });
+        document.body.append(brokenImage);
+        await brokenDone;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        // The drawing path is relative to the app page, so on this test page the drawing itself
+        // may also be missing and the last fallback (device.svg) is shown: both are drawings.
+        check("RC4 a missing photo falls back to the drawing", [/assets\/images\/products\/(smartphone|device)\.svg$/.test(brokenImage.src), brokenImage.classList.contains("product-media-photo")], [true, false]);
+        brokenImage.remove();
+        const storeCore = await import("../web/assets/js/store-core.js");
+        const cartPhoto = storeCore.productImage("/u/cart-thumb.webp", "Galaxy S23", "store-cart-image", { category: "Smartphones" });
+        check("RC4 store productImage accepts the thumbnail URL string of cart and order lines", [new URL(cartPhoto.querySelector("img").src).pathname, cartPhoto.classList.contains("is-placeholder"), cartPhoto.querySelector("img").alt], ["/u/cart-thumb.webp", false, "Galaxy S23"]);
+        const cartObject = storeCore.productImage({ thumbUrl: "/u/o-thumb.webp", url: "/u/o.webp", altEn: "Photo of the phone", altSo: "Sawirka" }, "Galaxy S23");
+        check("RC4 store productImage still accepts image objects", [new URL(cartObject.querySelector("img").src).pathname, cartObject.querySelector("img").alt], ["/u/o-thumb.webp", "Photo of the phone"]);
+        const cartNone = storeCore.productImage(null, "Galaxy S23", "store-cart-image", { category: "Smartphones" });
+        check("RC4 store productImage without a photo shows the labelled drawing", [cartNone.classList.contains("is-placeholder"), cartNone.querySelector("img").src.endsWith("smartphone.svg")], [true, true]);
+
+        // RC4: light is the default theme; the operating system's dark setting is ignored.
+        const preferences = await import("../web/assets/js/i18n.js");
+        const savedTheme = localStorage.getItem("dammaanad-theme");
+        const savedLanguage = localStorage.getItem("dammaanad-language");
+        const realMatchMedia = window.matchMedia;
+        try {
+            window.matchMedia = (query) => ({ matches: /prefers-color-scheme:\s*dark/.test(query), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+            localStorage.setItem("dammaanad-language", "en");
+            localStorage.removeItem("dammaanad-theme");
+            preferences.initializePreferences();
+            check("RC4 first visit with a dark operating system: light theme, nothing saved", [document.documentElement.dataset.theme, localStorage.getItem("dammaanad-theme")], ["light", null]);
+            const seen = [];
+            const listener = (event) => seen.push(event.detail?.theme);
+            document.addEventListener("dammaanad:theme-changed", listener);
+            preferences.applyTheme("dark");
+            document.removeEventListener("dammaanad:theme-changed", listener);
+            check("RC4 choosing dark applies at once, is saved and is announced to Settings", [document.documentElement.dataset.theme, localStorage.getItem("dammaanad-theme"), seen], ["dark", "dark", ["dark"]]);
+            preferences.initializePreferences();
+            check("RC4 a saved dark choice is kept on the next page", document.documentElement.dataset.theme, "dark");
+            localStorage.setItem("dammaanad-theme", "light");
+            preferences.initializePreferences();
+            check("RC4 a saved light choice is kept", document.documentElement.dataset.theme, "light");
+            check("RC4 the theme code no longer reads the operating system colour scheme", /prefers-color-scheme/.test(i18nSource), false);
+        } finally {
+            window.matchMedia = realMatchMedia;
+            if (savedTheme === null) localStorage.removeItem("dammaanad-theme"); else localStorage.setItem("dammaanad-theme", savedTheme);
+            if (savedLanguage === null) localStorage.removeItem("dammaanad-language"); else localStorage.setItem("dammaanad-language", savedLanguage);
+            preferences.applyTheme(savedTheme === "dark" ? "dark" : "light", { persist: false });
+            applyLanguage("en");
+        }
+
         // Every screen module must link (a missing export breaks the whole app).
         for (const path of ["dashboard.js", "modules.js", "records.js", "warranties.js", "service.js", "admin.js", "ui.js", "auth.js", "users.js", "profile.js", "reports.js", "pickers.js", "charts.js", "qr-code.js", "notifications.js", "recovery.js", "catalog.js", "inventory.js", "catalog-format.js", "store-core.js"]) {
             try {

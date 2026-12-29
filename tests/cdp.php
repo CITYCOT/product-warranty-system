@@ -303,20 +303,29 @@ final class FirefoxSession
     private string $profile;
     private string $context = '';
 
-    public function __construct(string $firefox, int $width = 1366, int $height = 900)
+    /**
+     * $prefs: extra profile preferences (name => bool|int|string), for example
+     * RC4's "the operating system asks for dark mode" check. Profile only; no
+     * system setting is changed.
+     */
+    public function __construct(string $firefox, int $width = 1366, int $height = 900, array $prefs = [])
     {
         $port = random_int(20000, 29999);
         $this->profile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dmd-cdp-ff-' . bin2hex(random_bytes(4));
         mkdir($this->profile);
+        $extra = [];
+        foreach ($prefs as $name => $value) {
+            $extra[] = 'user_pref(' . json_encode((string) $name) . ', ' . json_encode($value) . ');';
+        }
         // Profile preferences only (no system settings): no first-run pages, no update checks, no telemetry.
-        file_put_contents($this->profile . DIRECTORY_SEPARATOR . 'user.js', implode("\n", [
+        file_put_contents($this->profile . DIRECTORY_SEPARATOR . 'user.js', implode("\n", array_merge([
             'user_pref("browser.shell.checkDefaultBrowser", false);',
             'user_pref("browser.aboutwelcome.enabled", false);',
             'user_pref("browser.startup.homepage_override.mstone", "ignore");',
             'user_pref("datareporting.policy.dataSubmissionEnabled", false);',
             'user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);',
             'user_pref("app.update.disabledForTesting", true);',
-        ]) . "\n");
+        ], $extra)) . "\n");
         $this->process = proc_open([
             $firefox, '--headless', '--no-remote', '--profile', $this->profile,
             '--remote-debugging-port=' . $port, '--window-size=' . $width . ',' . $height, 'about:blank',

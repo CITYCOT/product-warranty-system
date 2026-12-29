@@ -857,17 +857,23 @@ export function initializePreferences() {
     const storedTheme = storedPreference("dammaanad-theme");
     // Phase 6C: Somali is the default for new visitors; a saved choice (either language) is kept.
     applyLanguage(storedLanguage === "en" ? "en" : "so");
-    let prefersDark = false;
-    try {
-        prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-    } catch {
-        prefersDark = false;
+    // RC4: light is the default for every first visit and every new account.
+    // Only a saved "dark" choice turns dark mode on; the operating system's
+    // colour scheme is deliberately ignored. The choice is stored on this
+    // device, so it survives a refresh and signing out and in again.
+    applyTheme(storedTheme === "dark" ? "dark" : "light", { persist: storedTheme === "dark" || storedTheme === "light" });
+    if (!themeSyncInstalled) {
+        themeSyncInstalled = true;
+        // Another tab changed the theme: follow it without saving again.
+        window.addEventListener("storage", (event) => {
+            if (event.key === "dammaanad-theme" && (event.newValue === "dark" || event.newValue === "light")) {
+                applyTheme(event.newValue, { persist: false });
+            }
+        });
     }
-    const theme = storedTheme === "dark" || storedTheme === "light"
-        ? storedTheme
-        : (prefersDark ? "dark" : "light");
-    applyTheme(theme, { persist: storedTheme === "dark" || storedTheme === "light" });
 }
+
+let themeSyncInstalled = false;
 
 export function applyTheme(theme, options = {}) {
     const value = theme === "dark" ? "dark" : "light";
@@ -886,4 +892,6 @@ export function applyTheme(theme, options = {}) {
         button.setAttribute("aria-pressed", String(value === "dark"));
     });
     if (options.persist !== false) savePreference("dammaanad-theme", value);
+    // Keeps the Settings choice and the header toggle in step (RC4).
+    document.dispatchEvent(new CustomEvent("dammaanad:theme-changed", { detail: { theme: value } }));
 }

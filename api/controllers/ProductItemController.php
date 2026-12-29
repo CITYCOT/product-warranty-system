@@ -125,7 +125,7 @@ final class ProductItemController
         if (!$row) {
             apiError(404, 'NOT_FOUND', 'The requested product item was not found.');
         }
-        $item = $this->present($row);
+        $item = withProductImages($this->pdo, [$this->present($row)])[0];
 
         $transferred = warrantyTransferredAtSql('w');
         $warranties = $this->pdo->prepare(
@@ -213,7 +213,7 @@ final class ProductItemController
             $params,
             $pagination
         );
-        sendSuccess(200, array_map([$this, 'present'], $rows), paginationMeta($pagination, $total));
+        sendSuccess(200, withProductImages($this->pdo, array_map([$this, 'present'], $rows)), paginationMeta($pagination, $total));
     }
 
     private function columns(): string

@@ -1533,3 +1533,206 @@ times before and after). The live site and its database were never contacted.
 - Safari, iOS and Android;
 - screen readers, real email clients and the WhatsApp app;
 - "reduce motion" in Firefox (its automation cannot emulate it).
+
+## RC4 verification: product photos, account menu and light theme (28 December 2026)
+
+This section gives the results of the first RC4 build. A photo review then
+replaced two photos and extended `cli/catalog_images.php`; the results after
+it are in [the next section](#rc4-photo-review-thinkpad-t14-and-macbook-pro-m1-pro-2829-december-2026).
+
+All runs used disposable databases and synthetic data, one suite at a time,
+on the code of the first RC4 build. They ran on a separate MariaDB 10.11.14 server (the
+hosting's version), which was started only for these tests. The local
+MariaDB 10.4.32 was not started for RC4. RC4 changes no table, column or key.
+
+`dammaanad_db` and `dammaanad_test` were not written to: no file in their
+folders changed after 24 December 2026. The live site and its database were
+never contacted. No real email was sent and no real payment was processed.
+
+| Check | RC3 | RC4, first build |
+|---|---|---|
+| `php -l` | 89 files, 0 errors | 92 files, 0 errors |
+| `tests/run.php` | 184 passed | 184 passed, 0 failed, 0 skipped |
+| `tests/api_integration.php`, MariaDB 10.11.14 | 1206 passed | 1206 passed, 0 failed; the same section skipped by design as in RC3 (10.11 refuses the RC2 keys, so the RC2 database that 015 converts cannot exist there) |
+| `tests/frontend.html` | 321 in Edge and in Firefox | Edge 337 passed, 0 failed; Firefox 337 passed, 0 failed |
+| `tests/postman_replay.php` | 169 passed, 1 skipped | 163 requests, 170 tests: 169 passed, 1 skipped, 0 failed |
+| `tests/keyboard_check.php` | 92 passed | 92 passed, 0 failed |
+| `tests/print_check.php` | Edge 51, Firefox 37 | Edge 51 passed, 0 failed; Firefox 37 passed, 0 failed |
+| `tests/data_audit.php` | 11 passed | 11 passed, 0 failed |
+| `tests/e2e_replay.php`, headless Edge | 2680 passed | 2685 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; groups without a result: 0; data audit after the run: 0 findings) |
+| `tests/e2e_replay.php`, headless Firefox | 2680 passed | 2685 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; groups without a result: 0; data audit after the run: 0 findings). The first full run had one group without a result; see failure 4 below |
+| `tests/storefront_visual_check.php` | Edge 94, Firefox 91 (+1 skipped) | Edge 94 passed, 0 failed; Firefox 91 passed, 0 failed, 1 skipped (media emulation, Edge only) |
+| `tests/rc4_ui_check.php` (new), Edge / Firefox | — | Edge 98 passed, 0 failed; Firefox 98 passed, 0 failed |
+| `tests/rc4_catalog_images.php` (new) | — | 20 passed, 0 failed |
+| Deployment package audit, isolated hosting layout (scratch tool) | 35 passed | 37 passed, 0 failed (the RC3 checks with 35 photos, plus the photo tool run from the package) |
+| RC3 to RC4 update on a copy of the RC3 hosting layout, MariaDB 10.11.14 (scratch tool) | 24 passed (RC2 to RC3) | 31 passed, 0 failed (no SQL; the photo step; permissions dry run; rollback of the photos, then the files) |
+| Before and after screenshots, 15 views, Edge and Firefox (scratch tool) | — | before: Edge 25 passed, Firefox 25 passed (23 pictures each); after: Edge 26 passed, 0 failed, Firefox 26 passed, 0 failed (24 pictures each) |
+
+**New automated checks:**
+- `tests/rc4_ui_check.php` (new). It runs in Edge, or in Firefox with `RC4_BROWSER=firefox`. Its setup goes through the API: a simulated paid order, handed over; a claim with a repair; a claim with a replacement; and a second cart.
+  - **Photos, through the API:**
+    - for each of the 35 products with a reviewed photo, the catalogue serves exactly that file (same bytes, photo and thumbnail), and the other 12 get no picture;
+    - these responses carry the right thumbnail, or `null` for the model without a photo: cart, warranties, devices, claims, repairs, replacements (list and detail), orders (`firstProductId`), staff products and staff warranties.
+  - **Photos, on screen:** each screen shows the photo of its own product (by SKU), served as WebP, never broken, and the drawing only for a model without a photo. Each picture must also be shown whole: `object-fit: contain`, and the rectangle where the picture is actually drawn lies inside every frame that clips it (`overflow: hidden`). The screens:
+    - shop listings (every page of both categories), product page (also at 390 px), the shop at 390 px, product without a photo, comparison, cart and checkout;
+    - customer: my warranties, my devices, my orders, claim tracking, repairs, replacements, order details and dashboard;
+    - staff: warranty lookup, claims, repairs, replacements, orders, products, point of sale and the admin catalogue;
+    - dark mode.
+  - **Theme:**
+    - the first visit is light, with the system set to dark, on home, sign-in, warranty check and the shop, and nothing is saved;
+    - dark applies at once from the toggle, survives a reload with no light flash (checked when the body is created) and is kept after signing out and in;
+    - Settings lists Light before Dark, and the toggle and Settings stay in step.
+  - **Account menu (administrator, manager, staff, customer; English and Somali):** avatar, full name and role, then exactly *My profile*, *Settings* and *Sign out*. There is no *Change password* entry and no email address. The menu also fits a 390 px screen.
+  - **Password:**
+    - the profile has no password form;
+    - old `profile#change-password` links open *Settings* at the security section;
+    - *Settings › Security* has Current, New and Confirm new password, and an *Update password* button;
+    - weak, mismatched and wrong-current passwords are refused;
+    - a valid change works: the new password signs in and the old one fails;
+    - the Somali labels are checked, and the form fits at 390 px.
+  - **Mandatory change after a reset:** the account can open only the change form, *Settings* sends it back there, and after the change the flag is cleared.
+- `tests/rc4_catalog_images.php` (new) tests `cli/catalog_images.php` on an RC3-like database:
+  - `status`, a dry run, and `add --apply`: a journal is written, primaries are set only where a product had none, the bytes are correct, and every other table is unchanged (`CHECKSUM TABLE`);
+  - a second `add` changes nothing, and an existing journal is refused;
+  - `rollback`: a journal from another database or another image folder is refused; the dry run changes nothing; the apply restores the earlier state exactly, promoting a later photo when needed; a second rollback skips everything;
+  - the protected databases are refused.
+- `tests/frontend.html`: 16 new checks:
+  - the photo URL from each record shape;
+  - `productImage` with and without a photo, and the fallback when a photo fails to load;
+  - the store's `productImage` with strings and objects;
+  - light on the first visit with a dark operating system;
+  - dark applied, saved and announced to Settings;
+  - saved choices kept;
+  - the theme code no longer reads the operating system's colour scheme.
+- `tests/e2e_replay.php` (runner):
+  - the account menu has three items, the avatar initials and the role;
+  - the profile has no password form;
+  - the password change runs in *Settings › Security*;
+  - an old `#change-password` link opens *Settings*;
+  - signing out works from *Settings*.
+- `tests/api_integration.php` and `tests/phase6k_deployment.php` take the photo count from the manifest (35; RC3 had 32). `tests/rc2_operations.php` checks that `catalog_images.php add --apply` refuses the protected databases.
+
+**Failures found during RC4 and how they were resolved (no reruns until a pass):**
+1. *A real defect from RC3, found in the screenshot review.* The product page cut off portrait photos at the bottom of its square frame. The Galaxy S23 showed only its upper half. 23 of the 35 photos are portrait. The frame is a grid square with `overflow: hidden`. Its single row grew to the photo's own height, and `height: 100%` then followed that row, not the square. The frame now has one fixed square cell (`grid-template: minmax(0, 1fr) / minmax(0, 1fr)`, and `min-height: 0` on the picture, as the shop cards already had).
+
+   The RC4 check had passed, because it tested `object-fit` but not the drawn size. It now measures every picture against the frames that clip it. With the old rule this measurement failed in Edge, at 1440 and at 390 px ("drawn 532x1045 … in store-gallery-stage 580x580"); with the fix it passes in Edge and Firefox. No other frame failed it.
+
+   Every browser suite, the packages, the package audit, the update test and the after-screenshots were run again after this fix. The PHP-only suites do not load the style sheets. The earlier runs and pictures are kept in the review archive.
+2. *A real gap, found by the new check.* Checkout listed the order lines without any picture. Each line now shows its product photo (or the drawing) in a 48 px frame with `object-fit: contain` (`store-checkout.js`, `store.css`).
+3. *`catalog_images.php rollback`, found in a review of the new tool before its test was written.* Rollback did not compare the image folder recorded in the journal with the current `PRODUCT_IMAGE_DIR`. It now refuses a journal written for another folder, as it already did for another database, and `tests/rc4_catalog_images.php` covers this.
+4. *Firefox E2E, first full run: the `responsive` group gave no result.* One browser call did not answer within 60 seconds ("Timed out waiting for the browser."). The other 14 groups passed (2283 passed, 0 failed). The same group then passed on its own (402 passed, 0 failed, 100 s). Two later full runs passed, each with 2685 passed, 0 failed and all 15 groups; the second ran on the final code, after the gallery fix. The group itself is unchanged in RC4: staff pages at eight widths, in light and dark. No cause was found, so this is recorded as an unexplained intermittent timeout, not as fixed. Both logs are in the RC4 review archive.
+5. *`tests/frontend.html`, while the new checks were added.* The new checks declared a `const` name the page's inline script already had, so the script stopped before reporting. This was a test defect.
+6. *`tests/rc4_ui_check.php`, while it was being written.* These were test defects; no assertion was loosened:
+   - a wrong column name in a setup query;
+   - repairs were counted across the seed data instead of by claim;
+   - cart lines carry the variant's SKU, so they are matched by product id;
+   - a `null` image was treated as a missing field;
+   - the Somali label of the theme radio was not allowed for;
+   - a fragment-only navigation fires no load event;
+   - the forced-change form was read before it was drawn;
+   - an empty `src` was parsed as a URL;
+   - staff screens also list seed records (whose products have no photo);
+   - staff orders open on the "open" filter;
+   - Firefox had not loaded lazy pictures yet when the dark-mode frame was measured.
+7. *Scratch tools.*
+   - The adapted update test first failed to patch, because a pattern occurred twice.
+   - The update test read the photo tool's plain output with patterns that expected LF line ends. PHP on Windows writes CRLF, and the hosting writes LF. The tool's output was correct; the patterns now accept both.
+   - The screenshot tool's staff orders view opened on the default "open" filter and showed no orders. The after views now show every status.
+   - Openverse refused many photo searches with "too many requests". The models it could not search are named in `IMAGE_CREDITS.md`.
+
+**Not tested here:**
+- the LXI hosting and the live database, including the update and the photo step there;
+- MariaDB 10.4 for RC4 (no schema change);
+- PHP 8.3 and 8.4 (the local runs used 8.2.12);
+- Safari, iOS and Android, real phones and screen readers;
+- a native speaker's review of the new Somali texts.
+
+## RC4 photo review: ThinkPad T14 and MacBook Pro M1 Pro (28–29 December 2026)
+
+A review of the first RC4 build found that the ThinkPad T14 photo shows the
+Gen 2 AMD (the shop sells the Gen 2 Intel) and that the first RC4 MacBook Pro
+M1 Pro photo does not show its chip. Both photos were replaced and listed as
+withdrawn in `manifest.json`. `cli/catalog_images.php` now also retires
+withdrawn photos on an existing database, and restores them on rollback. The
+evidence and sources are in [IMAGE_CREDITS.md](IMAGE_CREDITS.md) ("RC4 photo
+review"). The results in the section above are those of the first RC4 build;
+this section gives the results on the code and photos after the review.
+
+All runs used disposable databases and synthetic data, one suite at a time, on
+the separate MariaDB 10.11.14 test server. `dammaanad_db` and `dammaanad_test`
+were not written to, and the live site and its database were never contacted.
+
+**What the tests check for the photo review:**
+- `tests/rc4_catalog_images.php` builds an RC3-like database. The RC3 T14
+  photo (withdrawn) is the main photo, with a store photo beside it. A store
+  photo is the MacBook Air M4's main photo. The first RC4 M1 Pro photo
+  (withdrawn) is the main photo, with a store photo beside it and its
+  replacement already stored but not as the main photo. In that edge case
+  "add" skips the stored photo, so the retired main photo has no replacement
+  in the run. It then checks:
+  - `status`, and that a dry run (also with `--sku`) changes nothing;
+  - an existing journal name is refused;
+  - `add --apply`:
+    - adds exactly the missing manifest photos;
+    - retires exactly the two withdrawn rows, by their stored names, on their
+      own products;
+    - makes the replacement the main photo where the retired one was;
+    - promotes the next photo (the store photo) where the run adds no
+      replacement;
+    - leaves every store photo and every other row and table untouched, and
+      keeps the retired files;
+  - a second `add` changes nothing;
+  - `rollback`, as a dry run and then with `--apply`, removes the added rows
+    and files. It restores the retired rows with their ids and main-photo
+    flags, and gives the promoted photo its old place, so the database is
+    exactly as before. A second rollback changes nothing;
+  - a second update cycle: rollback keeps a main photo the store chose after
+    the update (reported as `restoredNotPrimary`), and skips a retired photo
+    whose files are gone;
+  - journals for another database or image folder are refused, and the
+    protected databases are refused before connecting.
+- `tests/rc4_ui_check.php` checks that the catalogue API serves no withdrawn
+  photo for any product, and that the T14 and M1 Pro cards serve exactly the
+  reviewed files (same name derived from the bytes; manifest sources
+  "ThinkPad T14.jpg" and "Apple Macbook Pro 14" 2021 - Back cover.png"). Its
+  existing checks also cover these two photos: same bytes from the API, the
+  right product on every screen, and drawn whole.
+- `tests/api_integration.php` and `tests/phase6k_deployment.php` take the
+  number of photos from the manifest (35).
+
+| Check | RC4, first build | RC4 after the photo review (final) |
+|---|---|---|
+| `php -l` | 92 files, 0 errors | 92 files, 0 errors |
+| `tests/run.php` | 184 passed | 184 passed, 0 failed, 0 skipped |
+| `tests/api_integration.php`, MariaDB 10.11.14 | 1206 passed | 1206 passed, 0 failed; the same section skipped by design as in RC3 |
+| `tests/frontend.html` | Edge 337, Firefox 337 | Edge 337 passed, 0 failed; Firefox 337 passed, 0 failed |
+| `tests/postman_replay.php` | 169 passed, 1 skipped | 163 requests, 170 tests: 169 passed, 1 skipped, 0 failed |
+| `tests/keyboard_check.php` | 92 passed | 92 passed, 0 failed |
+| `tests/print_check.php` | Edge 51, Firefox 37 | Edge 51 passed, 0 failed; Firefox 37 passed, 0 failed |
+| `tests/data_audit.php` | 11 passed | 11 passed, 0 failed |
+| `tests/e2e_replay.php`, headless Edge | 2685 passed | 2685 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; groups without a result: 0; data integrity after the run: 0 findings) |
+| `tests/e2e_replay.php`, headless Firefox | 2685 passed | 2685 passed, 0 failed (15 groups; API server: 0 PHP errors or warnings; groups without a result: 0; data integrity after the run: 0 findings) |
+| `tests/storefront_visual_check.php` | Edge 94, Firefox 91 (+1 skipped) | Edge 94 passed, 0 failed; Firefox 91 passed, 0 failed, 1 skipped (media emulation, Edge only) |
+| `tests/rc4_ui_check.php`, Edge / Firefox | 98 / 98 passed | Edge 99 passed, 0 failed; Firefox 99 passed, 0 failed (one new check: the withdrawn photos, T14 and M1 Pro) |
+| `tests/rc4_catalog_images.php` | 20 passed | 28 passed, 0 failed |
+| Deployment package audit, isolated hosting layout (scratch tool) | 37 passed | 37 passed, 0 failed (292 files, 35 photos; the photo tool run from the package: 35 stored, nothing to add or retire, 12 models without a photo) |
+| RC3 to RC4 update on a copy of the RC3 hosting layout, MariaDB 10.11.14 (scratch tool) | 31 passed | 32 passed, 0 failed (no SQL; status: 4 photos to add and the RC3 T14 photo to retire; `add --apply`: added 4, retired 1, only `product_images` changed (+4 −1 rows), every earlier upload untouched, including the retired photo's files; the T14 shows the Gen 2 Intel photo and the M1 Pro its reviewed photo; rollback: the four rows and eight copied files removed, the RC3 T14 row back; then the files rolled back to RC3) |
+| Before and after screenshots, 15 views (scratch tool) | after: Edge 26, Firefox 26 | after, taken again: Edge 26 passed, 0 failed; Firefox 26 passed, 0 failed (24 pictures each) |
+| Photo review screenshots, 17 views in light and dark plus the T14 page in Somali (scratch tool) | — | before (first RC4 build): Edge 38 passed, Firefox 38 passed, 0 failed (35 pictures each); after: Edge 38 passed, Firefox 38 passed, 0 failed (35 pictures each) |
+
+**Ordering of the runs:** the suites ran one at a time from 23:29 on 28 December to 01:44 on
+29 December 2026. After the first full run the manifest's text changed: the
+T14 alt texts and notes, and the reasons for the models without a photo. No
+photo, file or code changed. Every suite that reads the manifest or loads the
+catalogue from it was then run again: API integration (which includes the
+Phase 6B, 6C and 6K and RC2 checks), E2E, the storefront visual check, the
+RC4 UI check and the photo update test. The table shows the rerun; the first
+run gave the same counts. `tests/run.php`, `tests/frontend.html`, Postman, the
+keyboard and print checks and the data audit do not read the manifest. Their
+results come from the first run, on the same code. The photo review
+screenshots were taken before the text change, which does not change what the
+pages show. The deployment and update archives were built, audited and tested
+after it.
+
+**Not tested here:** the update and the photo step on the LXI hosting; a
+native speaker's review of the new Somali alt texts.
